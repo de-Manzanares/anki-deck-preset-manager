@@ -1,0 +1,111 @@
+# Anki Deck Preset Manager plan
+
+## Native Anki baseline
+
+In Anki Desktop 26.09.5, Deck Options opens in the context of a deck. Its
+preset picker lists presets alphabetically and displays a deck-use count for
+each one. Deck Options can add, clone, rename, and delete presets, edit shared
+settings, and save a selected preset for the current deck or for that deck and
+all of its subdecks. [Anki 26.09.5 release](https://github.com/ankitects/anki/releases/tag/26.09.5),
+[Preset picker](https://github.com/ankitects/anki/blob/26.09.5/ts/routes/deck-options/ConfigSelector.svelte),
+[Picker ordering and counts](https://github.com/ankitects/anki/blob/26.09.5/ts/routes/deck-options/lib.ts),
+[Anki manual on presets](https://docs.ankiweb.net/manual/deck-options#presets)
+
+New card and review limits have three scopes in Deck Options. The preset
+supplies a shared value, a deck can override it, and a deck can set a temporary
+override for today. The Browser's `preset:` search returns cards in decks
+using the preset. These tools leave room for a collection-wide view of presets,
+their assigned deck paths, and unused presets. [Anki manual on per-deck daily limits](https://docs.ankiweb.net/manual/deck-options#per-deck-daily-limits),
+[Anki manual on Browser search](https://docs.ankiweb.net/manual/searching#tags-decks-cards-and-notes)
+
+## First release
+
+Provide a read-only inventory of the active collection. Use
+[the Anki development reference](ANKI-DEVELOPMENT.md) for collection access,
+profile changes, and release verification.
+
+### Preset list
+
+- Show one row per saved preset, including unused presets, with sortable
+  **Preset** and **Decks** columns. A **Default** marker may appear beside the
+  name of Anki's built-in default preset.
+- **Decks** is the exact count of ordinary decks directly assigned to the
+  preset. Count empty decks and count each directly assigned parent or child
+  separately. Exclude filtered decks and count from actual assignments even
+  when the list is narrowed by a search or filter.
+- Start with **All**, an empty search, and name A–Z. Support both directions for
+  each column. Sort names alphabetically, ignoring case, and use ascending
+  preset ID when names compare equal. Sort counts numerically, with ties ordered
+  by name A–Z and then ascending preset ID in both count directions.
+- Trim leading and trailing whitespace from search input. Match the remaining
+  text as a case-insensitive literal substring of the preset name or any
+  assigned deck's full path. Blank input matches every preset. A matching deck
+  path keeps its preset row visible with the full count and complete detail.
+- Intersect the search with one filter. **All** accepts every count, **Used**
+  accepts counts above zero, and **Unused** accepts zero.
+- Select the first row on open when rows are available. Keep the selected
+  preset by ID as long as it stays visible. When it disappears, select the
+  first remaining row in the current sort order. If no rows remain, clear the
+  selection and show a no-results message with the detail pane empty.
+
+### Preset detail and native navigation
+
+- Show the selected preset's assigned decks by full path, such as
+  `Languages::French::Vocabulary`. For each deck, show saved overrides for
+  new cards per day and maximum reviews per day with their values and scope
+  (**This deck** or **Today only**). Show both when both apply to the same
+  limit. Indicate when both limits use the preset. For a selected unused preset,
+  show **No decks use this preset** in the detail pane.
+- Offer **Open Deck Options** for each assigned deck. Open Anki's native
+  dialog for that exact deck. Opening or cancelling the dialog makes no
+  collection changes. Save any edits through Anki's dialog and refresh the
+  inventory on return. An unused preset has no deck action.
+- Discard collection-specific state when a profile closes. Load the inventory
+  from the current collection when it opens or when switching profiles.
+
+### Acceptance examples
+
+Use a temporary collection for assignment checks and an Anki Desktop 26.09.5
+test profile for navigation and profile switching. A representative collection
+has these presets and ordinary deck assignments.
+
+| Preset | Directly assigned decks |
+| --- | --- |
+| Default | `Languages` |
+| Language Review | `Languages::French`, `Languages::French::Vocabulary` (empty) |
+| Travel Review | `Trips`, `Trips::Phrases` |
+| Unassigned | None |
+
+- Under **All**, show every preset once with counts of 1, 2, 2, and 0 in
+  name order. Selecting **Language Review** lists both French paths. The
+  parent `Languages` belongs to **Default**. A filtered deck adds no
+  assignment to the inventory.
+- Set `Languages::French` to 15 new cards per day for **This deck** and 5
+  for **Today only**. Show both labeled values on that deck. The
+  `Languages::French::Vocabulary` row shows that its limits use the preset.
+- Search for `  FRENCH::VOCAB  ` under **Used**. Only **Language Review**
+  appears, still with count 2 and both paths in the detail pane. **Unused**
+  with that search shows no results and no selection. Searching for `ASSIGNED`
+  under **Unused** selects **Unassigned**, shows count 0, and explains that
+  no decks use it.
+- Sort by count in either direction. **Language Review** comes before
+  **Travel Review** within the count-2 tie. Add a preset used by 10 decks and
+  check that 10 sorts after 2 in ascending order and before 2 in descending
+  order. Select **Travel Review**, change the sort, and check that it remains
+  selected. Apply a search that hides it but leaves **Language Review** visible
+  and check that **Language Review** becomes selected.
+- Open Deck Options for `Languages::French::Vocabulary`. Verify that the
+  dialog targets that child and shows **Language Review**. Close without saving
+  and verify assignments and limits are unchanged. Reopen, save a new preset
+  assignment through the native dialog, and verify the inventory reflects the
+  saved assignment. Switch to a separate profile and check that its own
+  presets, counts, and deck actions populate the inventory.
+
+## Later milestones
+
+- **Bulk reassignment.** Preview the exact decks, their current and proposed
+  presets, and relevant deck-level limit overrides before applying changes.
+- **By deck view.** Browse the deck hierarchy and see each deck's assigned
+  preset.
+- **Preset comparison.** Compare shared settings side by side and highlight
+  differences.
