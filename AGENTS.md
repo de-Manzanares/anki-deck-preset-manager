@@ -36,6 +36,9 @@ The author uses the agreed brief and the [author checklist](coding-best-practice
 
 Reviewers use a [scratch copy](coding-best-practices-for-agents.md#verification-workspace) for checks that write files. Keep the author’s worktree and the reviewed files untouched by those checks.
 
+Use the [CI guidelines](CI-GUIDELINES.md#required-local-checks) to select the
+pinned collection and Desktop acceptance checks for the candidate.
+
 ### Anki add-on development
 
 Use the [Anki development reference](ANKI-DEVELOPMENT.md) for API details and examples.
@@ -63,6 +66,9 @@ Use [Semantic Versioning 2.0.0](https://semver.org/) for the add-on. Its compati
 
 Compare the full release candidate with the last released version and use the largest applicable bump. Reset the patch to zero on a minor bump and both the minor and patch to zero on a major bump. Set the canonical `__version__` in [the add-on package](anki_deck_preset_manager/__init__.py). Before releasing, verify that the candidate reports that version and that the README and any release tags or artifact names use the matching add-on version. Keep the contents of a released version fixed. Ship changes under a new version.
 
+Once packaging exists, follow the
+[release package checks](CI-GUIDELINES.md#release-packages) before publishing.
+
 ## Review and repair
 
 Use this protocol for every repository-changing assignment, including merge assignments.
@@ -87,6 +93,10 @@ Preserve the audited baseline and mark the affected scope for re-audit if later 
 Advance the target only when integration is authorized under the agreed
 delivery scope. This applies to both direct fast-forwards and dedicated merge
 candidates.
+
+Apply the [required local checks](CI-GUIDELINES.md#required-local-checks) to
+the exact candidate before advancing the target, including for a local
+fast-forward.
 
 ### Hold reviewed work
 

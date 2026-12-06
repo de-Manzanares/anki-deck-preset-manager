@@ -40,3 +40,6 @@ From the repository root, use a Python environment with the Anki Desktop
 with `python -m tests.desktop_check /path/to/new/disposable/base`. The final
 directory must not exist. The check copies the add-on into that base and
 creates two test profiles.
+
+See the [CI guidelines](CI-GUIDELINES.md#required-local-checks) for when each
+check is required and how to record the results.
