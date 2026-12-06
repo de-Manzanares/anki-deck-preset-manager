@@ -1,0 +1,39 @@
+# Anki Deck Preset Manager
+
+Deck Preset Manager shows which ordinary decks directly use each saved preset
+in the current Anki Desktop collection. It includes unused presets and counts
+empty decks.
+
+## Install locally
+
+This add-on targets Anki Desktop 26.09.5.
+
+1. In Anki, open **Tools → Add-ons → View Files** to find the add-ons folder.
+2. Copy the entire `anki_deck_preset_manager` folder from this checkout into
+   that folder. The resulting path should end in
+   `addons21/anki_deck_preset_manager/__init__.py`.
+3. Restart Anki, open a profile, and choose **Tools → Deck Preset Manager**.
+
+To uninstall, remove the copied folder and restart Anki. Presets and deck
+assignments live in Anki's collection.
+
+## Use the inventory
+
+- Search by preset name or full deck path. Use **Usage** to show all, used, or
+  unused presets. Click **Preset** or **Decks** to sort the inventory.
+- Select a preset to see its assigned decks, full paths, and daily-limit
+  overrides. **This deck** is saved on that deck. **Today only** takes
+  precedence for that limit until Anki's next study day.
+- Select a deck and click **Open Deck Options** to edit it in Anki. Saving a
+  shared preset setting affects all decks using that preset. Changing the
+  preset for a deck moves its assignment. Review the options in Anki before
+  saving. The inventory refreshes when Deck Options closes.
+
+## Verify
+
+From the repository root, use a Python environment with the Anki Desktop
+26.09.5 packages and Qt available. Run the temporary-collection tests with
+`python -m unittest discover -s tests -v`. Run the desktop acceptance check
+with `python -m tests.desktop_check /path/to/new/disposable/base`. The final
+directory must not exist. The check copies the add-on into that base and
+creates two test profiles.

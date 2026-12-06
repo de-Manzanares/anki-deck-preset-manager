@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from math import ceil
+from time import time
 from typing import TYPE_CHECKING
 
 from aqt import gui_hooks
+from aqt.deckoptions import DeckOptionsDialog
 from aqt.operations import QueryOp
 from aqt.qt import (
     QAbstractItemView,
@@ -16,15 +19,18 @@ from aqt.qt import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QPushButton,
+    QSignalBlocker,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QTimer,
     Qt,
     QVBoxLayout,
     QWidget,
 )
 
-from .inventory import Inventory, Limit, Preset, read_inventory
+from .inventory import AssignedDeck, Inventory, Limit, Preset, read_inventory
 
 if TYPE_CHECKING:
     from anki.collection import Collection
@@ -38,28 +44,45 @@ class PresetManager:
     def __init__(self, mw: AnkiQt) -> None:
         self._mw = mw
         self._dialog: PresetDialog | None = None
+        self._profile_active = False
         self._action = QAction(TITLE, mw)
         self._action.setEnabled(False)
         self._action.triggered.connect(self._open)
         mw.form.menuTools.addAction(self._action)
         gui_hooks.profile_did_open.append(self._profile_opened)
         gui_hooks.profile_will_close.append(self._profile_closing)
+        gui_hooks.collection_will_temporarily_close.append(self._collection_closing)
+        gui_hooks.collection_did_temporarily_close.append(self._collection_reopened)
+        gui_hooks.day_did_change.append(self._day_changed)
 
     def _profile_opened(self) -> None:
-        self._action.setEnabled(True)
+        self._profile_active = True
+        self._collection_reopened(self._mw.col)
 
     def _profile_closing(self) -> None:
+        self._profile_active = False
+        self._collection_closing(self._mw.col)
+
+    def _collection_reopened(self, col: Collection | None) -> None:
+        self._action.setEnabled(self._profile_active and col is not None)
+
+    def _collection_closing(self, col: Collection | None) -> None:
         self._action.setEnabled(False)
         if self._dialog is not None:
             self._dialog.close()
 
+    def _day_changed(self) -> None:
+        if self._dialog is not None:
+            self._dialog.refresh()
+
     def _open(self) -> None:
         col = self._mw.col
-        if col is None:
+        if col is None or not self._action.isEnabled():
             return
         if self._dialog is not None:
             self._dialog.raise_()
             self._dialog.activateWindow()
+            self._dialog.refresh()
             return
 
         dialog = PresetDialog(self._mw, col)
@@ -76,9 +99,19 @@ class PresetDialog(QDialog):
     def __init__(self, mw: AnkiQt, col: Collection) -> None:
         super().__init__(mw)
         self._mw = mw
-        self._col = col
+        self._col: Collection | None = col
         self._closed = False
+        self._loading = False
         self._presets: tuple[Preset, ...] = ()
+        self._visible_presets: list[Preset] = []
+        self._visible_decks: tuple[AssignedDeck, ...] = ()
+        self._sort_column = 0
+        self._ascending = True
+        self._native_options: DeckOptionsDialog | None = None
+        self._rollover = QTimer(self)
+        self._rollover.setSingleShot(True)
+        self._rollover.setTimerType(Qt.TimerType.PreciseTimer)
+        self._rollover.timeout.connect(self.refresh)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle(TITLE)
         self.resize(1000, 450)
@@ -98,26 +131,44 @@ class PresetDialog(QDialog):
         filters.addWidget(self._usage)
 
         self._preset_table = _table("Presets", ("Preset", "Decks"))
-        self._preset_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        preset_header = self._preset_table.horizontalHeader()
+        preset_header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        preset_header.setSectionsClickable(True)
+        preset_header.setSortIndicatorShown(True)
+        preset_header.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
+        preset_header.sectionClicked.connect(self._sort)
         self._preset_table.itemSelectionChanged.connect(self._show_details)
+        self._search.textChanged.connect(self._show_presets)
+        self._usage.currentIndexChanged.connect(self._show_presets)
 
-        self._deck_table = _table("Assigned decks", ("Deck path", "New cards per day", "Maximum reviews per day"))
+        self._deck_table = _table(
+            "Assigned decks", ("Deck path", "New cards per day", "Maximum reviews per day")
+        )
         deck_header = self._deck_table.horizontalHeader()
         for column in (1, 2):
             deck_header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        self._deck_table.itemSelectionChanged.connect(self._update_options_button)
+        self._deck_table.hide()
         self._deck_status = QLabel()
+        self._open_options = QPushButton("Open Deck Options")
+        self._open_options.setEnabled(False)
+        self._open_options.hide()
+        self._open_options.clicked.connect(self._open_deck_options)
         details = QWidget()
         detail_layout = QVBoxLayout(details)
         detail_layout.setContentsMargins(0, 0, 0, 0)
         detail_layout.addWidget(self._deck_table)
-        detail_layout.addWidget(self._deck_status)
+        detail_controls = QHBoxLayout()
+        detail_controls.addWidget(self._deck_status, 1)
+        detail_controls.addWidget(self._open_options)
+        detail_layout.addLayout(detail_controls)
 
         split = QSplitter(Qt.Orientation.Horizontal)
         split.addWidget(self._preset_table)
         split.addWidget(details)
         split.setSizes([280, 720])
 
-        self._status = QLabel("Loading presets…")
+        self._status = QLabel()
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
 
@@ -131,14 +182,25 @@ class PresetDialog(QDialog):
     def _on_finished(self) -> None:
         self._closed = True
         self._col = None
+        self._rollover.stop()
         self._presets = ()
+        self._visible_presets.clear()
+        self._visible_decks = ()
+        if self._native_options is not None:
+            self._native_options.require_close()
 
     def refresh(self) -> None:
         col = self._col
+        if col is None or self._loading or self._native_options is not None:
+            return
+        self._loading = True
+        self._status.setText("Loading presets…")
+        self._status.setToolTip("")
+        self._update_options_button()
 
         def load(active_col: Collection | None) -> Inventory | None:
-            if active_col is not None and active_col is col:
-                return read_inventory(active_col)
+            if not self._closed and active_col is col and col.db is not None:
+                return read_inventory(col)
             return None
 
         QueryOp(parent=self, op=load, success=self._show_inventory).failure(
@@ -147,30 +209,128 @@ class PresetDialog(QDialog):
 
     def _show_error(self, error: Exception) -> None:
         if not self._closed and self._mw.col is self._col:
+            self._loading = False
+            self._presets = ()
+            self._show_presets()
             self._status.setText("Unable to load deck presets.")
             self._status.setToolTip(str(error))
 
     def _show_inventory(self, inventory: Inventory | None) -> None:
-        if inventory is None or self._closed or self._mw.col is not self._col:
+        if self._closed or self._mw.col is not self._col:
             return
-        self._status.clear()
-        self._presets = tuple(sorted(inventory.presets, key=lambda preset: (preset.name.casefold(), preset.id)))
-        self._preset_table.setRowCount(len(self._presets))
-        for row, preset in enumerate(self._presets):
-            self._preset_table.setItem(row, 0, QTableWidgetItem(preset.name))
-            self._preset_table.setItem(row, 1, QTableWidgetItem(str(len(preset.decks))))
-        if self._presets:
-            self._preset_table.selectRow(0)
+        self._loading = False
+        if inventory is None:
+            self._show_error(RuntimeError("The collection is unavailable."))
+            return
+        self._presets = inventory.presets
+        self._show_presets()
+        # The inventory can stay open outside the main window's day-change path.
+        delay_ms = max(100, ceil((inventory.day_cutoff - time()) * 1000))
+        self._rollover.start(delay_ms)
+
+    def _sort(self, column: int) -> None:
+        self._ascending = not self._ascending if column == self._sort_column else True
+        self._sort_column = column
+        order = Qt.SortOrder.AscendingOrder if self._ascending else Qt.SortOrder.DescendingOrder
+        self._preset_table.horizontalHeader().setSortIndicator(column, order)
+        self._show_presets()
+
+    def _show_presets(self) -> None:
+        selected = self._selected_preset()
+        query = self._search.text().strip().casefold()
+        usage = self._usage.currentText()
+        visible = [
+            preset for preset in self._presets
+            if (usage == "All" or bool(preset.decks) == (usage == "Used"))
+            and (query in preset.name.casefold()
+                 or any(query in deck.path.casefold() for deck in preset.decks))
+        ]
+        # Stable sorts preserve ascending IDs across equal names in either direction.
+        visible.sort(key=lambda preset: preset.id)
+        visible.sort(
+            key=lambda preset: preset.name.casefold(),
+            reverse=self._sort_column == 0 and not self._ascending,
+        )
+        if self._sort_column == 1:
+            visible.sort(key=lambda preset: len(preset.decks), reverse=not self._ascending)
+
+        self._visible_presets = visible
+        table = self._preset_table
+        with QSignalBlocker(table):
+            table.setRowCount(len(visible))
+            for row, preset in enumerate(visible):
+                table.setItem(row, 0, QTableWidgetItem(preset.name))
+                count = QTableWidgetItem(str(len(preset.decks)))
+                count.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                table.setItem(row, 1, count)
+            if visible:
+                row = next(
+                    (row for row, preset in enumerate(visible) if selected and preset.id == selected.id),
+                    0,
+                )
+                table.selectRow(row)
+        self._show_details()
+        if not self._loading:
+            self._status.setText("" if visible else "No presets match your search and usage filter.")
+
+    def _selected_preset(self) -> Preset | None:
+        selection = self._preset_table.selectedRanges()
+        return self._visible_presets[selection[0].topRow()] if selection else None
+
+    def _selected_deck(self) -> AssignedDeck | None:
+        selection = self._deck_table.selectedRanges()
+        return self._visible_decks[selection[0].topRow()] if selection else None
 
     def _show_details(self) -> None:
-        row = self._preset_table.currentRow()
-        decks = self._presets[row].decks if self._preset_table.selectedItems() else ()
-        self._deck_table.setRowCount(len(decks))
-        for row, deck in enumerate(decks):
-            for column, text in enumerate((deck.path, _limit_text(deck.new), _limit_text(deck.reviews))):
-                self._deck_table.setItem(row, column, QTableWidgetItem(text))
-        self._deck_table.resizeRowsToContents()
-        self._deck_status.setText("No decks use this preset." if not decks else "")
+        selected = self._selected_deck()
+        preset = self._selected_preset()
+        self._visible_decks = preset.decks if preset is not None else ()
+        table = self._deck_table
+        table.setVisible(bool(self._visible_decks))
+        with QSignalBlocker(table):
+            table.setRowCount(len(self._visible_decks))
+            for row, deck in enumerate(self._visible_decks):
+                path = QTableWidgetItem(deck.path)
+                path.setToolTip(deck.path)
+                table.setItem(row, 0, path)
+                table.setItem(row, 1, QTableWidgetItem(_limit_text(deck.new)))
+                table.setItem(row, 2, QTableWidgetItem(_limit_text(deck.reviews)))
+            table.resizeRowsToContents()
+            if self._visible_decks:
+                row = next(
+                    (row for row, deck in enumerate(self._visible_decks) if selected and deck.id == selected.id),
+                    0,
+                )
+                table.selectRow(row)
+        self._deck_status.setText(
+            "No decks use this preset." if preset is not None and not preset.decks else ""
+        )
+        self._update_options_button()
+
+    def _update_options_button(self) -> None:
+        self._open_options.setVisible(bool(self._visible_decks))
+        self._open_options.setEnabled(
+            not self._loading and self._native_options is None and self._selected_deck() is not None
+        )
+
+    def _open_deck_options(self) -> None:
+        col = self._col
+        selected = self._selected_deck()
+        if col is None or col is not self._mw.col or selected is None:
+            return
+
+        # Use an exact lookup: the deck could have been removed since the snapshot.
+        deck = col.decks.get_legacy(selected.id)
+        if not deck or deck["dyn"]:
+            self.refresh()
+            return
+        self._native_options = DeckOptionsDialog(self._mw, deck)
+        self._native_options.finished.connect(self._native_options_closed)
+        self._update_options_button()
+
+    def _native_options_closed(self) -> None:
+        self._native_options = None
+        self.refresh()
 
 
 def _table(name: str, headers: tuple[str, ...]) -> QTableWidget:

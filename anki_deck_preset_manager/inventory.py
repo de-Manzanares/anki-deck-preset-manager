@@ -30,6 +30,7 @@ class Preset:
 @dataclass(frozen=True)
 class Inventory:
     presets: tuple[Preset, ...]
+    day_cutoff: int
 
 
 def _limit(deck: DeckDict, key: str, study_day: int) -> Limit:
@@ -45,6 +46,7 @@ def read_inventory(col: Collection) -> Inventory:
     }
     assignments: dict[DeckConfigId, list[AssignedDeck]] = {key: [] for key in configs}
     decks = col.decks.all()
+    day_cutoff = col.sched.day_cutoff
     study_day = col.sched.today
     for deck in decks:
         if deck["dyn"]:
@@ -70,4 +72,5 @@ def read_inventory(col: Collection) -> Inventory:
             )
             for preset_id, name in configs.items()
         ),
+        day_cutoff,
     )

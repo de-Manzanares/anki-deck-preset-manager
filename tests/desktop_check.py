@@ -1,4 +1,5 @@
-"""Run from this checkout using the Anki runtime and a fresh application base."""
+"""Exercise the installed add-on in an isolated Anki Desktop 26.09.5 profile."""
+
 from pathlib import Path
 import shutil
 import sys
@@ -7,12 +8,262 @@ import traceback
 
 import anki.lang
 from anki.collection import Collection
+from anki.decks import DEFAULT_DECK_ID
 from anki.utils import point_version
 import aqt
+from aqt import gui_hooks
+from aqt.deckoptions import DeckOptionsDialog
 from aqt.profiles import ProfileManager
-from aqt.qt import QLabel, QTableWidget, QTimer
+from aqt.qt import QComboBox, QItemSelectionModel, QLabel, QLineEdit, QPushButton, QTableWidget, QTimer, Qt
+from PyQt6.QtTest import QTest
 
-from tests.fixtures import add_example
+from tests.fixtures import add_deck, add_example
+
+
+def wait_until(condition, description):
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        aqt.mw.app.processEvents()
+        if value := condition():
+            return value
+        time.sleep(0.02)
+    raise AssertionError(f"Timed out waiting for {description}")
+
+
+def text_rows(table, column=0):
+    return [table.item(row, column).text() for row in range(table.rowCount())]
+
+
+class DesktopCheck:
+    def __init__(self, base):
+        self.base = base
+        self.mw = aqt.mw
+        wait_until(lambda: self.mw.col, "the test collection")
+        assert Path(self.mw.col.path).is_relative_to(base)
+        self.action = next(
+            action for action in self.mw.form.menuTools.actions()
+            if action.text() == "Deck Preset Manager"
+        )
+
+    def open_inventory(self, count=4):
+        assert self.action.isEnabled()
+        self.action.trigger()
+        self.dialog = wait_until(
+            lambda: next(
+                (window for window in self.mw.app.topLevelWidgets()
+                 if window.windowTitle() == "Deck Preset Manager" and window.isVisible()),
+                None,
+            ),
+            "the inventory",
+        )
+        tables = {
+            table.accessibleName(): table for table in self.dialog.findChildren(QTableWidget)
+        }
+        self.presets = tables["Presets"]
+        self.details = tables["Assigned decks"]
+        wait_until(lambda: self.presets.rowCount() == count, "the preset snapshot")
+
+    def choose_preset(self, name):
+        self.presets.selectRow(text_rows(self.presets).index(name))
+
+    def snapshot(self):
+        self.open_inventory()
+        assert self.dialog.findChild(QComboBox).currentText() == "All"
+        assert self.dialog.findChild(QLineEdit).text() == ""
+        assert text_rows(self.presets) == ["Default", "Language Review", "Travel Review", "Unassigned"]
+        assert text_rows(self.presets, 1) == ["1", "2", "2", "0"]
+        assert self.presets.currentRow() == 0
+        assert text_rows(self.details) == ["Languages"]
+        self.choose_preset("Language Review")
+        assert text_rows(self.details) == ["Languages::French", "Languages::French::Vocabulary"]
+        assert text_rows(self.details, 1) == ["This deck: 15\nToday only: 5", "Uses preset"]
+        self.choose_preset("Travel Review")
+        assert text_rows(self.details, 2) == ["This deck: 0", "Today only: 7"]
+        self.dialog.close()
+
+    def list(self):
+        configs = self.mw.col.decks
+        many = configs.add_config_returning_id("Bulk")
+        # Add names that compare equal, with IDs in the opposite order of case-sensitive names.
+        first_case = configs.add_config_returning_id("paired.+")
+        second_case = configs.add_config_returning_id("Paired.+")
+        assert first_case < second_case
+        for index in range(10):
+            add_deck(self.mw.col, f"Bulk {index}", many)
+
+        self.open_inventory(count=7)
+        assert text_rows(self.presets) == [
+            "Bulk", "Default", "Language Review", "paired.+", "Paired.+", "Travel Review", "Unassigned",
+        ]
+        search = self.dialog.findChild(QLineEdit)
+        usage = self.dialog.findChild(QComboBox)
+        header = self.presets.horizontalHeader()
+        self.choose_preset("Travel Review")
+
+        def click_header(column):
+            point = header.rect().center()
+            point.setX(header.sectionViewportPosition(column) + header.sectionSize(column) // 2)
+            QTest.mouseClick(header.viewport(), Qt.MouseButton.LeftButton, pos=point)
+
+        click_header(1)
+        assert text_rows(self.presets, 1) == ["0", "0", "0", "1", "2", "2", "10"]
+        assert text_rows(self.presets)[4:6] == ["Language Review", "Travel Review"]
+        assert text_rows(self.presets)[self.presets.currentRow()] == "Travel Review"
+        click_header(1)
+        assert text_rows(self.presets, 1) == ["10", "2", "2", "1", "0", "0", "0"]
+        assert text_rows(self.presets)[1:3] == ["Language Review", "Travel Review"]
+        assert text_rows(self.presets)[self.presets.currentRow()] == "Travel Review"
+
+        usage.setCurrentText("Used")
+        search.setText("  FRENCH::VOCAB  ")
+        assert text_rows(self.presets) == ["Language Review"]
+        assert text_rows(self.presets, 1) == ["2"]
+        assert self.presets.currentRow() == 0
+        assert text_rows(self.details) == ["Languages::French", "Languages::French::Vocabulary"]
+        usage.setCurrentText("Unused")
+        assert not self.presets.selectedItems()
+        assert self.details.rowCount() == 0
+        labels = self.dialog.findChildren(QLabel)
+        assert any("No presets match" in label.text() for label in labels)
+        search.setText("ASSIGNED")
+        assert text_rows(self.presets) == ["Unassigned"]
+        assert text_rows(self.presets, 1) == ["0"]
+        assert any("No decks use this preset" in label.text() for label in labels)
+        assert not self.options_button().isVisible()
+
+        search.setText(".+")
+        assert text_rows(self.presets) == ["paired.+", "Paired.+"]
+        search.clear()
+        usage.setCurrentText("All")
+        click_header(0)
+        click_header(0)
+        assert text_rows(self.presets) == [
+            "Unassigned", "Travel Review", "paired.+", "Paired.+", "Language Review", "Default", "Bulk",
+        ]
+        self.dialog.close()
+
+    def options_button(self):
+        return next(
+            button for button in self.dialog.findChildren(QPushButton)
+            if button.text() == "Open Deck Options"
+        )
+
+    def open_options(self, path, move_focus=False):
+        loaded = []
+        gui_hooks.deck_options_did_load.append(loaded.append)
+        try:
+            self.details.selectRow(text_rows(self.details).index(path))
+            if move_focus:
+                self.details.selectionModel().setCurrentIndex(
+                    self.details.model().index(0, 0), QItemSelectionModel.SelectionFlag.NoUpdate
+                )
+            self.options_button().click()
+            native = wait_until(lambda: loaded and loaded[-1], "native Deck Options")
+        finally:
+            gui_hooks.deck_options_did_load.remove(loaded.append)
+        assert isinstance(native, DeckOptionsDialog)
+        assert path in native.windowTitle()
+        return native
+
+    @staticmethod
+    def web_eval(dialog, script):
+        result = []
+        dialog.web.evalWithCallback(script, result.append)
+        wait_until(lambda: result, "Deck Options JavaScript")
+        return result[0]
+
+    def native(self):
+        self.open_inventory(count=len(self.mw.col.decks.all_config()))
+        self.choose_preset("Language Review")
+        path = "Languages::French::Vocabulary"
+        did = self.mw.col.decks.id_for_name(path)
+        before = {deck["id"]: deck for deck in self.mw.col.decks.all()}
+        native = self.open_options(path, move_focus=True)
+        assert self.web_eval(native, "location.pathname").endswith(f"/{did}")
+        choice = "document.querySelector('.button-bar [role=combobox]')"
+        assert "Language Review" in self.web_eval(native, f"{choice}.textContent")
+        native.close()
+        wait_until(lambda: self.options_button().isEnabled(), "inventory refresh after cancel")
+        assert {deck["id"]: deck for deck in self.mw.col.decks.all()} == before
+
+        native = self.open_options(path)
+        self.web_eval(native, f"{choice}.click()")
+        wait_until(
+            lambda: self.web_eval(
+                native,
+                """Array.from(document.querySelectorAll('button')).some(
+                    button => button.textContent.trim().startsWith('Travel Review (')
+                )""",
+            ),
+            "the preset picker options",
+        )
+        self.web_eval(
+            native,
+            """Array.from(document.querySelectorAll('button')).find(
+                button => button.textContent.trim().startsWith('Travel Review (')
+            ).click()""",
+        )
+        native.web.eval("document.querySelector('.save').closest('button').click()")
+        wait_until(
+            lambda: dict(zip(text_rows(self.presets), text_rows(self.presets, 1)))["Language Review"] == "1",
+            "inventory refresh after native save",
+        )
+        assert text_rows(self.details) == ["Languages::French"]
+        self.choose_preset("Travel Review")
+        assert text_rows(self.presets, 1)[self.presets.currentRow()] == "3"
+        assert text_rows(self.details) == [path, "Trips", "Trips::Phrases"]
+
+        after = {deck["id"]: deck for deck in self.mw.col.decks.all()}
+        assert before.keys() == after.keys()
+        assert all(after[key] == value for key, value in before.items() if key != did)
+        # Anki writes modification metadata and the chosen preset on the updated deck.
+        stable_fields = before[did].keys() - {"conf", "mod", "usn"}
+        assert all(before[did][field] == after[did][field] for field in stable_fields)
+        assert before[did]["conf"] != after[did]["conf"]
+        self.dialog.close()
+
+    def rollover(self):
+        self.open_inventory(count=len(self.mw.col.decks.all_config()))
+        self.choose_preset("Language Review")
+        assert text_rows(self.details, 1)[0] == "This deck: 15\nToday only: 5"
+        col = self.mw.col
+        did = col.decks.id_for_name("Languages::French")
+        deck = col.decks.get_legacy(did)
+        # The data tests advance Anki's day. Here make the saved value stale
+        # directly to exercise the Desktop rollover notification and refresh.
+        deck["newLimitToday"]["today"] = col.sched.today + 1
+        col.decks.update_dict(deck)
+        gui_hooks.day_did_change()
+        wait_until(
+            lambda: text_rows(self.details, 1)[0] == "This deck: 15",
+            "the opened inventory to expire today's limit",
+        )
+        self.dialog.close()
+
+    def profile(self):
+        self.open_inventory(count=len(self.mw.col.decks.all_config()))
+        finished = []
+        self.dialog.finished.connect(finished.append)
+        unloaded = []
+        self.mw.unloadProfile(lambda: unloaded.append(True))
+        wait_until(lambda: unloaded, "profile unload")
+        assert finished and self.mw.col is None and not self.action.isEnabled()
+
+        self.mw.pm.openProfile("Other Profile")
+        assert self.mw.pm.name == "Other Profile"
+        loaded = []
+        self.mw.loadProfile(lambda: loaded.append(True))
+        wait_until(lambda: loaded, "second profile load")
+        assert Path(self.mw.col.path).is_relative_to(self.base / "Other Profile")
+        self.open_inventory(count=1)
+        assert text_rows(self.presets) == ["Default"]
+        assert text_rows(self.presets, 1) == ["1"]
+        assert text_rows(self.details) == ["Other Profile Deck"]
+        native = self.open_options("Other Profile Deck")
+        assert self.web_eval(native, "location.pathname").endswith(f"/{DEFAULT_DECK_ID}")
+        native.close()
+        wait_until(lambda: self.options_button().isEnabled(), "second profile's refresh")
+        self.dialog.close()
 
 
 def main() -> int:
@@ -22,76 +273,38 @@ def main() -> int:
     anki.lang.set_lang(anki.lang.get_def_lang("en")[1])
     pm = ProfileManager(base)
     pm.setupMeta()
-    pm.create("Inventory Test")
-    pm.openProfile("Inventory Test")
+    pm.set_check_for_addon_updates(False)
+    for name in ("Other Profile", "Inventory Test"):
+        pm.create(name)
+        pm.openProfile(name)
+        col = Collection(pm.collectionPath())
+        if name == "Other Profile":
+            col.decks.rename(DEFAULT_DECK_ID, "Other Profile Deck")
+        else:
+            add_example(col)
+        col.close()
     pm.save()
-    col = Collection(pm.collectionPath())
-    add_example(col)
-    col.close()
     shutil.copytree(
         Path(__file__).resolve().parents[1] / "anki_deck_preset_manager",
         Path(pm.addonFolder()) / "anki_deck_preset_manager",
-        dirs_exist_ok=False,
     )
+
     app = aqt._run(["anki", "-b", str(base), "-p", "Inventory Test", "-l", "en"], exec=False)
     assert app is not None
-
-    def wait_until(condition, description):
-        deadline = time.monotonic() + 8
-        while time.monotonic() < deadline:
-            app.processEvents()
-            if value := condition():
-                return value
-            time.sleep(0.02)
-        raise AssertionError(f"Timed out waiting for {description}")
-
     status = 1
 
     def check():
         nonlocal status
         try:
-            mw = aqt.mw
-            wait_until(lambda: mw.col, "the test collection")
-            assert Path(mw.col.path).is_relative_to(base)
-            action = next(
-                action for action in mw.form.menuTools.actions()
-                if action.text() == "Deck Preset Manager"
-            )
-            action.trigger()
-            dialog = wait_until(
-                lambda: next(
-                    (window for window in app.topLevelWidgets()
-                     if window.windowTitle() == "Deck Preset Manager" and window.isVisible()),
-                    None,
-                ),
-                "the inventory",
-            )
-            tables = {table.accessibleName(): table for table in dialog.findChildren(QTableWidget)}
-            presets, details = tables["Presets"], tables["Assigned decks"]
-            try:
-                wait_until(lambda: presets.rowCount() == 4, "the preset snapshot")
-            except AssertionError as error:
-                labels = [(label.text(), label.toolTip()) for label in dialog.findChildren(QLabel)]
-                raise AssertionError(f"Preset rows: {presets.rowCount()}. Labels: {labels}") from error
-            assert [presets.item(row, 0).text() for row in range(4)] == [
-                "Default", "Language Review", "Travel Review", "Unassigned",
-            ]
-            assert [presets.item(row, 1).text() for row in range(4)] == ["1", "2", "2", "0"]
-            assert presets.currentRow() == 0
-            assert details.item(0, 0).text() == "Languages"
-            presets.selectRow(1)
-            assert [details.item(row, 0).text() for row in range(2)] == [
-                "Languages::French", "Languages::French::Vocabulary",
-            ]
-            assert details.item(0, 1).text() == "This deck: 15\nToday only: 5"
-            assert details.item(1, 1).text() == "Uses preset"
-            dialog.close()
-            print(f"Anki {aqt.appVersion} inventory check passed", flush=True)
+            desktop = DesktopCheck(base)
+            for name in sys.argv[2:] or ["snapshot", "list", "native", "rollover", "profile"]:
+                getattr(desktop, name)()
+                print(f"Anki {aqt.appVersion} {name} check passed", flush=True)
             status = 0
         except Exception:
             traceback.print_exc()
         finally:
-            app.quit()
+            QTimer.singleShot(100, app.quit)
 
     QTimer.singleShot(100, check)
     app.exec()
