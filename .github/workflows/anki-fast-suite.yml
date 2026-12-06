@@ -3,6 +3,8 @@ name: Anki fast suite
 on:
   pull_request:
     branches: [main]
+    # Retargeting a pull request to main emits edited without a new commit.
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 
@@ -28,6 +30,13 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
+
+      - name: Ensure Qt system library
+        run: |
+          if [[ $(dpkg-query -W -f='${Status}' libegl1 2>/dev/null) != 'install ok installed' ]]; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends libegl1
+          fi
 
       - name: Install pinned Anki and Qt
         run: python -m pip install "anki==26.9.5" "aqt[qt]==26.9.5"

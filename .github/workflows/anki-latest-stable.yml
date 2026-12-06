@@ -50,6 +50,13 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Ensure Qt system library
+        run: |
+          if [[ $(dpkg-query -W -f='${Status}' libegl1 2>/dev/null) != 'install ok installed' ]]; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends libegl1
+          fi
+
       - name: Install latest Anki and Qt
         env:
           ANKI_VERSION: ${{ steps.release.outputs.package_version }}
