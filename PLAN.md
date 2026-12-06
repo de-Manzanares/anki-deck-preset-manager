@@ -52,10 +52,12 @@ profile changes, and release verification.
 
 - Show the selected preset's assigned decks by full path, such as
   `Languages::French::Vocabulary`. For each deck, show saved overrides for
-  new cards per day and maximum reviews per day with their values and scope
-  (**This deck** or **Today only**). Show both when both apply to the same
-  limit. Indicate when both limits use the preset. For a selected unused preset,
-  show **No decks use this preset** in the detail pane.
+  new cards per day and maximum reviews per day. Label persistent overrides
+  **This deck**. Show **Today only** separately for a temporary override active
+  on Anki's current study day. It takes precedence over the persistent value
+  for that limit until the study day rolls over. Indicate when both limits
+  use the preset. For a selected unused preset, show **No decks use this
+  preset** in the detail pane. [Anki 26.09.5 daily-limit state](https://github.com/ankitects/anki/blob/26.09.5/rslib/src/deckconfig/update.rs#L416-L429)
 - Offer **Open Deck Options** for each assigned deck. Open Anki's native
   dialog for that exact deck. Opening or cancelling the dialog makes no
   collection changes. Save any edits through Anki's dialog and refresh the
@@ -81,8 +83,12 @@ has these presets and ordinary deck assignments.
   parent `Languages` belongs to **Default**. A filtered deck adds no
   assignment to the inventory.
 - Set `Languages::French` to 15 new cards per day for **This deck** and 5
-  for **Today only**. Show both labeled values on that deck. The
-  `Languages::French::Vocabulary` row shows that its limits use the preset.
+  for **Today only**. Show 5 as active for the current study day and 15 as
+  the persistent override. After Anki rolls over to the next study day,
+  the detail shows 15 and omits the expired **Today only** value even if Anki
+  still stores it. The `Languages::French::Vocabulary` row shows that its
+  limits use the preset. Set a maximum-reviews override of 0 on `Trips` and
+  check that the detail shows 0 under **This deck**.
 - Search for `  FRENCH::VOCAB  ` under **Used**. Only **Language Review**
   appears, still with count 2 and both paths in the detail pane. **Unused**
   with that search shows no results and no selection. Searching for `ASSIGNED`
@@ -96,10 +102,12 @@ has these presets and ordinary deck assignments.
   and check that **Language Review** becomes selected.
 - Open Deck Options for `Languages::French::Vocabulary`. Verify that the
   dialog targets that child and shows **Language Review**. Close without saving
-  and verify assignments and limits are unchanged. Reopen, save a new preset
-  assignment through the native dialog, and verify the inventory reflects the
-  saved assignment. Switch to a separate profile and check that its own
-  presets, counts, and deck actions populate the inventory.
+  and verify assignments and limits are unchanged. Reopen and use Anki's
+  dialog to assign that child to **Travel Review**. After saving, verify that
+  **Language Review** drops to 1 and still lists `Languages::French`, and
+  **Travel Review** rises to 3 and now also lists the child. All other deck
+  assignments stay the same. Switch to a separate profile and check that its
+  own presets, counts, and deck actions populate the inventory.
 
 ## Later milestones
 
@@ -109,3 +117,5 @@ has these presets and ordinary deck assignments.
   preset.
 - **Preset comparison.** Compare shared settings side by side and highlight
   differences.
+- **Optional custom groups or tags.** Revisit after usage shows a need for
+  organization beyond names and assignment filters.
