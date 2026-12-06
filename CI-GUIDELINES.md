@@ -59,17 +59,21 @@ the candidate run and record the tested version. Investigate harness or add-on
 failures before declaring support. Update the documented support baseline once
 collection and Desktop checks pass on the candidate release.
 
-## Planned GitHub Actions
+## GitHub Actions
 
-The local verification record supplies the required results while hosted
-automation is pending.
+Both workflows run `python -m unittest discover -s tests -v` and log the
+checked-out commit and installed Python, Anki, aqt, and Qt versions.
 
-- **Pinned fast suite.** Pull requests targeting `main` and every push to
-  `main`. Configure any required status check so its suite actually runs.
-  GitHub can accept skipped or neutral statuses for branch protection.
-- **Latest-stable collection suite.** Weekly on the default branch and by
-  manual dispatch when a new stable version is available or a failure needs
-  investigation. Keep this job advisory.
+- [**Pinned Anki fast suite**](.github/workflows/anki-fast-suite.yml) runs on
+  pull requests targeting `main` and every push to `main`. It installs
+  `anki==26.9.5` and `aqt[qt]==26.9.5`. Configure any required status check
+  so its suite actually runs. GitHub can accept skipped or neutral statuses
+  for branch protection.
+- [**Latest stable Anki**](.github/workflows/anki-latest-stable.yml) runs
+  weekly on the default branch and is available by manual dispatch. It logs
+  the upstream release tag and installs the corresponding Anki packages
+  with Qt. Release discovery, dependency setup, and the fast suite have
+  separate steps so failures are visible. Keep this workflow advisory.
 
 [GitHub Actions · Workflow events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) ·
 [GitHub · Required status checks](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging)
