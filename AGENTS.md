@@ -36,6 +36,16 @@ The author uses the agreed brief and the [author checklist](coding-best-practice
 
 Reviewers use a [scratch copy](coding-best-practices-for-agents.md#verification-workspace) for checks that write files. Keep the author’s worktree and the reviewed files untouched by those checks.
 
+### Anki add-on development
+
+Use the [Anki development reference](ANKI-DEVELOPMENT.md) for API details and examples.
+
+- Distinguish shared preset edits, deck assignments, and deck-specific overrides. Make the affected decks and any material effects on sync or scheduling clear.
+- Access the collection only while it is open. Scope deck and preset lookups to the active collection and refresh collection-specific state when the profile changes.
+- Use Anki’s native collection APIs and operation wrappers for writes, preserve unrelated preset settings, and use documented hooks for integration. Keep Qt work on the main thread and run long-running collection operations in the background.
+- Keep add-on preferences separate from native preset data and assignments. Define the scope of any preference intended to follow a profile.
+- Verify each affected change type separately on the relevant Anki release. Use a temporary collection for data checks where practical and a separate desktop test profile for UI and end-to-end checks.
+
 ### Test-driven development
 
 For new or changed software behavior, including bug fixes, start behavior review before implementation. During [intention alignment](#align-the-request), the intention alignment agent and administrator express the acceptance criteria as observable outcomes for the ordinary case and any material boundary or failure cases. For a bug fix, identify the triggering condition and the expected result.
