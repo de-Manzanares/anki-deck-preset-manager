@@ -34,9 +34,14 @@ assignments live in Anki's collection.
 
 ## Verify
 
-From the repository root, use a Python environment with the Anki Desktop
-26.09.5 packages and Qt available. Run the temporary-collection tests with
-`python -m unittest discover -s tests -v`. Run the desktop acceptance check
-with `python -m tests.desktop_check /path/to/new/disposable/base`. The final
-directory must not exist. The check copies the add-on into that base and
-creates two test profiles.
+From the repository root, run both checks in separate Python environments for
+Anki Desktop 26.09.4 and 26.09.5, each with its matching Anki packages and Qt
+available.
+
+- Temporary-collection tests `python -m unittest discover -s tests -v`
+- Desktop acceptance checks `python -m tests.desktop_check /path/to/new/disposable/base`
+
+Use a new, nonexistent base directory for each desktop run. The check copies
+the add-on into that base and creates two test profiles. It covers both the
+day-change notification and the fallback timer. To run just the fallback timer,
+append `rollover_timer` to the desktop command.

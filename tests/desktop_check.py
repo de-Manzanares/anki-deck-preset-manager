@@ -1,14 +1,17 @@
-"""Exercise the installed add-on in an isolated Anki Desktop 26.09.5 profile."""
+"""Exercise the installed add-on in isolated Anki Desktop profiles."""
 
+from dataclasses import replace
+from math import ceil
 from pathlib import Path
 import shutil
 import sys
 import time
 import traceback
+from unittest.mock import patch
 
 import anki.lang
 from anki.collection import Collection
-from anki.decks import DEFAULT_DECK_ID
+from anki.decks import DEFAULT_DECK_CONF_ID, DEFAULT_DECK_ID
 from anki.utils import point_version
 import aqt
 from aqt import gui_hooks
@@ -363,6 +366,53 @@ class DesktopCheck:
         )
         self.dialog.close()
 
+    def rollover_timer(self):
+        from anki_deck_preset_manager import dialog
+
+        col = self.mw.col
+        path = "Fallback Timer Deck"
+        did = add_deck(
+            col, path, DEFAULT_DECK_CONF_ID, newLimit=15,
+            newLimitToday={"limit": 5, "today": col.sched.today},
+        )
+        read_inventory = dialog.read_inventory
+        first_read = True
+
+        def short_first_cutoff(collection):
+            nonlocal first_read
+            inventory = read_inventory(collection)
+            if first_read:
+                first_read = False
+                # Allow time to inspect the first snapshot and age the saved override.
+                return replace(inventory, day_cutoff=ceil(time.time()) + 2)
+            return inventory
+
+        def displayed_limit():
+            row = text_rows(self.details).index(path)
+            return self.details.item(row, 1).text()
+
+        with (
+            patch.object(dialog, "read_inventory", short_first_cutoff),
+            patch.object(gui_hooks, "day_did_change", lambda: None),
+        ):
+            self.open_inventory(count=len(col.decks.all_config()))
+            self.choose_preset("Default")
+            assert displayed_limit() == "This deck: 15\nToday only: 5"
+
+            # Make the saved day differ from Anki's current day without clearing its value.
+            deck = col.decks.get_legacy(did)
+            deck["newLimitToday"]["today"] = col.sched.today + 1
+            col.decks.update_dict(deck)
+            assert displayed_limit() == "This deck: 15\nToday only: 5"
+
+            wait_until(
+                lambda: displayed_limit() == "This deck: 15",
+                "the fallback timer to clear today's limit and keep the deck limit",
+            )
+            assert self.dialog.isVisible()
+            self.dialog.close()
+        col.decks.remove([did])
+
     def profile(self):
         self.open_inventory(count=len(self.mw.col.decks.all_config()))
         finished = []
@@ -390,12 +440,13 @@ class DesktopCheck:
 
 
 def main() -> int:
-    assert point_version() == 260905
+    assert point_version() in (260904, 260905), f"Unexpected Anki version: {aqt.appVersion}"
     base = Path(sys.argv[1]).resolve()
     base.mkdir(parents=True)
     anki.lang.set_lang(anki.lang.get_def_lang("en")[1])
     pm = ProfileManager(base)
     pm.setupMeta()
+    pm.set_update_check(False)
     pm.set_check_for_addon_updates(False)
     for name in ("Other Profile", "Inventory Test"):
         pm.create(name)
@@ -422,7 +473,7 @@ def main() -> int:
             desktop = DesktopCheck(base)
             for name in sys.argv[2:] or [
                 "snapshot", "window_controls", "review_limits", "list", "double_click",
-                "guarded_options", "native", "rollover", "profile",
+                "guarded_options", "native", "rollover", "rollover_timer", "profile",
             ]:
                 getattr(desktop, name)()
                 print(f"Anki {aqt.appVersion} {name} check passed", flush=True)
