@@ -14,7 +14,10 @@ import aqt
 from aqt import gui_hooks
 from aqt.deckoptions import DeckOptionsDialog
 from aqt.profiles import ProfileManager
-from aqt.qt import QComboBox, QItemSelectionModel, QLabel, QLineEdit, QPushButton, QTableWidget, QTimer, Qt
+from aqt.qt import (
+    QCheckBox, QComboBox, QItemSelectionModel, QLabel, QLineEdit, QPushButton, QTableWidget,
+    QTimer, Qt,
+)
 from PyQt6.QtTest import QTest
 
 from tests.fixtures import add_deck, add_example
@@ -79,6 +82,47 @@ class DesktopCheck:
         assert text_rows(self.details, 1) == ["This deck: 15\nToday only: 5", "Uses preset"]
         self.choose_preset("Travel Review")
         assert text_rows(self.details, 2) == ["This deck: 0", "Today only: 7"]
+        self.dialog.close()
+
+    def window_controls(self):
+        self.open_inventory()
+        flags = self.dialog.windowFlags()
+        assert flags & Qt.WindowType.WindowMinimizeButtonHint
+        assert flags & Qt.WindowType.WindowMaximizeButtonHint
+        assert flags & Qt.WindowType.WindowCloseButtonHint
+        assert not self.dialog.isModal()
+        initial = self.dialog.size()
+        self.dialog.resize(initial.width() + 50, initial.height() + 40)
+        assert self.dialog.size() != initial
+        self.dialog.close()
+
+    def review_limits(self):
+        self.open_inventory()
+        toggle = next(
+            checkbox for checkbox in self.dialog.findChildren(QCheckBox)
+            if checkbox.text() == "Show maximum reviews per day"
+        )
+        assert toggle.isVisible() and not toggle.isChecked()
+        assert self.details.isColumnHidden(2)
+        self.choose_preset("Travel Review")
+        self.details.selectRow(1)
+        path = self.details.item(1, 0)
+        assert path.toolTip() == "Trips::Phrases"
+        for expected in (True, False, True):
+            toggle.click()
+            assert toggle.isChecked() == expected
+            assert self.details.isColumnHidden(2) != expected
+            assert self.details.selectedRanges()[0].topRow() == 1
+            assert self.details.item(1, 0).toolTip() == "Trips::Phrases"
+            assert text_rows(self.details, 1) == ["Uses preset", "Uses preset"]
+            if expected:
+                assert text_rows(self.details, 2) == ["This deck: 0", "Today only: 7"]
+        self.choose_preset("Language Review")
+        assert not self.details.isColumnHidden(2)
+        assert text_rows(self.details, 2) == ["Uses preset", "Uses preset"]
+        self.dialog.close()
+        self.open_inventory()
+        assert self.details.isColumnHidden(2)
         self.dialog.close()
 
     def list(self):
@@ -171,6 +215,85 @@ class DesktopCheck:
         dialog.web.evalWithCallback(script, result.append)
         wait_until(lambda: result, "Deck Options JavaScript")
         return result[0]
+
+    def double_click(self):
+        self.open_inventory(count=len(self.mw.col.decks.all_config()))
+        self.choose_preset("Language Review")
+        path = "Languages::French::Vocabulary"
+        did = self.mw.col.decks.id_for_name(path)
+        opened = []
+        gui_hooks.deck_options_did_load.append(opened.append)
+        try:
+            for column in (0, 1, 2, None):
+                self.details.selectRow(0)
+                if column == 2:
+                    self.dialog.findChild(QCheckBox).click()
+                if column is None:
+                    # The signal carries the target independently of the current selection.
+                    self.details.cellDoubleClicked.emit(1, 0)
+                else:
+                    point = self.details.visualItemRect(self.details.item(1, column)).center()
+                    QTest.mouseClick(self.details.viewport(), Qt.MouseButton.LeftButton, pos=point)
+                    QTest.mouseDClick(self.details.viewport(), Qt.MouseButton.LeftButton, pos=point)
+                native = wait_until(lambda: opened and opened[-1], f"Deck Options from column {column}")
+                assert len(opened) == 1
+                assert isinstance(native, DeckOptionsDialog)
+                assert self.web_eval(native, "location.pathname").endswith(f"/{did}")
+                self.details.cellDoubleClicked.emit(0, 0)
+                self.options_button().clicked.emit(False)
+                assert self.visible_options() == [native]
+                native.close()
+                wait_until(lambda: self.options_button().isEnabled(), "inventory refresh after cancel")
+                opened.clear()
+        finally:
+            gui_hooks.deck_options_did_load.remove(opened.append)
+        self.dialog.close()
+
+    def visible_options(self):
+        return [
+            widget for widget in self.mw.app.topLevelWidgets()
+            if isinstance(widget, DeckOptionsDialog) and widget.isVisible()
+        ]
+
+    def guarded_options(self):
+        col = self.mw.col
+        did = add_deck(col, "Temporary stale deck", DEFAULT_DECK_ID)
+        self.open_inventory(count=len(col.decks.all_config()))
+        self.choose_preset("Default")
+        row = text_rows(self.details).index("Temporary stale deck")
+        self.details.selectRow(row)
+        button = self.options_button()
+
+        blank = self.details.viewport().rect().bottomLeft()
+        assert self.details.itemAt(blank) is None
+        QTest.mouseDClick(self.details.viewport(), Qt.MouseButton.LeftButton, pos=blank)
+        assert not self.visible_options()
+        self.details.cellDoubleClicked.emit(-1, 0)
+        assert not self.visible_options()
+        self.details.selectRow(row)
+
+        gui_hooks.day_did_change()
+        assert not button.isEnabled()
+        self.details.cellDoubleClicked.emit(row, 0)
+        button.clicked.emit(False)
+        assert not self.visible_options()
+        wait_until(button.isEnabled, "inventory refresh after day change")
+
+        self.mw.col = None
+        try:
+            self.details.cellDoubleClicked.emit(row, 0)
+            button.click()
+            assert not self.visible_options()
+        finally:
+            self.mw.col = col
+
+        col.decks.remove([did])
+        self.details.cellDoubleClicked.emit(row, 0)
+        assert not button.isEnabled()
+        assert not self.visible_options()
+        wait_until(button.isEnabled, "inventory refresh after stale deck activation")
+        assert "Temporary stale deck" not in text_rows(self.details)
+        self.dialog.close()
 
     def native(self):
         self.open_inventory(count=len(self.mw.col.decks.all_config()))
@@ -297,7 +420,10 @@ def main() -> int:
         nonlocal status
         try:
             desktop = DesktopCheck(base)
-            for name in sys.argv[2:] or ["snapshot", "list", "native", "rollover", "profile"]:
+            for name in sys.argv[2:] or [
+                "snapshot", "window_controls", "review_limits", "list", "double_click",
+                "guarded_options", "native", "rollover", "profile",
+            ]:
                 getattr(desktop, name)()
                 print(f"Anki {aqt.appVersion} {name} check passed", flush=True)
             status = 0

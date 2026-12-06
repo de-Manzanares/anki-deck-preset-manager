@@ -23,13 +23,14 @@ assignments live in Anki's collection.
 
 - Search by preset name or full deck path. Use **Usage** to show all, used, or
   unused presets. Click **Preset** or **Decks** to sort the inventory.
-- Select a preset to see its assigned decks, full paths, and daily-limit
-  overrides. **This deck** is saved on that deck. **Today only** takes
-  precedence for that limit until Anki's next study day.
-- Select a deck and click **Open Deck Options** to edit it in Anki. Saving a
-  shared preset setting affects all decks using that preset. Changing the
-  preset for a deck moves its assignment. Review the options in Anki before
-  saving. The inventory refreshes when Deck Options closes.
+- Select a preset to see its assigned decks, full paths, and overrides for
+  new cards per day. Check **Show maximum reviews per day** to see review
+  limits. **This deck** is saved on that deck. **Today only** takes precedence
+  for that limit until Anki's next study day.
+- Double-click an assigned deck, or select it and click **Open Deck Options**,
+  to edit it in Anki. Saving a shared preset setting affects all decks using
+  that preset. Changing the preset for a deck moves its assignment. Review the
+  options in Anki before saving. The inventory refreshes when Deck Options closes.
 
 ## Verify
 

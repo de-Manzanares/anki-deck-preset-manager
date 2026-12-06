@@ -12,6 +12,7 @@ from aqt.operations import QueryOp
 from aqt.qt import (
     QAbstractItemView,
     QAction,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -97,7 +98,12 @@ class PresetManager:
 
 class PresetDialog(QDialog):
     def __init__(self, mw: AnkiQt, col: Collection) -> None:
-        super().__init__(mw)
+        super().__init__(
+            mw,
+            Qt.WindowType.Window
+            | Qt.WindowType.WindowMinMaxButtonsHint
+            | Qt.WindowType.WindowCloseButtonHint,
+        )
         self._mw = mw
         self._col: Collection | None = col
         self._closed = False
@@ -147,19 +153,24 @@ class PresetDialog(QDialog):
         deck_header = self._deck_table.horizontalHeader()
         for column in (1, 2):
             deck_header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        self._deck_table.setColumnHidden(2, True)
         self._deck_table.itemSelectionChanged.connect(self._update_options_button)
+        self._deck_table.cellDoubleClicked.connect(self._open_clicked_deck_options)
         self._deck_table.hide()
         self._deck_status = QLabel()
+        show_reviews = QCheckBox("Show maximum reviews per day")
+        show_reviews.toggled.connect(self._show_review_limits)
         self._open_options = QPushButton("Open Deck Options")
         self._open_options.setEnabled(False)
         self._open_options.hide()
-        self._open_options.clicked.connect(self._open_deck_options)
+        self._open_options.clicked.connect(lambda: self._open_deck_options(self._selected_deck()))
         details = QWidget()
         detail_layout = QVBoxLayout(details)
         detail_layout.setContentsMargins(0, 0, 0, 0)
         detail_layout.addWidget(self._deck_table)
         detail_controls = QHBoxLayout()
         detail_controls.addWidget(self._deck_status, 1)
+        detail_controls.addWidget(show_reviews)
         detail_controls.addWidget(self._open_options)
         detail_layout.addLayout(detail_controls)
 
@@ -313,14 +324,27 @@ class PresetDialog(QDialog):
             not self._loading and self._native_options is None and self._selected_deck() is not None
         )
 
-    def _open_deck_options(self) -> None:
+    def _show_review_limits(self, show: bool) -> None:
+        self._deck_table.setColumnHidden(2, not show)
+        self._deck_table.resizeRowsToContents()
+
+    def _open_clicked_deck_options(self, row: int, column: int) -> None:
+        if self._deck_table.item(row, column) is not None and not self._deck_table.isColumnHidden(column):
+            self._open_deck_options(self._visible_decks[row])
+
+    def _open_deck_options(self, assigned: AssignedDeck | None) -> None:
         col = self._col
-        selected = self._selected_deck()
-        if col is None or col is not self._mw.col or selected is None:
+        if (
+            assigned is None
+            or col is None
+            or col is not self._mw.col
+            or self._loading
+            or self._native_options is not None
+        ):
             return
 
         # Use an exact lookup: the deck could have been removed since the snapshot.
-        deck = col.decks.get_legacy(selected.id)
+        deck = col.decks.get_legacy(assigned.id)
         if not deck or deck["dyn"]:
             self.refresh()
             return
