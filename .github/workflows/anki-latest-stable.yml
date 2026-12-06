@@ -2,7 +2,7 @@ name: Latest stable Anki
 
 on:
   schedule:
-    - cron: '23 13 * * 1'
+    - cron: '33 3 * * 1'
   workflow_dispatch:
 
 permissions:
