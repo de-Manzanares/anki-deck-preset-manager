@@ -5,5 +5,7 @@ import aqt
 from .dialog import PresetManager
 
 
+__version__ = "0.1.0"
+
 if aqt.mw is not None:
     PresetManager(aqt.mw)

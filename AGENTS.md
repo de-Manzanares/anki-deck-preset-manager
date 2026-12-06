@@ -54,6 +54,15 @@ Give the behavior reviewer the agreed brief version and relevant baseline contex
 
 The author follows the [red–green–refactor cycle](coding-best-practices-for-agents.md#testing) for one behavior at a time, uses focused checks during each cycle, and records the commands and observed results. If a required test cannot run, record it as unrun and follow the readiness rule in [review and repair](#review-and-repair). For pure refactors, check the behavior callers rely on. For documentation-only changes, run applicable documentation checks.
 
+## Release versioning
+
+Use [Semantic Versioning 2.0.0](https://semver.org/) for the add-on. Its compatibility promises cover documented user-facing behavior, supported Anki Desktop releases, and any data formats the add-on persists.
+
+- **During `0.x` development.** The public contract can change. Start at `0.1.0`. For this project, bump the minor version for new features or changes to compatibility, and bump the patch version for backward-compatible fixes.
+- **From `1.0.0` onward.** Bump the major version for breaking changes, the minor version for backward-compatible features or deprecations, and the patch version for backward-compatible bug fixes.
+
+Compare the full release candidate with the last released version and use the largest applicable bump. Reset the patch to zero on a minor bump and both the minor and patch to zero on a major bump. Set the canonical `__version__` in [the add-on package](anki_deck_preset_manager/__init__.py). Before releasing, verify that the candidate reports that version and that the README and any release tags or artifact names use the matching add-on version. Keep the contents of a released version fixed. Ship changes under a new version.
+
 ## Review and repair
 
 Use this protocol for every repository-changing assignment, including merge assignments.

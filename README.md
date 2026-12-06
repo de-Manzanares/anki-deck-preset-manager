@@ -6,7 +6,9 @@ empty decks.
 
 ## Install locally
 
-This add-on targets Anki Desktop 26.09.5.
+Deck Preset Manager `0.1.0` is the first usable add-on version. It targets
+Anki Desktop `26.09.5`, which is versioned separately. The add-on version is
+defined in [`anki_deck_preset_manager/__init__.py`](anki_deck_preset_manager/__init__.py).
 
 1. In Anki, open **Tools → Add-ons → View Files** to find the add-ons folder.
 2. Copy the entire `anki_deck_preset_manager` folder from this checkout into
