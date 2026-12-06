@@ -1,5 +1,23 @@
 # Anki Deck Preset Manager plan
 
+## Current status
+
+- The read-only inventory is implemented. It shows saved presets, their direct
+  ordinary-deck assignments, full deck paths, and daily limit overrides. It
+  supports search, usage filters, sorting, and switching profiles.
+- **Open Deck Options** opens Anki's native dialog for the selected deck. The
+  inventory refreshes when the dialog closes. Desktop acceptance covers
+  both the study-day change notification and the fallback timer that expire
+  **Today only** values in an open inventory.
+- The add-on declares version `0.1.0`. Anki Desktop `26.09.5` is the pinned
+  target, with a separate `26.09.4` compatibility check. The local repository
+  had no Git tags at the time of this update. [Add-on version](anki_deck_preset_manager/__init__.py) ·
+  [Verification instructions](README.md#verify)
+- Local checks are in place. The planned GitHub Actions will run the pinned
+  collection suite and an advisory latest-stable check. Building and verifying
+  a distributable add-on package are also planned. [Planned CI](CI-GUIDELINES.md#planned-github-actions) ·
+  [Release package checks](CI-GUIDELINES.md#release-packages)
+
 ## Native Anki baseline
 
 In Anki Desktop 26.09.5, Deck Options opens in the context of a deck. Its
@@ -109,13 +127,38 @@ has these presets and ordinary deck assignments.
   assignments stay the same. Switch to a separate profile and check that its
   own presets, counts, and deck actions populate the inventory.
 
+## Roadmap priorities
+
+1. **Remove unused presets.** Start from the **Unused** filter and preview
+   the presets to remove. Let users uncheck presets before confirming and
+   always protect **Default**, even when it is unused. Tell users before
+   confirmation that preset deletion requires a full sync. In a disposable
+   Anki Desktop 26.09.5 collection, one native Undo restored both deleted
+   presets and cleared the full-sync requirement before syncing. Redo
+   reapplied the deletion.
+2. **Optimize all presets.** Run Anki's native FSRS optimization operation on
+   demand. Plan to display each preset's result and a last-run summary.
+   Determine how to obtain structured per-preset results since the native
+   operation currently logs each outcome and returns a collection change
+   summary.
+3. **Scheduled optimization.** Build on the manual optimization workflow
+   after it is available. Make scheduling opt-in. Decide the cadence and
+   what should happen when the profile is closed at the scheduled time.
+
+Use Anki's native Undo and Redo for supported bulk changes. Group each
+confirmed change into a single undo step where Anki supports it.
+
 ## Later milestones
 
 - **Bulk reassignment.** Preview the exact decks, their current and proposed
   presets, and relevant deck-level limit overrides before applying changes.
 - **By deck view.** Browse the deck hierarchy and see each deck's assigned
   preset.
-- **Preset comparison.** Compare shared settings side by side and highlight
-  differences.
+- **Preset comparison and consolidation.** Compare shared settings side by
+  side and highlight differences. For identical presets, preview which
+  preset to keep, which decks would move to it, and which unused duplicate
+  presets would be removed.
+- **Optional bulk editing of deck-level overrides.** Preview edits to
+  per-deck daily limits independently of shared preset settings.
 - **Optional custom groups or tags.** Revisit after usage shows a need for
   organization beyond names and assignment filters.
