@@ -13,9 +13,10 @@
   target, with a separate `26.09.4` compatibility check. The local repository
   had no Git tags at the time of this update. [Add-on version](anki_deck_preset_manager/__init__.py) ·
   [Verification instructions](README.md#verify)
-- Local checks are in place. The planned GitHub Actions will run the pinned
-  collection suite and an advisory latest-stable check. Building and verifying
-  a distributable add-on package are also planned. [Planned CI](CI-GUIDELINES.md#planned-github-actions) ·
+- Local checks are in place. The repository defines GitHub Actions workflows for
+  the pinned collection suite and an advisory latest-stable check. Activation on
+  GitHub is pending. Building and verifying a distributable add-on package are
+  planned. [GitHub Actions](CI-GUIDELINES.md#github-actions) ·
   [Release package checks](CI-GUIDELINES.md#release-packages)
 
 ## Native Anki baseline
