@@ -1,0 +1,129 @@
+# Software development workflow
+
+The chat where the user sends prompts is the administrator. It owns the request from intake through delivery. Each assignment has one author who implements the change, verifies it, coordinates review, and makes repairs.
+
+Maintain the shared workflow in this file. Maintain technical standards in [Coding best practices for AI authors and reviewers](coding-best-practices-for-agents.md). Link to the section that owns a rule wherever another step depends on it. Keep component-specific instructions in the component’s own `AGENTS.md` and read any that apply to the files you touch.
+
+## Align the request
+
+- Handle status questions, discussion, and read-only reviews directly. For work that changes the repository, including documentation, configuration, and tests, assign a read-only intention alignment agent. For a mixed request, send the portion that requires changes.
+- Give the agent the original request, relevant context, and prior decisions. The agent and administrator prepare an author brief with the requested outcome, constraints, examples, and acceptance criteria. Record whether delivery is local or includes a GitHub push or pull request authorized by the user. Use documentation, current behavior, tests, and affected callers to settle routine questions. Distinguish explicit requirements, assumptions, and decisions left to the author.
+- Raw user requests, raw clarification replies, and the original chat history stay with the administrator and intention alignment agent. Start author, merge author, and reviewer delegations fresh with no inherited conversation history. Give each only the derived brief and the scoped context needed for the role. Keep this boundary when updating delegations or recording and handing off assignments.
+- Before assigning an author, the administrator posts the exact agreed brief in the user’s chat. If the brief changes materially, the administrator posts the exact revised brief before affected work resumes. Treat these posts as progress updates and proceed under the usual clarification rules.
+- Authors, including merge authors, resolve questions from the brief and available evidence. Send unresolved questions to the administrator with the supporting evidence and decision needed. The administrator consults the intention alignment agent and alone asks the user focused questions if they remain unresolved. The administrator returns the answers to the same agent. If the required alignment agent is unavailable, report the blocker and hold the affected changes.
+- The administrator handles clarifications and follow-ups in the existing assignment and reuses its alignment agent when available. The administrator gives the author the revised brief, and the author shares it with affected reviewers. Pause affected steps while a material question is pending or a scope change is being aligned. Resume after any required post and once the revised brief reaches affected roles. Reconfirm affected approvals before integration. Honor user requests to pause or stop immediately. Unrelated assignments may continue.
+
+## Set up the assignment
+
+1. Select the user-specified integration branch, otherwise use the repository’s established integration branch. Fall back to its default branch. Start from the target’s current commit unless the assignment needs a specific prerequisite revision. Record the target, exact base commit, and any prerequisite revisions before assigning work.
+2. Create a dedicated Git branch and worktree for every repository-changing assignment, even a single assignment. Give the author the brief, branch, worktree path, exact base commit, integration target, and any prerequisite revisions. Keep the assignment’s changes and commits there. Preserve user changes in existing checkouts. If the target checkout contains unrelated work, use a clean integration worktree when Git permits.
+3. For parallel work, define each author’s scope and agree on ownership of shared files and merge order before editing. Track these decisions and [substantive prerequisites](#prerequisites) in the [active assignment register](#active-assignment-register).
+4. Divide substantial changes into reviewable checkpoints. Review a new interface, data representation, or shared dependency with its first real use before building on it. Keep each behavior change with the checks that demonstrate it.
+
+**Before the repository has a first commit**, identify the intended integration branch. The administrator records the starting state of every affected destination, including paths that are absent, and creates an isolated orphan worktree for the author to prepare a fixed draft and coordinate both reviews under the [review protocol](#review-and-repair).
+
+Immediately before applying the approved draft, the administrator compares each affected destination with its recorded starting state. If a destination has changed, have the author reconcile the draft with the intervening edits and run the resulting fixed draft through review again. Record the destination state used for reconciliation and compare against it before applying the newly approved draft. Apply the exact approved draft while preserving unrelated local work. If initialization is in scope, the administrator obtains any required user decision before committing the approved starting files and recording the first commit as the base. Continue independent planning while waiting for a decision. The regular branch and merge procedure starts after the first commit.
+
+### Prerequisites
+
+Record the owner of each substantive prerequisite supplied by another assignment. Mark it pending until the required checks pass and the approvals or applicable waivers are recorded under the [review protocol](#review-and-repair). Record the exact commit or fixed draft this review covers. While review is pending, proceed with planning and work that can be done independently. Base dependent work on the recorded revision or verify that the chosen base contains the recorded prerequisite content. Integrate prerequisites before their dependents when landing assignments separately, and keep the same order when preparing a [combined merge candidate](#coordinate-overlapping-or-changed-integrations).
+
+If a prerequisite changes, update the register and notify affected authors and reviewers. Reconcile dependent work against the updated reviewed revision and rerun affected checks and reviews before integration.
+
+## Implement and verify
+
+The author uses the agreed brief and the [author checklist](coding-best-practices-for-agents.md#author) to implement each checkpoint. Identify required checks from the repository instructions and the agreed brief. Run the full required set on the exact final version in a [clean verification workspace](coding-best-practices-for-agents.md#verification-workspace) before handoff. Record which checks passed, failed, or could not run in the verification record. If repository evidence calls a material requirement into question, return to [intention alignment](#align-the-request).
+
+Reviewers use a [scratch copy](coding-best-practices-for-agents.md#verification-workspace) for checks that write files. Keep the author’s worktree and the reviewed files untouched by those checks.
+
+### Test-driven development
+
+For new or changed software behavior, including bug fixes, start behavior review before implementation. During [intention alignment](#align-the-request), the intention alignment agent and administrator express the acceptance criteria as observable outcomes for the ordinary case and any material boundary or failure cases. For a bug fix, identify the triggering condition and the expected result.
+
+Give the behavior reviewer the agreed brief version and relevant baseline context. The reviewer independently proposes cases and expected outcomes from the brief before consulting the author’s implementation plan. The author and reviewer agree on coverage. The author sends the agreed cases, expected outcomes, and coverage rationale to the administrator, who records them in the [active assignment register](#active-assignment-register) for use when work resumes or is reassigned. The author sends unresolved questions about intended behavior to the administrator through [intention alignment](#align-the-request).
+
+The author follows the [red–green–refactor cycle](coding-best-practices-for-agents.md#testing) for one behavior at a time, uses focused checks during each cycle, and records the commands and observed results. If a required test cannot run, record it as unrun and follow the readiness rule in [review and repair](#review-and-repair). For pure refactors, check the behavior callers rely on. For documentation-only changes, run applicable documentation checks.
+
+## Review and repair
+
+Use this protocol for every repository-changing assignment, including merge assignments.
+
+1. **Request two reviews.** The author requests final review from two independent, read-only reviewers. Reuse the [behavior reviewer](coding-best-practices-for-agents.md#behavior-reviewer) who proposed coverage when available, or spawn one if needed. Spawn a [code reviewer](coding-best-practices-for-agents.md#code-reviewer). Give both the same identified brief version, exact commit or fixed draft, base and diff when applicable, and verification record, along with any scoped context they need. The behavior reviewer checks that the tests assert the outcomes in the brief. The code reviewer checks that the tests exercise the relevant paths and would catch the defect or missing behavior. Keep their initial reviews independent. Each reports directly to the author.
+2. **Collect findings.** Each reviewer identifies both the brief version and the exact commit or fixed draft examined in their findings or explicit sign-off. A blocking finding identifies the location, triggering condition, consequence, and expected behavior. Label suggestions and identify material verification gaps.
+3. **Repair and recheck.** The author records the disposition of each finding, makes repairs, reruns affected checks, and sends both reviewers the current brief version and exact commit or fixed draft, with the revised diff when applicable. If either the brief version or the content changes, each reviewer rechecks affected work or explicitly confirms that their earlier approval covers the updated pair. When work spans checkpoints, both reviewers reconcile prior approvals against the final revision. Check coverage across checkpoints, changes to approved work, and effects on dependents. Reopen affected work and confirm which approvals still apply.
+4. **Resolve questions and disputed blockers.** Reviewers bring questions to the author. The author uses [intention alignment](#align-the-request) to escalate unresolved questions and disputed blocking findings. The author records the outcome and continues the review loop with both reviewers once the revised brief reaches the affected roles.
+5. **Determine readiness.** Repeat repairs and rechecks until required checks pass, blocking findings are resolved, and both approvals cover the same final brief version and exact commit or fixed draft. A failed or unrun required check blocks integration, including application of a pre-commit draft. If a reviewer is unavailable, the author reports the blocker to the administrator and keeps the assignment open unless the user explicitly waives that review. Record any waiver and the review it covers.
+6. **Hand off the result.** The author gives the administrator the final brief version, exact final content commit (the fixed draft before the first commit), verification record, and review outcomes, including any waiver. For a merge candidate, include any conflict resolutions.
+
+## Audit existing work
+
+The administrator defines what the audit should establish, records the exact baseline commit or fixed draft, and identifies the scope and any exclusions. Auditors inspect that version read-only and report what they examined, including any gaps, with enough evidence for the administrator to verify each finding.
+
+Keep a dated audit record in the existing tracker or assignment record. Include the baseline, scope and coverage, evidence such as file and symbol locations or check results, and the administrator’s verification and disposition of each finding. Record unresolved questions and what would settle them. Close the audit after accounting for the full scope and recording every finding’s disposition. Use verified findings that require repair as inputs to the [assignment workflow](#align-the-request). Track repair and approval separately under the [review protocol](#review-and-repair).
+
+Preserve the audited baseline and mark the affected scope for re-audit if later changes affect audited work or its substantive dependencies. Record any follow-up audit against the revision and scope actually examined.
+
+## Integrate and deliver
+
+Advance the target only when integration is authorized under the agreed
+delivery scope. This applies to both direct fast-forwards and dedicated merge
+candidates.
+
+### Hold reviewed work
+
+When work is ready and delivery stops at a local commit or awaits confirmation,
+record it as **reviewed, held for integration** in the
+[active assignment register](#active-assignment-register). Report the approved
+commit and the condition for resuming integration. When that condition is met,
+verify the recorded approval and current target before choosing an integration
+path.
+
+### Fast-forward an unchanged reviewed commit
+
+The administrator may carry forward the source approvals when the exact final
+source commit is ready under its workflow, the current target tip is the base
+against which that commit was reviewed, the move is a fast-forward, and the
+commit covers all work being integrated without any pending changes that require
+joint reconciliation. Verify the brief version, required checks, and approvals
+or applicable waivers against that exact commit.
+
+When review records are committed after approval, the administrator may
+fast-forward to a descendant of the approved commit after verifying that the
+entire diff from the approved commit to that descendant only records approvals,
+applicable waivers, check results, and the resulting review status for that
+approved commit. Apply the same authorization and fast-forward conditions to
+the descendant. Use the [review protocol](#review-and-repair) before integrating
+a candidate with any other changes.
+
+Advance the target to the verified destination with the recorded tip as a
+precondition. Record and report the exact reviewed commit and the exact commit
+that landed.
+
+### Coordinate overlapping or changed integrations
+
+After source handoff, use a dedicated merge assignment for integrations that
+need a combined candidate or a new reviewed base. As soon as pending assignments
+may affect the same behavior, shared files, or substantive dependencies,
+identify a merge author and the independent reviewers required by the
+[review protocol](#review-and-repair). Record the overlap and proposed merge
+order and coordinate affected assignments before landing any of them. Changes
+can interact even when Git combines them without a textual conflict.
+
+1. Use [assignment setup](#set-up-the-assignment). Give the merge author the relevant briefs, the target and its current tip, the verified source commits, their [dependency order](#prerequisites), and the known overlaps. Leave the target untouched while the team prepares and reviews the candidate.
+2. The merge author prepares a single candidate in the merge worktree. Work with the source authors to reconcile conflicting edits and interactions, verify that the candidate preserves each assignment's approved outcome, and rerun required checks on the combined result. If integration changes software behavior, including a bug fix, apply [test-driven development](#test-driven-development) to that change.
+3. The merge assignment's independent reviewers check the exact candidate under the [review protocol](#review-and-repair). Review the resolutions, affected dependencies, and evidence for the combined behavior. The administrator verifies the candidate, required checks, and approvals or applicable waivers before advancing the target with the recorded tip as a precondition.
+4. If the target moves, pause the update and return to the dedicated merge assignment to reconcile, recheck, and review against the new tip. Use this path as well if the target moves during a direct fast-forward attempt.
+
+After integration, delete merged assignment branches when active work no longer
+needs them. Before deleting each branch, verify that its changes are in the
+integration branch and that no worktree has it checked out. Reconcile the
+delivered diff with the requested outcome and report the revision, checks,
+review outcomes, and any outstanding limitations.
+
+Throughout the request, give progress updates at meaningful milestones, especially when findings change the plan. Continue through recoverable failures and in-scope repairs. When blocked, report what remains and the information, access, or decision needed to resume.
+
+## Active assignment register
+
+The administrator keeps one durable entry per active assignment in the existing task tracker or assignment record. Otherwise, use the administrator’s persistent task record. Record the scope, author, worktree, branch, base commit, integration target, [prerequisites](#prerequisites), merge order where relevant, current revision, checks, review status, blockers, and next action.
+
+For work held for integration, keep the entry open with the exact approved commit and reviewed base, the brief version, check results, approvals or applicable waivers, and the release condition and next action. Update the entry at assignment, scope or dependency changes, handoffs, readiness decisions or reviews, and integration. On resumption, read the entry and verify the recorded branch, revision, and working tree before continuing in the assigned worktree. For a held assignment, also verify the release condition and target tip. Close the entry with the integration revision and any outstanding limitations.
