@@ -34,7 +34,7 @@ from aqt.qt import (
 from .inventory import AssignedDeck, Inventory, Limit, Preset, read_inventory
 
 if TYPE_CHECKING:
-    from anki.collection import Collection
+    from anki.collection import Collection, OpChanges
     from aqt.main import AnkiQt
 
 
@@ -55,6 +55,7 @@ class PresetManager:
         gui_hooks.collection_will_temporarily_close.append(self._collection_closing)
         gui_hooks.collection_did_temporarily_close.append(self._collection_reopened)
         gui_hooks.day_did_change.append(self._day_changed)
+        gui_hooks.operation_did_execute.append(self._operation_executed)
 
     def _profile_opened(self) -> None:
         self._profile_active = True
@@ -75,6 +76,14 @@ class PresetManager:
     def _day_changed(self) -> None:
         if self._dialog is not None:
             self._dialog.refresh()
+
+    def _operation_executed(self, changes: OpChanges, _initiator: object | None) -> None:
+        if (
+            self._profile_active
+            and self._dialog is not None
+            and (changes.deck or changes.deck_config)
+        ):
+            self._dialog.request_refresh()
 
     def _open(self) -> None:
         col = self._mw.col
@@ -108,6 +117,10 @@ class PresetDialog(QDialog):
         self._col: Collection | None = col
         self._closed = False
         self._loading = False
+        self._refresh_pending = False
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setSingleShot(True)
+        self._refresh_timer.timeout.connect(self.refresh)
         self._presets: tuple[Preset, ...] = ()
         self._visible_presets: list[Preset] = []
         self._visible_decks: tuple[AssignedDeck, ...] = ()
@@ -193,6 +206,8 @@ class PresetDialog(QDialog):
     def _on_finished(self) -> None:
         self._closed = True
         self._col = None
+        self._refresh_timer.stop()
+        self._refresh_pending = False
         self._rollover.stop()
         self._presets = ()
         self._visible_presets.clear()
@@ -200,10 +215,23 @@ class PresetDialog(QDialog):
         if self._native_options is not None:
             self._native_options.require_close()
 
+    def request_refresh(self) -> None:
+        if self._col is None or self._mw.col is not self._col:
+            return
+        if self._loading:
+            self._refresh_pending = True
+        # Closing the inventory's Deck Options always requests a refresh.
+        elif self._native_options is None and not self._refresh_timer.isActive():
+            self._refresh_timer.start(0)
+
     def refresh(self) -> None:
         col = self._col
-        if col is None or self._loading or self._native_options is not None:
+        if col is None or self._mw.col is not col:
             return
+        if self._loading or self._native_options is not None:
+            self.request_refresh()
+            return
+        self._refresh_timer.stop()
         self._loading = True
         self._status.setText("Loading presets…")
         self._status.setToolTip("")
@@ -219,25 +247,36 @@ class PresetDialog(QDialog):
         ).run_in_background()
 
     def _show_error(self, error: Exception) -> None:
-        if not self._closed and self._mw.col is self._col:
-            self._loading = False
-            self._presets = ()
-            self._show_presets()
-            self._status.setText("Unable to load deck presets.")
-            self._status.setToolTip(str(error))
+        if not self._accept_refresh_result():
+            return
+        self._presets = ()
+        self._show_presets()
+        self._status.setText("Unable to load deck presets.")
+        self._status.setToolTip(str(error))
 
     def _show_inventory(self, inventory: Inventory | None) -> None:
-        if self._closed or self._mw.col is not self._col:
-            return
-        self._loading = False
         if inventory is None:
             self._show_error(RuntimeError("The collection is unavailable."))
+            return
+        if not self._accept_refresh_result():
             return
         self._presets = inventory.presets
         self._show_presets()
         # The inventory can stay open outside the main window's day-change path.
         delay_ms = max(100, ceil((inventory.day_cutoff - time()) * 1000))
         self._rollover.start(delay_ms)
+
+    def _accept_refresh_result(self) -> bool:
+        if self._col is None or self._mw.col is not self._col:
+            return False
+        self._loading = False
+        if self._refresh_pending:
+            # A newer request makes this result obsolete. Keep the current selection
+            # until the follow-up can restore it against the newest snapshot.
+            self._refresh_pending = False
+            self.request_refresh()
+            return False
+        return True
 
     def _sort(self, column: int) -> None:
         self._ascending = not self._ascending if column == self._sort_column else True
@@ -354,7 +393,8 @@ class PresetDialog(QDialog):
 
     def _native_options_closed(self) -> None:
         self._native_options = None
-        self.refresh()
+        # Anki emits the save operation hook just after closing the native dialog.
+        self.request_refresh()
 
 
 def _table(name: str, headers: tuple[str, ...]) -> QTableWidget:

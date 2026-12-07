@@ -5,17 +5,20 @@ from math import ceil
 from pathlib import Path
 import shutil
 import sys
+from threading import Event
 import time
 import traceback
 from unittest.mock import patch
 
 import anki.lang
-from anki.collection import Collection
-from anki.decks import DEFAULT_DECK_CONF_ID, DEFAULT_DECK_ID
+from anki.collection import Collection, OpChanges
+from anki.decks import DEFAULT_DECK_CONF_ID, DEFAULT_DECK_ID, UpdateDeckConfigs
 from anki.utils import point_version
 import aqt
 from aqt import gui_hooks
 from aqt.deckoptions import DeckOptionsDialog
+from aqt.operations.collection import redo, undo
+from aqt.operations.deck import rename_deck, update_deck_configs
 from aqt.profiles import ProfileManager
 from aqt.qt import (
     QCheckBox, QComboBox, QItemSelectionModel, QLabel, QLineEdit, QPushButton, QTableWidget,
@@ -299,19 +302,32 @@ class DesktopCheck:
         self.dialog.close()
 
     def native(self):
+        from anki_deck_preset_manager import dialog
+
+        with patch.object(dialog, "read_inventory", wraps=dialog.read_inventory) as reads:
+            self._check_native_options(reads)
+
+    def _check_native_options(self, reads):
         self.open_inventory(count=len(self.mw.col.decks.all_config()))
         self.choose_preset("Language Review")
         path = "Languages::French::Vocabulary"
         did = self.mw.col.decks.id_for_name(path)
         before = {deck["id"]: deck for deck in self.mw.col.decks.all()}
+        reads.reset_mock()
         native = self.open_options(path, move_focus=True)
         assert self.web_eval(native, "location.pathname").endswith(f"/{did}")
         choice = "document.querySelector('.button-bar [role=combobox]')"
         assert "Language Review" in self.web_eval(native, f"{choice}.textContent")
+        gui_hooks.operation_did_execute(OpChanges(deck=True), None)
+        QTest.qWait(100)
+        assert reads.call_count == 0
         native.close()
         wait_until(lambda: self.options_button().isEnabled(), "inventory refresh after cancel")
+        QTest.qWait(100)
+        assert reads.call_count == 1
         assert {deck["id"]: deck for deck in self.mw.col.decks.all()} == before
 
+        reads.reset_mock()
         native = self.open_options(path)
         self.web_eval(native, f"{choice}.click()")
         wait_until(
@@ -334,6 +350,8 @@ class DesktopCheck:
             lambda: dict(zip(text_rows(self.presets), text_rows(self.presets, 1)))["Language Review"] == "1",
             "inventory refresh after native save",
         )
+        QTest.qWait(100)
+        assert reads.call_count == 1
         assert text_rows(self.details) == ["Languages::French"]
         self.choose_preset("Travel Review")
         assert text_rows(self.presets, 1)[self.presets.currentRow()] == "3"
@@ -347,6 +365,129 @@ class DesktopCheck:
         assert all(before[did][field] == after[did][field] for field in stable_fields)
         assert before[did]["conf"] != after[did]["conf"]
         self.dialog.close()
+
+    def external_operations(self):
+        col = self.mw.col
+        primary = col.decks.add_config_returning_id("Active Preset")
+        alternate = col.decks.add_config_returning_id("Zebra Preset")
+        target = add_deck(col, "Refresh Parent::Before", primary)
+        sibling = add_deck(col, "Refresh Parent::Middle", primary)
+        add_deck(col, "Refresh Parent::Other", alternate)
+        parent = col.decks.id_for_name("Refresh Parent")
+        self.open_inventory(count=len(col.decks.all_config()))
+        search = self.dialog.findChild(QLineEdit)
+        usage = self.dialog.findChild(QComboBox)
+        usage.setCurrentText("Used")
+        search.setText("  REFRESH  ")
+        self.presets.horizontalHeader().sectionClicked.emit(0)
+        self.choose_preset("Active Preset")
+        self.details.selectRow(0)
+
+        def assert_selection(preset, path):
+            assert self.presets.item(self.presets.selectedRanges()[0].topRow(), 0).text() == preset
+            assert self.details.item(self.details.selectedRanges()[0].topRow(), 0).text() == path
+
+        def set_preset(deck_id, preset_id, name=None):
+            data = col.decks.get_deck_configs_for_update(deck_id)
+            config = next(entry.config for entry in data.all_config if entry.config.id == preset_id)
+            if name is not None:
+                config.name = name
+            request = UpdateDeckConfigs(
+                target_deck_id=deck_id, configs=[config], limits=data.current_deck.limits
+            )
+            update_deck_configs(parent=self.mw, input=request).run_in_background()
+
+        rename_deck(
+            parent=self.mw, deck_id=target, new_name="Refresh Parent::Zed"
+        ).run_in_background()
+        wait_until(
+            lambda: text_rows(self.details) == ["Refresh Parent::Middle", "Refresh Parent::Zed"],
+            "renamed deck in the open inventory",
+        )
+        assert_selection("Active Preset", "Refresh Parent::Zed")
+
+        rename_deck(
+            parent=self.mw, deck_id=parent, new_name="Renamed Refresh Parent"
+        ).run_in_background()
+        path = "Renamed Refresh Parent::Zed"
+        wait_until(
+            lambda: text_rows(self.details) == ["Renamed Refresh Parent::Middle", path],
+            "descendant paths following the ancestor rename",
+        )
+        assert_selection("Active Preset", path)
+
+        set_preset(sibling, primary, "Zulu Preset")
+        wait_until(
+            lambda: text_rows(self.presets) == ["Zulu Preset", "Zebra Preset", "Default"],
+            "renamed preset in descending name order",
+        )
+        assert search.text() == "  REFRESH  " and usage.currentText() == "Used"
+        assert_selection("Zulu Preset", path)
+        search.setText("  ZED  ")
+        assert text_rows(self.presets) == ["Zulu Preset"]
+
+        set_preset(target, alternate)
+        wait_until(lambda: text_rows(self.presets) == ["Zebra Preset"], "new assignment in search")
+        assert text_rows(self.presets, 1) == ["2"]
+        assert path in text_rows(self.details)
+        undo(parent=self.mw)
+        wait_until(lambda: text_rows(self.presets) == ["Zulu Preset"], "undone assignment in search")
+        assert text_rows(self.presets, 1) == ["2"]
+        assert path in text_rows(self.details)
+        redo(parent=self.mw)
+        wait_until(lambda: text_rows(self.presets) == ["Zebra Preset"], "redone assignment in search")
+        assert text_rows(self.presets, 1) == ["2"]
+        assert path in text_rows(self.details)
+        assert search.text() == "  ZED  " and usage.currentText() == "Used"
+        self.dialog.close()
+
+    def operation_bursts(self):
+        from anki_deck_preset_manager import dialog
+
+        col = self.mw.col
+        deck = add_deck(col, "Burst Before", DEFAULT_DECK_CONF_ID)
+        self.open_inventory(count=len(col.decks.all_config()))
+        self.choose_preset("Default")
+        captured = Event()
+        release = Event()
+        read_inventory = dialog.read_inventory
+        snapshots = []
+
+        def record_snapshot(collection):
+            snapshot = read_inventory(collection)
+            snapshots.append(snapshot)
+            if len(snapshots) == 2:
+                captured.set()
+                assert release.wait(8)
+            return snapshot
+
+        with patch.object(dialog, "read_inventory", record_snapshot):
+            gui_hooks.operation_did_execute(OpChanges(note=True), None)
+            QTest.qWait(100)
+            assert not snapshots
+            for changes in (OpChanges(deck=True), OpChanges(deck_config=True), OpChanges(deck=True)):
+                gui_hooks.operation_did_execute(changes, None)
+            wait_until(lambda: snapshots and self.options_button().isEnabled(), "first burst read")
+            QTest.qWait(100)
+            assert len(snapshots) == 1
+
+            try:
+                gui_hooks.operation_did_execute(OpChanges(deck=True), None)
+                wait_until(captured.is_set, "held background snapshot")
+                # Its database read has finished. Apply two edits while the captured
+                # snapshot is still held so the first read cannot include either edit.
+                for path in ("Burst Interim", "Burst After"):
+                    changes = col.decks.rename(deck, path)
+                    gui_hooks.operation_did_execute(changes, None)
+            finally:
+                release.set()
+            wait_until(lambda: "Burst After" in text_rows(self.details), "newest deck name")
+            QTest.qWait(100)
+            assert len(snapshots) == 3
+            assert "Burst Before" not in text_rows(self.details)
+            assert "Burst Interim" not in text_rows(self.details)
+        self.dialog.close()
+        col.decks.remove([deck])
 
     def rollover(self):
         self.open_inventory(count=len(self.mw.col.decks.all_config()))
@@ -414,12 +555,33 @@ class DesktopCheck:
         col.decks.remove([did])
 
     def profile(self):
+        from anki_deck_preset_manager import dialog
+
         self.open_inventory(count=len(self.mw.col.decks.all_config()))
         finished = []
         self.dialog.finished.connect(finished.append)
         unloaded = []
-        self.mw.unloadProfile(lambda: unloaded.append(True))
-        wait_until(lambda: unloaded, "profile unload")
+        captured = Event()
+        release = Event()
+        read_inventory = dialog.read_inventory
+
+        def hold_snapshot(collection):
+            snapshot = read_inventory(collection)
+            captured.set()
+            assert release.wait(8)
+            return snapshot
+
+        with patch.object(dialog, "read_inventory", side_effect=hold_snapshot) as reads:
+            try:
+                gui_hooks.operation_did_execute(OpChanges(deck=True), None)
+                wait_until(captured.is_set, "old profile's background snapshot")
+                gui_hooks.operation_did_execute(OpChanges(deck=True), None)
+                self.mw.unloadProfile(lambda: unloaded.append(True))
+            finally:
+                release.set()
+            wait_until(lambda: unloaded, "profile unload")
+            QTest.qWait(100)
+            assert reads.call_count == 1
         assert finished and self.mw.col is None and not self.action.isEnabled()
 
         self.mw.pm.openProfile("Other Profile")
@@ -473,7 +635,8 @@ def main() -> int:
             desktop = DesktopCheck(base)
             for name in sys.argv[2:] or [
                 "snapshot", "window_controls", "review_limits", "list", "double_click",
-                "guarded_options", "native", "rollover", "rollover_timer", "profile",
+                "guarded_options", "native", "rollover", "rollover_timer",
+                "external_operations", "operation_bursts", "profile",
             ]:
                 getattr(desktop, name)()
                 print(f"Anki {aqt.appVersion} {name} check passed", flush=True)

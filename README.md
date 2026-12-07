@@ -31,6 +31,8 @@ assignments live in Anki's collection.
   to edit it in Anki. Saving a shared preset setting affects all decks using
   that preset. Changing the preset for a deck moves its assignment. Review the
   options in Anki before saving. The inventory refreshes when Deck Options closes.
+- The open inventory also refreshes after deck and preset changes made
+  elsewhere in Anki, including undo and redo.
 
 ## Verify
 
