@@ -807,6 +807,7 @@ class DesktopCheck:
             notice = next(label for label in window.findChildren(QLabel) if "<b>Built-in</b>" in label.text())
             assert notice.isVisible() and notice.textFormat() == Qt.TextFormat.PlainText
             assert "same weights" in notice.text() and "review scheduling" in notice.text().lower()
+            assert "Undo also reverses this format update" in notice.text()
             return notice
 
         notice = check_notice(preview)

@@ -155,7 +155,7 @@ class _RemovalPreview(QDialog):
         if copy is not None:
             self._copy_notice.setText(
                 f"Anki will copy the same weights from “{copy.name}” into its newer FSRS field. "
-                "Review scheduling stays the same."
+                "Review scheduling stays the same. One Undo also reverses this format update."
             )
         count = len(checked)
         noun = "Preset" if count == 1 else "Presets"
