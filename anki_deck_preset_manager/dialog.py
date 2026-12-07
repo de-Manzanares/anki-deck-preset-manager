@@ -25,6 +25,8 @@ from aqt.qt import (
     QSignalBlocker,
     QSplitter,
     QStackedWidget,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableWidget,
     QTableWidgetItem,
     QTimer,
@@ -40,11 +42,38 @@ from .inventory import AssignedDeck, Inventory, Limit, Preset, read_inventory
 if TYPE_CHECKING:
     from anki.collection import Collection, OpChanges
     from aqt.main import AnkiQt
+    from aqt.qt import QModelIndex, QSize
 
 
 TITLE = "Deck Preset Manager"
 DECK_LAYOUT = "deck_layout"
 DECK_ROLE = Qt.ItemDataRole.UserRole
+
+
+class _DeckTreeDelegate(QStyledItemDelegate):
+    def __init__(self, tree: QTreeWidget, flat_table: QTableWidget) -> None:
+        super().__init__(tree)
+        self._flat_table = flat_table
+        self._minimum_height = 0
+
+    def update_minimum_height(self) -> None:
+        table = self._flat_table
+        # The hidden vertical header also participates in resizeRowsToContents().
+        # Give it a section to measure when the dialog opens directly in Nested.
+        was_empty = table.rowCount() == 0
+        with QSignalBlocker(table):
+            if was_empty:
+                table.setRowCount(1)
+            self._minimum_height = table.verticalHeader().sectionSizeHint(0)
+            if was_empty:
+                table.setRowCount(0)
+
+    def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
+        size = super().sizeHint(option, index)
+        # The flat table adds a pixel for its grid line to the content height.
+        content_height = size.height() + int(self._flat_table.showGrid())
+        size.setHeight(max(content_height, self._minimum_height))
+        return size
 
 
 class PresetManager:
@@ -184,6 +213,8 @@ class PresetDialog(QDialog):
         self._deck_tree.header().setStretchLastSection(False)
         self._deck_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self._deck_tree.setWordWrap(True)
+        self._deck_tree_delegate = _DeckTreeDelegate(self._deck_tree, self._deck_table)
+        self._deck_tree.setItemDelegate(self._deck_tree_delegate)
         self._deck_tree.itemSelectionChanged.connect(self._update_options_button)
         self._deck_tree.itemDoubleClicked.connect(self._open_clicked_tree_options)
         for deck_view, header in (
@@ -430,6 +461,7 @@ class PresetDialog(QDialog):
     def _show_nested_decks(self, selected_id: int | None) -> None:
         tree = self._deck_tree
         tree.clear()
+        self._deck_tree_delegate.update_minimum_height()
         muted = tree.palette().brush(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text)
         assignments = {deck.path: deck for deck in self._visible_decks}
         items: dict[str, QTreeWidgetItem] = {}

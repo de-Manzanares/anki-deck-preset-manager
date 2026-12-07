@@ -679,8 +679,9 @@ class DesktopCheck:
         preset["new"]["perDay"] = 37
         col.decks.update_config(preset)
         preset_id = preset["id"]
+        french_path = "Paths::French"
         french_id = add_deck(
-            col, "Paths::French", preset_id, newLimit=15,
+            col, french_path, preset_id, newLimit=15,
             newLimitToday={"limit": 5, "today": col.sched.today},
         )
         first_path = "Paths::French::Vocabulary"
@@ -689,6 +690,8 @@ class DesktopCheck:
         duplicate_id = add_deck(
             col, duplicate_path, preset_id, newLimitToday={"limit": 0, "today": col.sched.today},
         )
+        standalone_path = "Standalone"
+        standalone_id = add_deck(col, standalone_path, preset_id)
         self.open_inventory(count=count + 1)
         self.choose_preset(preset_name)
         layout, close = self.settings("Flat")
@@ -698,11 +701,15 @@ class DesktopCheck:
             "5 · Today only\n15 · This deck (resumes next study day)",
             "37 · Preset",
             "0 · Today only",
+            "37 · Preset",
         ]
         assert text_rows(self.details, 1) == expected_limits
         assert self.details.isColumnHidden(2)
         hidden_reviews = text_rows(self.details, 2)
         close.click()
+        flat_heights = {
+            path: self.details.rowHeight(row) for row, path in enumerate(text_rows(self.details))
+        }
         self.details.selectRow(2)
 
         layout, close = self.settings("Flat")
@@ -712,10 +719,12 @@ class DesktopCheck:
         close.click()
         assert self.mw.addonManager.getConfig(addon)["other"] == 1
         assert text_rows(self.presets)[self.presets.currentRow()] == preset_name
-        assert text_rows(self.presets, 1)[self.presets.currentRow()] == "3"
-        assert tree.topLevelItemCount() == 1
+        assert text_rows(self.presets, 1)[self.presets.currentRow()] == "4"
+        assert tree.topLevelItemCount() == 2
         root = tree.topLevelItem(0)
+        standalone = tree.topLevelItem(1)
         assert root.text(0) == "Paths" and root.isExpanded() and root.childCount() == 2
+        assert standalone.text(0) == standalone_path
         french, spanish = root.child(0), root.child(1)
         assert (french.text(0), spanish.text(0)) == ("French", "Spanish")
         assert french.isExpanded() and spanish.isExpanded()
@@ -724,7 +733,7 @@ class DesktopCheck:
         assert first_leaf.toolTip(0) == first_path
         assert second_leaf.toolTip(0) == duplicate_path
         assert tree.selectedItems() == [second_leaf]
-        assigned = (french, first_leaf, second_leaf)
+        assigned = (french, first_leaf, second_leaf, standalone)
         assert [item.text(1) for item in assigned] == expected_limits
         assert tree.isColumnHidden(2)
         assert [item.text(2) for item in assigned] == hidden_reviews
@@ -732,7 +741,17 @@ class DesktopCheck:
             checkbox.isVisible() for checkbox in self.dialog.findChildren(QCheckBox)
             if checkbox.text() == "Show maximum reviews per day"
         )
-        assert tree.visualItemRect(french).height() > tree.visualItemRect(first_leaf).height()
+        single_line_rows = (
+            (root, first_path), (spanish, first_path), (first_leaf, first_path),
+            (second_leaf, duplicate_path), (standalone, standalone_path),
+        )
+        for item, flat_path in single_line_rows:
+            height = tree.visualItemRect(item).height()
+            expected = flat_heights[flat_path]
+            assert height == expected, (item.toolTip(0), height, expected)
+        multiline_height = tree.visualItemRect(french).height()
+        assert multiline_height >= flat_heights[french_path]
+        assert multiline_height > flat_heights[first_path]
         assert tree.visualItemRect(second_leaf).x() > tree.visualItemRect(root).x()
         search = self.dialog.findChild(QLineEdit)
         for query, expected in [
@@ -792,20 +811,27 @@ class DesktopCheck:
         selected = tree.selectedItems()[0]
         assert selected.toolTip(0) == duplicate_path
         assert selected.text(1) == "37 · Preset"
+        french = tree.topLevelItem(0).child(0)
+        assert tree.visualItemRect(french).height() == flat_heights[first_path]
 
         layout, close = self.settings("Nested")
         layout.setCurrentText("Flat")
         close.click()
         assert self.details.isVisible() and not tree.isVisible()
         assert self.details.item(self.details.currentRow(), 0).text() == duplicate_path
-        assert text_rows(self.details, 1) == ["15 · This deck", "37 · Preset", "37 · Preset"]
+        assert text_rows(self.details, 1) == [
+            "15 · This deck", "37 · Preset", "37 · Preset", "37 · Preset",
+        ]
+        for row, path in enumerate(text_rows(self.details)):
+            expected = flat_heights[first_path if path == french_path else path]
+            assert self.details.rowHeight(row) == expected
         assert self.details.isColumnHidden(2)
         assert text_rows(self.presets)[self.presets.currentRow()] == preset_name
         search.setText("SPANISH::VOCAB")
         assert text_rows(self.presets) == [preset_name]
         self.dialog.close()
         col.decks.remove([
-            first_id, duplicate_id, french_id,
+            first_id, duplicate_id, french_id, standalone_id,
             col.decks.id_for_name("Paths::Spanish"), col.decks.id_for_name("Paths"),
         ])
         col.decks.remove_config(preset_id)
@@ -851,10 +877,17 @@ class DesktopCheck:
     def check_saved_nested_layout(self):
         self.open_inventory(count=len(self.mw.col.decks.all_config()))
         self.choose_preset("Language Review")
-        self.settings("Nested")[1].click()
         tree = self.dialog.findChild(QTreeWidget)
         assert tree.isVisible() and not self.details.isVisible()
-        assert tree.topLevelItem(0).child(0).text(0) == "French"
+        french = tree.topLevelItem(0).child(0)
+        assert french.text(0) == "French"
+        nested_height = tree.visualItemRect(french.child(0)).height()
+        layout, close = self.settings("Nested")
+        layout.setCurrentText("Flat")
+        flat_height = self.details.rowHeight(1)
+        assert nested_height == flat_height, (nested_height, flat_height)
+        layout.setCurrentText("Nested")
+        close.click()
         self.dialog.close()
 
 
