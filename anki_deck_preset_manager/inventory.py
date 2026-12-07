@@ -8,6 +8,7 @@ from anki.decks import DeckConfigId, DeckDict, DeckId
 
 @dataclass(frozen=True)
 class Limit:
+    preset: int
     this_deck: int | None
     today: int | None
 
@@ -33,15 +34,15 @@ class Inventory:
     day_cutoff: int
 
 
-def _limit(deck: DeckDict, key: str, study_day: int) -> Limit:
+def _limit(deck: DeckDict, key: str, preset: int, study_day: int) -> Limit:
     temporary = deck.get(f"{key}Today")
     active = temporary["limit"] if temporary and temporary["today"] == study_day else None
-    return Limit(deck.get(key), active)
+    return Limit(preset, deck.get(key), active)
 
 
 def read_inventory(col: Collection) -> Inventory:
     configs = {
-        DeckConfigId(int(config["id"])): config["name"]
+        DeckConfigId(int(config["id"])): config
         for config in col.decks.all_config()
     }
     assignments: dict[DeckConfigId, list[AssignedDeck]] = {key: [] for key in configs}
@@ -52,25 +53,25 @@ def read_inventory(col: Collection) -> Inventory:
         if deck["dyn"]:
             continue
         preset_id = DeckConfigId(int(deck["conf"]))
-        if preset_id in assignments:
+        if (config := configs.get(preset_id)) is not None:
             assignments[preset_id].append(
                 AssignedDeck(
                     DeckId(int(deck["id"])),
                     deck["name"],
-                    _limit(deck, "newLimit", study_day),
-                    _limit(deck, "reviewLimit", study_day),
+                    _limit(deck, "newLimit", config["new"]["perDay"], study_day),
+                    _limit(deck, "reviewLimit", config["rev"]["perDay"], study_day),
                 )
             )
     return Inventory(
         tuple(
             Preset(
                 preset_id,
-                name,
+                config["name"],
                 tuple(sorted(
                     assignments[preset_id], key=lambda deck: (deck.path.casefold(), deck.id)
                 )),
             )
-            for preset_id, name in configs.items()
+            for preset_id, config in configs.items()
         ),
         day_cutoff,
     )
