@@ -12,7 +12,7 @@
 - The add-on declares version `0.1.0`. Anki Desktop `26.09.5` is the pinned
   target, with a separate `26.09.4` compatibility check. The local repository
   had no Git tags at the time of this update. [Add-on version](anki_deck_preset_manager/__init__.py) ·
-  [Verification instructions](README.md#verify)
+  [Verification instructions](DEVELOPMENT.md#verify)
 - Local checks are in place. The repository defines GitHub Actions workflows for
   the pinned collection suite and an advisory latest-stable check. Activation on
   GitHub is pending. Building and verifying a distributable add-on package are

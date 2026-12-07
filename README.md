@@ -1,61 +1,78 @@
 # Anki Deck Preset Manager
 
-Deck Preset Manager shows which ordinary decks directly use each saved preset
-in the current Anki Desktop collection. It includes unused presets and counts
-empty decks.
+Deck Preset Manager shows which decks in your current Anki Desktop profile
+use each saved preset. A preset is a named set of deck options that multiple
+decks can share. Use the add-on to find unused presets, see which decks share
+settings, and open Anki's Deck Options for a specific deck.
+
+The inventory is read-only. Make changes in Anki's Deck Options.
 
 ## Install locally
 
-Deck Preset Manager `0.1.0` is the first usable add-on version. It targets
-Anki Desktop `26.09.5`, which is versioned separately. The add-on version is
-defined in [`anki_deck_preset_manager/__init__.py`](anki_deck_preset_manager/__init__.py).
+Deck Preset Manager `0.1.0` targets Anki Desktop `26.09.5`.
 
-1. In Anki, open **Tools → Add-ons → View Files** to find the add-ons folder.
-2. Copy the entire `anki_deck_preset_manager` folder from this checkout into
-   that folder. The resulting path should end in
+1. In Anki, open **Tools → Add-ons**. With no add-on selected, click
+   **View Files** to open the add-ons folder.
+2. Copy the entire `anki_deck_preset_manager` folder from this repository into
+   the add-ons folder. The resulting path should end in
    `addons21/anki_deck_preset_manager/__init__.py`.
 3. Restart Anki, open a profile, and choose **Tools → Deck Preset Manager**.
 
-To uninstall, remove the copied folder and restart Anki. Presets and deck
-assignments live in Anki's collection.
+To uninstall, quit Anki, remove the copied `anki_deck_preset_manager` folder,
+and reopen Anki. Your presets and deck assignments are stored in your Anki
+collection.
 
-## Use the inventory
+## Find presets and their decks
 
-- Search by preset name or full deck path. Use **Usage** to show all, used, or
-  unused presets. Click **Preset** or **Decks** to sort the inventory.
-- In **View → Settings…**, choose **Flat** (the default) to show full deck paths or
-  **Nested** to show an expanded deck hierarchy. Muted ancestors provide
-  context. Hover over a deck to see its full path. The layout is shared across
-  Anki profiles and remembered when Anki restarts.
-- Select a preset to see its assigned decks and configured new-card limits.
-  **Preset** is inherited from the shared preset. **This deck** is saved on that
-  deck. **Today only** takes precedence until Anki's next study day, when the
-  deck's saved override or preset limit resumes.
-- Double-click an assigned deck, or select it and click **Open Deck Options**,
-  to edit it in Anki. Saving a shared preset setting affects all decks using
-  that preset. Changing the preset for a deck moves its assignment. Review the
-  options in Anki before saving. The inventory refreshes when Deck Options closes.
-- The open inventory also refreshes after deck and preset changes made
-  elsewhere in Anki, including undo and redo.
+- Use **Search** to find a preset by name or by any part of an assigned deck's
+  full path, such as `Languages::French`. A matching deck path brings up the
+  preset with its full assignment list and total.
+- Use **Usage** to show **All**, **Used**, or **Unused** presets. Click the
+  **Preset** or **Decks** column header to sort by name or deck count.
+- Select a preset to see every deck directly assigned to it. The **Decks**
+  count includes empty ordinary decks and excludes filtered decks. Each deck
+  counts toward its own preset, so a parent deck and its subdeck can count
+  toward different presets. Unused presets show a count of zero.
 
-## Verify
+## Choose a deck layout
 
-From the repository root, use a Python environment with the Anki Desktop
-26.09.5 packages and Qt available for the pinned checks. To reproduce the
-26.09.4 compatibility check, run both commands again in a separate Python
-environment with the matching Anki packages and Qt.
+Open **View → Settings…** in the inventory and choose a **Deck layout**.
 
-- Temporary-collection tests `python -m unittest discover -s tests -v`
-- Desktop acceptance check `python -m tests.desktop_check /path/to/new/disposable/base`
+- **Flat** is the default. Each row shows the deck's full path, such as
+  `Languages::French::Vocabulary`.
+- **Nested** shows assigned decks in an expanded hierarchy. Muted parent rows
+  show where a deck belongs in the hierarchy. Those rows have no assignment to
+  the selected preset and are excluded from its count.
 
-Choose a base directory path that does not exist for each desktop run. The
-check copies the add-on into that base and creates two test profiles. It covers both the
-day-change notification and the fallback timer. To run just the fallback
-timer, use
-`python -m tests.desktop_check /path/to/new/disposable/base rollover_timer`.
+Hover over a deck name to see its full path. The layout choice applies across
+Anki profiles and is remembered when you restart Anki.
 
-See the [CI guidelines](CI-GUIDELINES.md#required-local-checks) for when each
-check is required and how to record the results.
+## Read the daily limit
+
+**New cards per day** shows the configured limit for each assigned deck and
+where it comes from.
+
+- **Preset** is the value inherited from the shared preset.
+- **This deck** overrides the preset for that deck.
+- **Today only** overrides both for the current Anki study day. At the next
+  study day, the saved **This deck** value resumes if there is one. Otherwise,
+  the deck uses the **Preset** value.
+
+## Edit in Anki Deck Options
+
+Double-click an assigned deck, or select it and click **Open Deck Options**.
+Changing a shared preset setting affects all decks using it. Choosing a
+different preset for the selected deck moves that deck to the chosen preset.
+A deck-specific limit applies to that deck.
+
+The inventory refreshes when Deck Options closes, when decks or presets are
+changed elsewhere in Anki (including undo and redo), and at the start of the
+next Anki study day. Open the inventory in another profile to see that
+profile's presets and assignments.
+
+## Development
+
+See the [developer guide](DEVELOPMENT.md) for setup and verification.
 
 ## License
 

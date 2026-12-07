@@ -7,7 +7,8 @@ before integrating more work. [Martin Fowler · Continuous Integration](https://
 
 ## Required local checks
 
-Run checks from the repository root using the [README verification instructions](README.md#verify).
+Run checks from the repository root using the
+[developer verification instructions](DEVELOPMENT.md#verify).
 
 | Check | What it covers |
 | --- | --- |
