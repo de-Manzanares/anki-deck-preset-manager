@@ -3,9 +3,8 @@
 Deck Preset Manager shows which decks in your current Anki Desktop profile
 use each saved preset. A preset is a named set of deck options that multiple
 decks can share. Use the add-on to find unused presets, see which decks share
-settings, and open Anki's Deck Options for a specific deck.
-
-The inventory is read-only. Make changes in Anki's Deck Options.
+settings, remove unused presets, and open Anki's Deck Options for a specific
+deck.
 
 ## Install locally
 
@@ -33,6 +32,23 @@ collection.
   count includes empty ordinary decks and excludes filtered decks. Each deck
   counts toward its own preset, so a parent deck and its subdeck can count
   toward different presets. Unused presets show a count of zero.
+
+## Remove unused presets
+
+Set **Usage** to **Unused**, then click **Remove All Unused…**. The preview
+lists eligible presets across the current profile, regardless of your search
+or selected row. Eligible presets have no directly assigned ordinary decks.
+Anki's built-in Default preset is protected even if renamed or unused.
+
+Uncheck any presets you want to keep, then click **Remove** with the
+displayed count. If a checked preset changed while the preview was open,
+review the updated list and confirm again. Click **Cancel** to leave the
+presets as they are.
+
+Removing presets requires a full sync the next time you sync the profile.
+Before syncing, use Anki's **Undo** to restore the whole batch in one step or
+**Redo** to remove it again. The removal preserves deck assignments and
+other preset settings.
 
 ## Choose a deck layout
 

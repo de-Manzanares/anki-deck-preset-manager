@@ -23,7 +23,7 @@ from aqt.operations.deck import rename_deck, update_deck_configs
 from aqt.profiles import ProfileManager
 from aqt.qt import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QItemSelectionModel, QLabel, QLineEdit,
-    QMenuBar, QPalette, QPushButton, QTableWidget, QTimer, QTreeWidget, Qt,
+    QListWidget, QMenuBar, QPalette, QPushButton, QTableWidget, QTimer, QTreeWidget, Qt,
 )
 from PyQt6.QtTest import QTest
 
@@ -604,10 +604,205 @@ class DesktopCheck:
             self.dialog.close()
         col.decks.remove([did])
 
+    def removal_button(self):
+        return next(
+            button for button in self.dialog.findChildren(QPushButton)
+            if button.text() == "Remove All Unused…"
+        )
+
+    def removal_preview(self, *, after=None):
+        preview = wait_until(
+            lambda: next(
+                (child for child in self.dialog.findChildren(QDialog)
+                 if child is not after and child.isVisible()
+                 and child.windowTitle() == "Remove Unused Presets"),
+                None,
+            ),
+            "the remove-unused preview",
+        )
+        items = preview.findChild(QListWidget)
+        assert items is not None
+        rows = {items.item(i).text(): items.item(i) for i in range(items.count())}
+        box = preview.findChild(QDialogButtonBox)
+        cancel = box.button(QDialogButtonBox.StandardButton.Cancel)
+        remove = next(button for button in box.buttons() if button is not cancel)
+        return preview, rows, cancel, remove
+
+    def bulk_remove(self):
+        from anki_deck_preset_manager import dialog
+
+        col = self.mw.col
+        decks = col.decks
+        first = decks.add_config_returning_id("alpha Removal")
+        second = decks.add_config_returning_id("Zulu Removal")
+        before = {config["id"] for config in decks.all_config()}
+        self.open_inventory(count=len(before))
+        search = self.dialog.findChild(QLineEdit)
+        usage = self.dialog.findChild(QComboBox)
+        action = self.removal_button()
+        assert not action.isVisible()
+        usage.setCurrentText("Used")
+        assert not action.isVisible()
+        usage.setCurrentText("Unused")
+        search.setText("unassigned")
+        self.choose_preset("Unassigned")
+        assert action.isVisible() and action.isEnabled()
+        release = Event()
+        read_inventory = dialog.read_inventory
+
+        def hold_snapshot(collection):
+            assert release.wait(8)
+            return read_inventory(collection)
+
+        with patch.object(dialog, "read_inventory", hold_snapshot):
+            try:
+                gui_hooks.operation_did_execute(OpChanges(deck_config=True), None)
+                wait_until(lambda: not action.isEnabled(), "removal disabled during refresh")
+            finally:
+                release.set()
+            wait_until(action.isEnabled, "removal enabled after refresh")
+
+        action.click()
+        preview, rows, cancel, remove = self.removal_preview()
+        assert list(rows) == ["alpha Removal", "Unassigned", "Zulu Removal"]
+        assert all(item.checkState() == Qt.CheckState.Checked for item in rows.values())
+        assert cancel.isDefault()
+        labels = " ".join(label.text().lower() for label in preview.findChildren(QLabel))
+        assert "full sync" in labels and "profile" in labels
+        assert remove.isEnabled() and remove.text() == "Remove 3 Presets"
+        for name in ("alpha Removal", "Unassigned"):
+            rows[name].setCheckState(Qt.CheckState.Unchecked)
+        assert remove.isEnabled() and remove.text() == "Remove 1 Preset"
+        rows["Zulu Removal"].setCheckState(Qt.CheckState.Unchecked)
+        assert not remove.isEnabled()
+        cancel.click()
+        assert not preview.isVisible()
+        assert {config["id"] for config in decks.all_config()} == before
+
+        action.click()
+        preview, *_ = self.removal_preview()
+        QTest.keyClick(preview, Qt.Key.Key_Return)
+        assert not preview.isVisible()
+        assert {config["id"] for config in decks.all_config()} == before
+
+        action.click()
+        preview, *_ = self.removal_preview()
+        preview.close()
+        assert {config["id"] for config in decks.all_config()} == before
+
+        action.click()
+        _, rows, _, remove = self.removal_preview()
+        rows["Unassigned"].setCheckState(Qt.CheckState.Unchecked)
+        remove.click()
+        wait_until(
+            lambda: any(label.text() == "Removed 2 presets."
+                        for label in self.dialog.findChildren(QLabel)) and action.isEnabled(),
+            "removal feedback and refresh",
+        )
+        assert search.text() == "unassigned" and usage.currentText() == "Unused"
+        assert text_rows(self.presets) == ["Unassigned"]
+        assert {config["id"] for config in decks.all_config()} == before - {first, second}
+
+        search.clear()
+        undo(parent=self.mw)
+        wait_until(
+            lambda: text_rows(self.presets) == ["alpha Removal", "Unassigned", "Zulu Removal"],
+            "both presets restored by one Undo",
+        )
+        redo(parent=self.mw)
+        wait_until(lambda: text_rows(self.presets) == ["Unassigned"], "both presets removed by one Redo")
+        self.dialog.close()
+
+    def bulk_remove_stale(self):
+        from anki_deck_preset_manager import dialog
+
+        col = self.mw.col
+        decks = col.decks
+        kept = decks.add_config_returning_id("Stale Keep")
+        renamed = decks.add_config_returning_id("Stale Original")
+        unchanged = decks.add_config_returning_id("Stale Unchanged")
+        self.open_inventory(count=len(decks.all_config()))
+        self.dialog.findChild(QComboBox).setCurrentText("Unused")
+        action = self.removal_button()
+        action.click()
+        preview, rows, _, remove = self.removal_preview()
+        for name in ("Unassigned", "Stale Keep"):
+            rows[name].setCheckState(Qt.CheckState.Unchecked)
+        config = decks.get_config(renamed)
+        config["name"] = "Stale Renamed"
+        decks.update_config(config)
+        new = decks.add_config_returning_id("Stale New")
+        before = {config["id"] for config in decks.all_config()}
+
+        remove.click()
+        preview, rows, cancel, remove = self.removal_preview(after=preview)
+        assert any("review" in label.text().lower() for label in preview.findChildren(QLabel))
+        assert list(rows) == ["Stale Keep", "Stale New", "Stale Renamed", "Stale Unchanged", "Unassigned"]
+        assert [name for name, item in rows.items() if item.checkState() == Qt.CheckState.Checked] == [
+            "Stale Unchanged",
+        ]
+        assert cancel.isDefault() and remove.text() == "Remove 1 Preset"
+        assert {config["id"] for config in decks.all_config()} == before
+
+        remove.click()
+        wait_until(
+            lambda: "Stale Unchanged" not in text_rows(self.presets) and action.isEnabled(),
+            "removal after confirming the refreshed preview",
+        )
+        assert {config["id"] for config in decks.all_config()} == before - {unchanged}
+        undo(parent=self.mw)
+        wait_until(lambda: "Stale Unchanged" in text_rows(self.presets), "undo refreshed removal")
+
+        action.click()
+        _, _, _, remove = self.removal_preview()
+        with patch.object(dialog, "remove_unused_presets", side_effect=RuntimeError("Injected removal error")):
+            remove.click()
+            wait_until(
+                lambda: any("Unable to remove" in label.text() for label in self.dialog.findChildren(QLabel))
+                and action.isEnabled(),
+                "removal error and refreshed inventory",
+            )
+        assert {config["id"] for config in decks.all_config()} == before
+
+        # Remove all eligible entries so the action remains visible but disabled.
+        action.click()
+        _, _, _, remove = self.removal_preview()
+        remove.click()
+        wait_until(
+            lambda: not action.isEnabled() and text_rows(self.presets) == [],
+            "no remaining eligible presets",
+        )
+        assert action.isVisible()
+        assert not {kept, renamed, unchanged, new}.intersection(config["id"] for config in decks.all_config())
+        # Restore the fixture and remove this check's extra presets.
+        undo(parent=self.mw)
+        wait_until(lambda: "Unassigned" in text_rows(self.presets), "restore the fixture")
+        self.dialog.close()
+        for preset_id in (kept, renamed, unchanged, new):
+            decks.remove_config(preset_id)
+
     def profile(self):
         from anki_deck_preset_manager import dialog
 
+        col = self.mw.col
+        before = {config["id"] for config in col.decks.all_config()}
+        self.open_inventory(count=len(before))
+        self.dialog.findChild(QComboBox).setCurrentText("Unused")
+        self.removal_button().click()
+        preview, _, _, _ = self.removal_preview()
+        preview_finished = []
+        preview.finished.connect(preview_finished.append)
+        gui_hooks.collection_will_temporarily_close(col)
+        assert preview_finished and not self.action.isEnabled()
+        gui_hooks.collection_did_temporarily_close(col)
+        assert {config["id"] for config in col.decks.all_config()} == before
+
         self.open_inventory(count=len(self.mw.col.decks.all_config()))
+        self.dialog.findChild(QComboBox).setCurrentText("Unused")
+        self.removal_button().click()
+        preview, _, _, _ = self.removal_preview()
+        preview_finished = []
+        preview.finished.connect(preview_finished.append)
         finished = []
         self.dialog.finished.connect(finished.append)
         unloaded = []
@@ -632,7 +827,7 @@ class DesktopCheck:
             wait_until(lambda: unloaded, "profile unload")
             QTest.qWait(100)
             assert reads.call_count == 1
-        assert finished and self.mw.col is None and not self.action.isEnabled()
+        assert preview_finished and finished and self.mw.col is None and not self.action.isEnabled()
 
         self.mw.pm.openProfile("Other Profile")
         assert self.mw.pm.name == "Other Profile"
@@ -940,6 +1135,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
         try:
             desktop = DesktopCheck(base)
             for name in checks or [
+                "bulk_remove", "bulk_remove_stale",
                 "default_layout", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "rollover", "rollover_timer", "deck_layout",
                 "external_operations", "operation_bursts", "profile", "layout_persistence",

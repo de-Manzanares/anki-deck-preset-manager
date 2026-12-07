@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from aqt import gui_hooks
 from aqt.deckoptions import DeckOptionsDialog
-from aqt.operations import QueryOp
+from aqt.operations import CollectionOp, QueryOp
 from aqt.qt import (
     QAbstractItemView,
     QAction,
@@ -19,6 +19,8 @@ from aqt.qt import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMenuBar,
     QPalette,
     QPushButton,
@@ -38,9 +40,11 @@ from aqt.qt import (
 )
 
 from .inventory import AssignedDeck, Inventory, Limit, Preset, read_inventory
+from .removal import StaleRemoval, remove_unused_presets, unused_presets
 
 if TYPE_CHECKING:
     from anki.collection import Collection, OpChanges
+    from anki.decks import DeckConfigId
     from aqt.main import AnkiQt
     from aqt.qt import QModelIndex, QSize
 
@@ -74,6 +78,66 @@ class _DeckTreeDelegate(QStyledItemDelegate):
         content_height = size.height() + int(self._flat_table.showGrid())
         size.setHeight(max(content_height, self._minimum_height))
         return size
+
+
+class _RemovalPreview(QDialog):
+    def __init__(
+        self,
+        parent: QWidget,
+        presets: tuple[Preset, ...],
+        previous: dict[DeckConfigId, str] | None,
+    ) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setWindowTitle("Remove Unused Presets")
+        self.resize(460, 360)
+
+        layout = QVBoxLayout(self)
+        scope = QLabel("Choose unused presets to remove from this profile.")
+        scope.setWordWrap(True)
+        layout.addWidget(scope)
+        if previous is not None:
+            changed = QLabel("Unused presets changed. Review the updated list before removing any presets.")
+            changed.setWordWrap(True)
+            layout.addWidget(changed)
+
+        self._items = QListWidget()
+        self._items.setAccessibleName("Unused presets in this profile")
+        for preset in presets:
+            item = QListWidgetItem(preset.name, self._items)
+            item.setData(Qt.ItemDataRole.UserRole, preset.id)
+            checked = previous is None or previous.get(preset.id) == preset.name
+            item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+        layout.addWidget(self._items, 1)
+
+        sync = QLabel("Removing presets requires a full sync the next time you sync this profile.")
+        sync.setWordWrap(True)
+        layout.addWidget(sync)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        self._remove = buttons.addButton("", QDialogButtonBox.ButtonRole.DestructiveRole)
+        self._remove.setAutoDefault(False)
+        self._remove.clicked.connect(self.accept)
+        cancel = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        cancel.setDefault(True)
+        cancel.setFocus()
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self._items.itemChanged.connect(self._update_button)
+        self._update_button()
+
+    def checked_presets(self) -> dict[DeckConfigId, str]:
+        return {
+            item.data(Qt.ItemDataRole.UserRole): item.text()
+            for row in range(self._items.count())
+            if (item := self._items.item(row)).checkState() == Qt.CheckState.Checked
+        }
+
+    def _update_button(self) -> None:
+        count = len(self.checked_presets())
+        noun = "Preset" if count == 1 else "Presets"
+        self._remove.setText(f"Remove {count} {noun}")
+        self._remove.setEnabled(count > 0)
 
 
 class PresetManager:
@@ -112,13 +176,13 @@ class PresetManager:
         if self._dialog is not None:
             self._dialog.refresh()
 
-    def _operation_executed(self, changes: OpChanges, _initiator: object | None) -> None:
+    def _operation_executed(self, changes: OpChanges, initiator: object | None) -> None:
         if (
             self._profile_active
             and self._dialog is not None
             and (changes.deck or changes.deck_config)
         ):
-            self._dialog.request_refresh()
+            self._dialog.collection_changed(initiator)
 
     def _open(self) -> None:
         col = self._mw.col
@@ -157,6 +221,7 @@ class PresetDialog(QDialog):
         self._refresh_timer.setSingleShot(True)
         self._refresh_timer.timeout.connect(self.refresh)
         self._presets: tuple[Preset, ...] = ()
+        self._unused_presets: tuple[Preset, ...] = ()
         self._visible_presets: list[Preset] = []
         self._visible_decks: tuple[AssignedDeck, ...] = ()
         config = mw.addonManager.getConfig(__name__) or {}
@@ -164,6 +229,9 @@ class PresetDialog(QDialog):
         self._sort_column = 0
         self._ascending = True
         self._native_options: DeckOptionsDialog | None = None
+        self._removal_preview: _RemovalPreview | None = None
+        self._removing = False
+        self._removal_feedback = ""
         self._rollover = QTimer(self)
         self._rollover.setSingleShot(True)
         self._rollover.setTimerType(Qt.TimerType.PreciseTimer)
@@ -181,6 +249,10 @@ class PresetDialog(QDialog):
         self._search.setPlaceholderText("Preset name or deck path")
         self._usage = QComboBox()
         self._usage.addItems(["All", "Used", "Unused"])
+        self._remove_unused = QPushButton("Remove All Unused…")
+        self._remove_unused.setEnabled(False)
+        self._remove_unused.hide()
+        self._remove_unused.clicked.connect(self._preview_unused)
         search_label = QLabel("&Search")
         search_label.setBuddy(self._search)
         filter_label = QLabel("&Usage")
@@ -190,6 +262,7 @@ class PresetDialog(QDialog):
         filters.addWidget(self._search, 1)
         filters.addWidget(filter_label)
         filters.addWidget(self._usage)
+        filters.addWidget(self._remove_unused)
 
         self._preset_table = _table("Presets", ("Preset", "Decks"))
         preset_header = self._preset_table.horizontalHeader()
@@ -249,6 +322,8 @@ class PresetDialog(QDialog):
         split.setSizes([280, 720])
 
         self._status = QLabel()
+        self._status.setTextFormat(Qt.TextFormat.PlainText)
+        self._status.setWordWrap(True)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
 
@@ -298,10 +373,18 @@ class PresetDialog(QDialog):
         self._refresh_pending = False
         self._rollover.stop()
         self._presets = ()
+        self._unused_presets = ()
         self._visible_presets.clear()
         self._visible_decks = ()
+        if self._removal_preview is not None:
+            self._removal_preview.reject()
         if self._native_options is not None:
             self._native_options.require_close()
+
+    def collection_changed(self, initiator: object | None) -> None:
+        if initiator is not self:
+            self._removal_feedback = ""
+        self.request_refresh()
 
     def request_refresh(self) -> None:
         if self._col is None or self._mw.col is not self._col:
@@ -324,6 +407,7 @@ class PresetDialog(QDialog):
         self._status.setText("Loading presets…")
         self._status.setToolTip("")
         self._update_options_button()
+        self._update_removal_button()
 
         def load(active_col: Collection | None) -> Inventory | None:
             if not self._closed and active_col is col and col.db is not None:
@@ -338,6 +422,7 @@ class PresetDialog(QDialog):
         if not self._accept_refresh_result():
             return
         self._presets = ()
+        self._unused_presets = ()
         self._show_presets()
         self._status.setText("Unable to load deck presets.")
         self._status.setToolTip(str(error))
@@ -349,6 +434,7 @@ class PresetDialog(QDialog):
         if not self._accept_refresh_result():
             return
         self._presets = inventory.presets
+        self._unused_presets = unused_presets(inventory.presets)
         self._show_presets()
         # The inventory can stay open outside the main window's day-change path.
         delay_ms = max(100, ceil((inventory.day_cutoff - time()) * 1000))
@@ -410,8 +496,77 @@ class PresetDialog(QDialog):
                 )
                 table.selectRow(row)
         self._show_details()
+        self._update_removal_button()
         if not self._loading:
-            self._status.setText("" if visible else "No presets match your search and usage filter.")
+            self._status.setText(
+                self._removal_feedback
+                or ("" if visible else "No presets match your search and usage filter.")
+            )
+
+    def _update_removal_button(self) -> None:
+        unused_filter = self._usage.currentText() == "Unused"
+        self._remove_unused.setVisible(unused_filter)
+        self._remove_unused.setEnabled(
+            unused_filter and not self._loading and not self._removing
+            and self._removal_preview is None and bool(self._unused_presets)
+        )
+
+    def _preview_unused(self) -> None:
+        if self._remove_unused.isEnabled():
+            self._removal_feedback = ""
+            self._show_removal_preview(self._unused_presets)
+
+    def _show_removal_preview(
+        self,
+        presets: tuple[Preset, ...],
+        previous: dict[DeckConfigId, str] | None = None,
+    ) -> None:
+        preview = _RemovalPreview(self, presets, previous)
+        self._removal_preview = preview
+        self._update_removal_button()
+        preview.finished.connect(lambda result: self._finish_removal_preview(preview, result))
+        preview.open()
+
+    def _finish_removal_preview(self, preview: _RemovalPreview, result: int) -> None:
+        self._removal_preview = None
+        col = self._col
+        if col is None or self._mw.col is not col:
+            return
+        checked = preview.checked_presets() if result == QDialog.DialogCode.Accepted else {}
+        if not checked:
+            self._update_removal_button()
+            return
+
+        self._removing = True
+        self._update_removal_button()
+
+        def perform(active_col: Collection | None) -> OpChanges:
+            if self._closed or active_col is not col or col.db is None:
+                raise RuntimeError("The collection is unavailable.")
+            return remove_unused_presets(col, checked)
+
+        def succeeded(_changes: OpChanges) -> None:
+            if self._col is not col or self._mw.col is not col:
+                return
+            self._removing = False
+            count = len(checked)
+            noun = "preset" if count == 1 else "presets"
+            self._removal_feedback = f"Removed {count} {noun}."
+            self.request_refresh()
+
+        def failed(error: Exception) -> None:
+            if self._col is not col or self._mw.col is not col:
+                return
+            self._removing = False
+            if isinstance(error, StaleRemoval):
+                self._show_removal_preview(error.presets, checked)
+            else:
+                self._removal_feedback = f"Unable to remove unused presets. {error}"
+            self.refresh()
+
+        CollectionOp(parent=self, op=perform).success(succeeded).failure(failed).run_in_background(
+            initiator=self,
+        )
 
     def _selected_preset(self) -> Preset | None:
         selection = self._preset_table.selectedRanges()
