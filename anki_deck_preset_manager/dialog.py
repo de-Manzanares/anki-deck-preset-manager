@@ -12,7 +12,6 @@ from aqt.operations import QueryOp
 from aqt.qt import (
     QAbstractItemView,
     QAction,
-    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -158,8 +157,6 @@ class PresetDialog(QDialog):
         self._deck_table.cellDoubleClicked.connect(self._open_clicked_deck_options)
         self._deck_table.hide()
         self._deck_status = QLabel()
-        show_reviews = QCheckBox("Show maximum reviews per day")
-        show_reviews.toggled.connect(self._show_review_limits)
         self._open_options = QPushButton("Open Deck Options")
         self._open_options.setEnabled(False)
         self._open_options.hide()
@@ -170,7 +167,6 @@ class PresetDialog(QDialog):
         detail_layout.addWidget(self._deck_table)
         detail_controls = QHBoxLayout()
         detail_controls.addWidget(self._deck_status, 1)
-        detail_controls.addWidget(show_reviews)
         detail_controls.addWidget(self._open_options)
         detail_layout.addLayout(detail_controls)
 
@@ -324,10 +320,6 @@ class PresetDialog(QDialog):
             not self._loading and self._native_options is None and self._selected_deck() is not None
         )
 
-    def _show_review_limits(self, show: bool) -> None:
-        self._deck_table.setColumnHidden(2, not show)
-        self._deck_table.resizeRowsToContents()
-
     def _open_clicked_deck_options(self, row: int, column: int) -> None:
         if self._deck_table.item(row, column) is not None and not self._deck_table.isColumnHidden(column):
             self._open_deck_options(self._visible_decks[row])
@@ -370,9 +362,11 @@ def _table(name: str, headers: tuple[str, ...]) -> QTableWidget:
 
 
 def _limit_text(limit: Limit) -> str:
-    lines = []
-    if limit.this_deck is not None:
-        lines.append(f"This deck: {limit.this_deck}")
     if limit.today is not None:
-        lines.append(f"Today only: {limit.today}")
-    return "\n".join(lines) if lines else "Uses preset"
+        today = f"{limit.today} · Today only"
+        if limit.this_deck is not None:
+            return f"{today}\n{limit.this_deck} · This deck (resumes next study day)"
+        return today
+    if limit.this_deck is not None:
+        return f"{limit.this_deck} · This deck"
+    return f"{limit.preset} · Preset"

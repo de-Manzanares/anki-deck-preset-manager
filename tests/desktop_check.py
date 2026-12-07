@@ -72,6 +72,9 @@ class DesktopCheck:
     def choose_preset(self, name):
         self.presets.selectRow(text_rows(self.presets).index(name))
 
+    def new_limit(self, path):
+        return dict(zip(text_rows(self.details), text_rows(self.details, 1))).get(path)
+
     def snapshot(self):
         self.open_inventory()
         assert self.dialog.findChild(QComboBox).currentText() == "All"
@@ -80,11 +83,14 @@ class DesktopCheck:
         assert text_rows(self.presets, 1) == ["1", "2", "2", "0"]
         assert self.presets.currentRow() == 0
         assert text_rows(self.details) == ["Languages"]
+        assert text_rows(self.details, 1) == ["20 · Preset"]
         self.choose_preset("Language Review")
         assert text_rows(self.details) == ["Languages::French", "Languages::French::Vocabulary"]
-        assert text_rows(self.details, 1) == ["This deck: 15\nToday only: 5", "Uses preset"]
+        assert text_rows(self.details, 1) == [
+            "5 · Today only\n15 · This deck (resumes next study day)", "23 · Preset",
+        ]
         self.choose_preset("Travel Review")
-        assert text_rows(self.details, 2) == ["This deck: 0", "Today only: 7"]
+        assert text_rows(self.details, 1) == ["0 · This deck", "0 · Today only"]
         self.dialog.close()
 
     def window_controls(self):
@@ -101,31 +107,17 @@ class DesktopCheck:
 
     def review_limits(self):
         self.open_inventory()
-        toggle = next(
-            checkbox for checkbox in self.dialog.findChildren(QCheckBox)
+        assert not any(
+            checkbox.isVisible() for checkbox in self.dialog.findChildren(QCheckBox)
             if checkbox.text() == "Show maximum reviews per day"
         )
-        assert toggle.isVisible() and not toggle.isChecked()
         assert self.details.isColumnHidden(2)
         self.choose_preset("Travel Review")
-        self.details.selectRow(1)
-        path = self.details.item(1, 0)
-        assert path.toolTip() == "Trips::Phrases"
-        for expected in (True, False, True):
-            toggle.click()
-            assert toggle.isChecked() == expected
-            assert self.details.isColumnHidden(2) != expected
-            assert self.details.selectedRanges()[0].topRow() == 1
-            assert self.details.item(1, 0).toolTip() == "Trips::Phrases"
-            assert text_rows(self.details, 1) == ["Uses preset", "Uses preset"]
-            if expected:
-                assert text_rows(self.details, 2) == ["This deck: 0", "Today only: 7"]
-        self.choose_preset("Language Review")
-        assert not self.details.isColumnHidden(2)
-        assert text_rows(self.details, 2) == ["Uses preset", "Uses preset"]
-        self.dialog.close()
-        self.open_inventory()
         assert self.details.isColumnHidden(2)
+        assert text_rows(self.details, 2) == ["0 · This deck", "7 · Today only"]
+        self.choose_preset("Language Review")
+        assert self.details.isColumnHidden(2)
+        assert text_rows(self.details, 2) == ["190 · Preset", "190 · Preset"]
         self.dialog.close()
 
     def list(self):
@@ -227,10 +219,10 @@ class DesktopCheck:
         opened = []
         gui_hooks.deck_options_did_load.append(opened.append)
         try:
-            for column in (0, 1, 2, None):
+            self.details.cellDoubleClicked.emit(1, 2)
+            assert not self.visible_options()
+            for column in (0, 1, None):
                 self.details.selectRow(0)
-                if column == 2:
-                    self.dialog.findChild(QCheckBox).click()
                 if column is None:
                     # The signal carries the target independently of the current selection.
                     self.details.cellDoubleClicked.emit(1, 0)
@@ -350,20 +342,26 @@ class DesktopCheck:
 
     def rollover(self):
         self.open_inventory(count=len(self.mw.col.decks.all_config()))
+        phrases = "Trips::Phrases"
+        french = "Languages::French"
+        self.choose_preset("Travel Review")
+        assert self.new_limit(phrases) == "0 · Today only"
         self.choose_preset("Language Review")
-        assert text_rows(self.details, 1)[0] == "This deck: 15\nToday only: 5"
+        assert self.new_limit(french) == "5 · Today only\n15 · This deck (resumes next study day)"
         col = self.mw.col
-        did = col.decks.id_for_name("Languages::French")
-        deck = col.decks.get_legacy(did)
         # The data tests advance Anki's day. Here make the saved value stale
         # directly to exercise the Desktop rollover notification and refresh.
-        deck["newLimitToday"]["today"] = col.sched.today + 1
-        col.decks.update_dict(deck)
+        for path in (french, phrases):
+            deck = col.decks.get_legacy(col.decks.id_for_name(path))
+            deck["newLimitToday"]["today"] = col.sched.today - 1
+            col.decks.update_dict(deck)
         gui_hooks.day_did_change()
         wait_until(
-            lambda: text_rows(self.details, 1)[0] == "This deck: 15",
-            "the opened inventory to expire today's limit",
+            lambda: self.new_limit(french) == "15 · This deck",
+            "the opened inventory to restore the persistent limit",
         )
+        self.choose_preset("Travel Review")
+        assert self.new_limit(phrases) == "29 · Preset"
         self.dialog.close()
 
     def rollover_timer(self):
@@ -387,26 +385,22 @@ class DesktopCheck:
                 return replace(inventory, day_cutoff=ceil(time.time()) + 2)
             return inventory
 
-        def displayed_limit():
-            row = text_rows(self.details).index(path)
-            return self.details.item(row, 1).text()
-
         with (
             patch.object(dialog, "read_inventory", short_first_cutoff),
             patch.object(gui_hooks, "day_did_change", lambda: None),
         ):
             self.open_inventory(count=len(col.decks.all_config()))
             self.choose_preset("Default")
-            assert displayed_limit() == "This deck: 15\nToday only: 5"
+            assert self.new_limit(path) == "5 · Today only\n15 · This deck (resumes next study day)"
 
             # Make the saved day differ from Anki's current day without clearing its value.
             deck = col.decks.get_legacy(did)
-            deck["newLimitToday"]["today"] = col.sched.today + 1
+            deck["newLimitToday"]["today"] = col.sched.today - 1
             col.decks.update_dict(deck)
-            assert displayed_limit() == "This deck: 15\nToday only: 5"
+            assert self.new_limit(path) == "5 · Today only\n15 · This deck (resumes next study day)"
 
             wait_until(
-                lambda: displayed_limit() == "This deck: 15",
+                lambda: self.new_limit(path) == "15 · This deck",
                 "the fallback timer to clear today's limit and keep the deck limit",
             )
             assert self.dialog.isVisible()
