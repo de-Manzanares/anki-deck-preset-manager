@@ -45,6 +45,12 @@ displayed count. If a checked preset changed while the preview was open,
 review the updated list and confirm again. Click **Cancel** to leave the
 presets as they are.
 
+When Anki needs to copy older FSRS weights into its newer field, the preview
+names the preset it will keep and update. The copy uses the same weights and
+preserves review scheduling. If removing the selected presets would require
+changing a scheduling setting, the add-on leaves the collection untouched
+and explains the error.
+
 Removing presets requires a full sync the next time you sync the profile.
 Before syncing, use Anki's **Undo** to restore the whole batch in one step or
 **Redo** to remove it again. The removal preserves deck assignments and

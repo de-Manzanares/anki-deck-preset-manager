@@ -40,7 +40,13 @@ from aqt.qt import (
 )
 
 from .inventory import AssignedDeck, Inventory, Limit, Preset, read_inventory
-from .removal import StaleRemoval, remove_unused_presets, unused_presets
+from .removal import (
+    RemovalPreview,
+    StaleRemoval,
+    read_removal_preview,
+    remove_unused_presets,
+    unused_presets,
+)
 
 if TYPE_CHECKING:
     from anki.collection import Collection, OpChanges
@@ -84,33 +90,42 @@ class _RemovalPreview(QDialog):
     def __init__(
         self,
         parent: QWidget,
-        presets: tuple[Preset, ...],
+        snapshot: RemovalPreview,
         previous: dict[DeckConfigId, str] | None,
     ) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle("Remove Unused Presets")
         self.resize(460, 360)
+        self.snapshot = snapshot
 
         layout = QVBoxLayout(self)
         scope = QLabel("Choose unused presets to remove from this profile.")
         scope.setWordWrap(True)
         layout.addWidget(scope)
         if previous is not None:
-            changed = QLabel("Unused presets changed. Review the updated list before removing any presets.")
+            changed = QLabel("Removal details changed. Review the updated preview before removing any presets.")
             changed.setWordWrap(True)
             layout.addWidget(changed)
 
         self._items = QListWidget()
         self._items.setAccessibleName("Unused presets in this profile")
-        for preset in presets:
+        for preset in snapshot.presets:
             item = QListWidgetItem(preset.name, self._items)
             item.setData(Qt.ItemDataRole.UserRole, preset.id)
             checked = previous is None or previous.get(preset.id) == preset.name
             item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
         layout.addWidget(self._items, 1)
 
-        sync = QLabel("Removing presets requires a full sync the next time you sync this profile.")
+        self._copy_notice = QLabel()
+        self._copy_notice.setTextFormat(Qt.TextFormat.PlainText)
+        self._copy_notice.setWordWrap(True)
+        layout.addWidget(self._copy_notice)
+
+        sync = QLabel(
+            "Removing presets requires a full sync the next time you sync this profile. "
+            "Before syncing, Undo restores the whole batch in one step."
+        )
         sync.setWordWrap(True)
         layout.addWidget(sync)
 
@@ -134,7 +149,15 @@ class _RemovalPreview(QDialog):
         }
 
     def _update_button(self) -> None:
-        count = len(self.checked_presets())
+        checked = self.checked_presets()
+        copy = self.snapshot.weight_copy(checked)
+        self._copy_notice.setVisible(copy is not None)
+        if copy is not None:
+            self._copy_notice.setText(
+                f"Anki will copy the same weights from “{copy.name}” into its newer FSRS field. "
+                "Review scheduling stays the same."
+            )
+        count = len(checked)
         noun = "Preset" if count == 1 else "Presets"
         self._remove.setText(f"Remove {count} {noun}")
         self._remove.setEnabled(count > 0)
@@ -512,16 +535,37 @@ class PresetDialog(QDialog):
         )
 
     def _preview_unused(self) -> None:
-        if self._remove_unused.isEnabled():
-            self._removal_feedback = ""
-            self._show_removal_preview(self._unused_presets)
+        col = self._col
+        if col is None or not self._remove_unused.isEnabled():
+            return
+        self._removal_feedback = ""
+        self._removing = True
+        self._update_removal_button()
+
+        def load(active_col: Collection | None) -> RemovalPreview | None:
+            if not self._closed and active_col is col and col.db is not None:
+                return read_removal_preview(col)
+            return None
+
+        def loaded(snapshot: RemovalPreview | None) -> None:
+            if self._col is not col or self._mw.col is not col:
+                return
+            self._removing = False
+            if snapshot is not None and snapshot.presets:
+                self._show_removal_preview(snapshot)
+            else:
+                self.refresh()
+
+        QueryOp(parent=self, op=load, success=loaded).failure(
+            self._report_removal_error
+        ).run_in_background()
 
     def _show_removal_preview(
         self,
-        presets: tuple[Preset, ...],
+        snapshot: RemovalPreview,
         previous: dict[DeckConfigId, str] | None = None,
     ) -> None:
-        preview = _RemovalPreview(self, presets, previous)
+        preview = _RemovalPreview(self, snapshot, previous)
         self._removal_preview = preview
         self._update_removal_button()
         preview.finished.connect(lambda result: self._finish_removal_preview(preview, result))
@@ -537,13 +581,14 @@ class PresetDialog(QDialog):
             self._update_removal_button()
             return
 
+        confirmed_copy = preview.snapshot.weight_copy(checked)
         self._removing = True
         self._update_removal_button()
 
         def perform(active_col: Collection | None) -> OpChanges:
             if self._closed or active_col is not col or col.db is None:
                 raise RuntimeError("The collection is unavailable.")
-            return remove_unused_presets(col, checked)
+            return remove_unused_presets(col, checked, confirmed_copy)
 
         def succeeded(_changes: OpChanges) -> None:
             if self._col is not col or self._mw.col is not col:
@@ -559,14 +604,21 @@ class PresetDialog(QDialog):
                 return
             self._removing = False
             if isinstance(error, StaleRemoval):
-                self._show_removal_preview(error.presets, checked)
+                self._show_removal_preview(error.preview, checked)
+                self.refresh()
             else:
-                self._removal_feedback = f"Unable to remove unused presets. {error}"
-            self.refresh()
+                self._report_removal_error(error)
 
         CollectionOp(parent=self, op=perform).success(succeeded).failure(failed).run_in_background(
             initiator=self,
         )
+
+    def _report_removal_error(self, error: Exception) -> None:
+        if self._col is None or self._mw.col is not self._col:
+            return
+        self._removing = False
+        self._removal_feedback = f"Unable to remove unused presets. {error}"
+        self.refresh()
 
     def _selected_preset(self) -> Preset | None:
         selection = self._preset_table.selectedRanges()

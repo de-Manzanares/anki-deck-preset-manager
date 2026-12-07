@@ -781,6 +781,66 @@ class DesktopCheck:
         for preset_id in (kept, renamed, unchanged, new):
             decks.remove_config(preset_id)
 
+    def bulk_remove_legacy(self):
+        col = self.mw.col
+        decks = col.decks
+        original = decks.all_config()
+        for config in decks.all_config():
+            if config["name"] != "Unassigned":
+                config["fsrsParams5"] = [1.0] * 19
+                if config["id"] == DEFAULT_DECK_CONF_ID:
+                    config["name"] = "<b>Built-in</b>"
+                decks.update_config(config)
+        clean = decks.add_config_returning_id("Clean retained candidate")
+
+        def configs():
+            return {config["id"]: config for config in decks.all_config()}
+
+        before = configs()
+        self.open_inventory(count=len(before))
+        self.dialog.findChild(QComboBox).setCurrentText("Unused")
+        action = self.removal_button()
+        action.click()
+        preview, rows, cancel, remove = self.removal_preview()
+
+        def check_notice(window):
+            notice = next(label for label in window.findChildren(QLabel) if "<b>Built-in</b>" in label.text())
+            assert notice.isVisible() and notice.textFormat() == Qt.TextFormat.PlainText
+            assert "same weights" in notice.text() and "review scheduling" in notice.text().lower()
+            return notice
+
+        notice = check_notice(preview)
+        assert any("Undo" in label.text() for label in preview.findChildren(QLabel))
+        rows["Clean retained candidate"].setCheckState(Qt.CheckState.Unchecked)
+        assert not notice.isVisible()
+        rows["Clean retained candidate"].setCheckState(Qt.CheckState.Checked)
+        assert notice.isVisible() and cancel.isDefault()
+        cancel.click()
+        assert configs() == before
+
+        action.click()
+        preview, _, _, remove = self.removal_preview()
+        changed = decks.get_config(DEFAULT_DECK_CONF_ID)
+        changed["fsrsParams5"] = [2.0] * 19
+        decks.update_config(changed)
+        before = configs()
+        remove.click()
+        refreshed, _, cancel, remove = self.removal_preview(after=preview)
+        check_notice(refreshed)
+        assert cancel.isDefault() and configs() == before
+        remove.click()
+        wait_until(lambda: clean not in configs(), "legacy removal confirmation")
+        wait_until(lambda: text_rows(self.presets) == [], "legacy removal inventory refresh")
+        assert decks.get_config(DEFAULT_DECK_CONF_ID)["fsrsParams6"] == [2.0] * 19
+        undo(parent=self.mw)
+        wait_until(lambda: clean in configs(), "legacy removal undo")
+        wait_until(action.isEnabled, "legacy inventory restored")
+        assert configs() == before
+        self.dialog.close()
+        decks.remove_config(clean)
+        for config in original:
+            decks.update_config(config)
+
     def profile(self):
         from anki_deck_preset_manager import dialog
 
@@ -1135,7 +1195,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
         try:
             desktop = DesktopCheck(base)
             for name in checks or [
-                "bulk_remove", "bulk_remove_stale",
+                "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy",
                 "default_layout", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "rollover", "rollover_timer", "deck_layout",
                 "external_operations", "operation_bursts", "profile", "layout_persistence",
