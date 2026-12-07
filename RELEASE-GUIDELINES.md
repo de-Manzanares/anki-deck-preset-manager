@@ -1,30 +1,27 @@
 # Release Deck Preset Manager
 
-The first-release example uses Deck Preset Manager `0.1.0` and targets Anki
-Desktop `26.09.5`. List a Desktop version as supported only after the release
-candidate passes the checks below on that version.
+The GitHub release for `v0.1.0` provides the tagged source. Its locally
+built archive passed installation checks on Anki Desktop `26.09.5`. For
+future releases, list a Desktop version as supported after the candidate
+passes the release checks on that version.
+[Deck Preset Manager v0.1.0](https://github.com/de-Manzanares/anki-deck-preset-manager/releases/tag/v0.1.0)
 
-## One-time setup
+## Choose distribution channels
 
-- If the project is still local, create its GitHub repository and configure
-  the Git remote. Confirm that a maintainer has write access and can create
-  releases. Sign in to the AnkiWeb account that will own the listing and
-  confirm **Upload** is available in the add-on directory. If the account
-  cannot upload, resolve eligibility before scheduling AnkiWeb publication.
+- Decide whether the release will provide versioned source on GitHub, a
+  direct-install `.ankiaddon` asset on GitHub, an AnkiWeb listing, or a
+  combination. Confirm maintainer access on each selected channel.
   [GitHub release permissions](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository) ·
-  [AnkiWeb add-on directory](https://ankiweb.net/shared/addons) ·
-  [AnkiWeb account eligibility](https://forums.ankiweb.net/t/please-may-my-account-be-whitelisted/69571)
-- Deck Preset Manager is licensed under the GNU Affero General Public
-  License, version 3 or later (`AGPL-3.0-or-later`). Include the add-on's
+  [AnkiWeb add-on directory](https://ankiweb.net/shared/addons)
+- Include the add-on's AGPL-3.0-or-later
   [license](anki_deck_preset_manager/LICENSE) and
   [notice](anki_deck_preset_manager/NOTICE) in the release archive.
-- Use the stable direct-install package name `anki_deck_preset_manager` and
-  save the numeric AnkiWeb ID once assigned.
-  AnkiWeb installs into a folder named for that ID, so the two installation
-  methods have separate identities. When switching between direct and
-  AnkiWeb installs, select the old copy under **Tools → Add-ons** and use
-  **View Files** to confirm its folder. Remove or disable it, install the
-  new copy, then restart Anki and check that the menu appears once.
+- Keep the direct-install package name `anki_deck_preset_manager`. For
+  AnkiWeb, record the numeric ID when a listing is created. The direct
+  install and the AnkiWeb install use different folders. Before switching
+  between them, select the old copy under **Tools → Add-ons** and use
+  **View Files** to identify it. Remove or disable it, install the new copy,
+  then restart Anki and check that the menu appears once.
   [Anki add-on folders](https://docs.ankiweb.net/addons/addon-folders)
 
 ## Select the release candidate
@@ -32,8 +29,8 @@ candidate passes the checks below on that version.
 - Compare the full candidate with the last release and choose the version
   using the [repository versioning rules](AGENTS.md#release-versioning).
   Check the committed `__version__` in the
-  [add-on package](anki_deck_preset_manager/__init__.py), the README, the tag
-  (`v0.1.0` in the example), and the artifact filename for agreement.
+  [add-on package](anki_deck_preset_manager/__init__.py), the README, the
+  tag, and the artifact filename for agreement.
 - Record the full commit SHA from the integration branch. Build and run the
   [required local checks](CI-GUIDELINES.md#required-local-checks) from that
   exact revision in a clean verification workspace. Run the collection suite
@@ -45,11 +42,13 @@ candidate passes the checks below on that version.
 
 ## Build the archive
 
-Run this from the clean candidate checkout using Git and Python 3. Substitute
-the selected version for `0.1.0`. The build reads committed files and writes a
-ZIP with a fixed entry order, timestamps, and permissions in a fresh temporary
-directory. Review the file list when the add-on gains runtime files or
-requires additional notices.
+Run this in a shell from the root of the clean Git checkout for the
+candidate or release tag. Use `release_version=0.1.0` for `v0.1.0`, or set
+it to the version of the candidate you checked out. The build compares that
+version with the committed `__version__` and writes a ZIP with a fixed entry
+order, timestamps, and permissions in a fresh temporary directory. Review
+the file list when the add-on gains runtime files or requires additional
+notices.
 
 ```sh
 set -eu
@@ -124,9 +123,9 @@ package folder, caches, tests, development files, and local metadata such as
 [Anki add-on sharing and manifest format](https://docs.ankiweb.net/addons/sharing)
 
 With the [pinned development environment](DEVELOPMENT.md#set-up-the-test-environment)
-active, run the archive import check from the repository root. It loads the
-exact archive's contents without the checkout on Python's import path and
-compares the loaded add-on version with the manifest.
+active, run the archive import check from the repository root in the same
+shell. It loads the exact archive without the checkout on Python's import
+path and compares the loaded version with the manifest.
 
 ```sh
 python -m tests.archive_check "$build_dir/deck-preset-manager-$release_version.ankiaddon"
@@ -135,8 +134,9 @@ python -m tests.archive_check "$build_dir/deck-preset-manager-$release_version.a
 ## Verify installation and upgrades
 
 Use separate disposable Anki data directories for fresh installs and
-upgrades. Start Anki with a new data directory using the `-b` startup
-option. Desktop profiles within one data directory share installed add-ons.
+upgrades. Quit any running Anki instance, then start Anki with a new data
+directory using the `-b` startup option. Desktop profiles within one data
+directory share installed add-ons.
 For each claimed Desktop version, record the result of each applicable check.
 To verify the installed version and identity, select Deck Preset Manager
 under **Tools → Add-ons**, open **View Files**, and check the folder name
@@ -145,49 +145,47 @@ and `__version__` in its `__init__.py`.
 [Anki startup options](https://docs.ankiweb.net/manual/files#startup-options) ·
 [Anki profiles](https://docs.ankiweb.net/manual/profiles)
 
-1. In a fresh data directory, open **Tools → Add-ons → Install from file**,
+1. In a fresh data directory, open **Tools → Add-ons → Install from file...**,
    select the built `.ankiaddon`, and restart. Confirm the add-on loads and
    **Tools → Deck Preset Manager** opens. Use test decks to verify inventory
    counts including an unused preset and an empty deck, open a deck's native
    **Deck Options**, and check that the inventory reflects an assignment
    change after the options close. In **View → Settings…**, select
-   **Nested**, restart Anki, and reopen the inventory to confirm it remembers
+   **Flat**, restart Anki, and reopen the inventory to confirm it remembers
    the layout.
 2. For a direct-install update, install the previous published archive in a
-   second data directory. Set up and record test presets, assignments, and
-   deck overrides. Install the candidate over it and restart. Confirm one
-   add-on entry and one menu action, the expected installed version, and
-   matching collection data. Repeat the inventory and Deck Options checks.
-   For the first release, record that there is no previous published version
-   and use a [locally copied install](README.md#install-locally) as the
-   starting point. Confirm the copied folder with **View Files**, quit Anki,
-   and remove that folder as described in the README. Then install the archive
-   and check the same outcomes. If a prior release was unavailable for a
-   newly supported Desktop version, record why the upgrade was inapplicable
-   and complete the fresh-install check.
+   second data directory when one is available for that Desktop version.
+   Set up and record test presets, assignments, and deck overrides. Install
+   the candidate over it and restart. Confirm one add-on entry and one menu
+   action, the expected installed version, and matching collection data.
+   Repeat the inventory and Deck Options checks. When a previous packaged
+   version is unavailable, record why an archive upgrade is inapplicable.
+   To test migration from a [copied source folder](README.md#copy-the-add-on-folder),
+   create the test data with that copy installed, then identify and remove
+   it while Anki is closed. Install the candidate archive and check the same
+   collection data and workflow.
 3. Before publishing, make sure the collection suite, Desktop acceptance,
    and applicable archive checks passed on each advertised version. Resolve
-   failures and retest any changed candidate. A source-copy test and a direct
-   installation cover the candidate code and archive, while AnkiWeb delivery
-   is checked by downloading through the listing after publishing.
+   failures and retest any changed candidate. For AnkiWeb delivery, also
+   verify the download through the listing after publishing.
 
 ## Publish on GitHub
 
-1. Create an annotated tag at the verified commit, for example
-   `git tag -a v0.1.0 FULL_COMMIT_SHA -m "Deck Preset Manager 0.1.0"`.
-   When publication is authorized, push the approved release commit and tag.
+1. Create an annotated tag named `v<VERSION>` at the verified commit. When
+   publication is authorized, push the approved release commit and tag.
    Confirm the remote tag resolves to the recorded commit.
-2. Open **Releases → Draft a new release**, choose the verified tag, and
-   attach the exact tested `.ankiaddon`. Include the changes, verified Anki
-   Desktop versions, installation or migration steps, and the SHA-256. Direct
-   users to the attached asset for installation.
-3. Check the draft, then publish. Download the public asset and compare its
-   SHA-256 with the release record.
+2. Open **Releases → Draft a new release** and choose the verified tag.
+   Include the changes, the verified Anki Desktop versions, and the
+   applicable install or migration steps. For a source release, point to
+   the source installation instructions. For direct archive distribution,
+   attach the exact tested `.ankiaddon` and include its SHA-256.
+3. Check the draft, then publish. If you attached an archive, download the
+   public asset and compare its SHA-256 with the release record.
    [GitHub release management](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
 
 ## Publish on AnkiWeb
 
-1. **First release.** Sign in as the owner, select **Upload** from the add-on
+1. **New listing.** Sign in as the owner, select **Upload** from the add-on
    directory, and attach the verified archive. Fill in the description,
    verified Anki Desktop versions, and project or support details. Submit
    the listing and record its URL and numeric add-on code.
@@ -220,9 +218,9 @@ and `__version__` in its `__init__.py`.
   SHA-256, verification date, exact Desktop, Python, Anki and Qt versions,
   and results for collection, Desktop, fresh install, and upgrade checks.
   Include the previous version tested or why an upgrade was inapplicable,
-  the GitHub release URL, the AnkiWeb listing URL and ID, and verification
-  results from both published channels. Keep the verified archive and
-  prior released assets available for recovery.
+  the release URL and download verification for each channel used, and the
+  numeric add-on ID for AnkiWeb when applicable. Keep the verified archive
+  and prior released assets available for recovery.
 - If a pre-publication check fails, hold publication. Fix the issue in a new
   candidate revision and repeat the affected checks before publishing. If
   publication succeeds on one channel and fails on the other, record which

@@ -2,27 +2,25 @@
 
 ## Current status
 
-- The inventory shows saved presets, their direct
-  ordinary-deck assignments, full deck paths, and daily limit overrides. It
-  supports search, sorting, and switching profiles.
-- **Open Deck Options** opens Anki's native dialog for the selected deck. The
-  inventory refreshes when the dialog closes. Desktop acceptance covers
-  both the study-day change notification and the fallback timer that expire
-  **Today only** values in an open inventory.
-- **Tools → Remove Unused Presets…** previews eligible presets in the current
-  profile, protects the built-in Default preset, and lets users uncheck
-  presets before confirming. In a disposable Anki Desktop 26.09.5 collection, one
-  native Undo restored both deleted presets and cleared the full-sync
-  requirement before syncing. Redo reapplied the deletion.
+- The inventory displays saved presets and direct ordinary-deck assignments
+  in the active profile. Search matches preset names and deck paths. Sort by
+  preset name or assignment count. The selected preset shows its assigned
+  decks in the default Nested layout or in the Flat layout with full paths.
+  Deck rows display new-card limits and can open native Deck Options.
+  [User guide](README.md#find-presets-and-their-decks)
+- The inventory refreshes after Deck Options closes, on Anki deck and preset
+  changes, and at the study-day boundary. Bulk removal previews unused
+  presets, protects the built-in Default preset, and uses a single native
+  Undo step. [Deck Options](README.md#edit-in-anki-deck-options) ·
   [Remove unused presets](README.md#remove-unused-presets)
-- The add-on declares version `0.1.0`. Anki Desktop `26.09.5` is the pinned
-  target, with a separate `26.09.4` compatibility check. The local repository
-  had no Git tags at the time of this update. [Add-on version](anki_deck_preset_manager/__init__.py) ·
-  [Verification instructions](DEVELOPMENT.md#verify)
-- Local checks are in place. The repository defines GitHub Actions workflows for
-  the pinned collection suite and an advisory latest-stable check. Activation on
-  GitHub is pending. Building and verifying a distributable add-on package are
-  planned. [GitHub Actions](CI-GUIDELINES.md#github-actions) ·
+- The GitHub release for `v0.1.0` provides versioned source. Its tagged code
+  passed the collection suite, Desktop acceptance, and a locally built
+  archive installation on Anki Desktop `26.09.5`.
+  [GitHub release](https://github.com/de-Manzanares/anki-deck-preset-manager/releases/tag/v0.1.0)
+- GitHub Actions defines a pinned fast suite and an advisory latest-stable
+  suite. The release guide documents the deterministic `.ankiaddon` build,
+  isolated import check, and installer checks.
+  [GitHub Actions](CI-GUIDELINES.md#github-actions) ·
   [Release package checks](CI-GUIDELINES.md#release-packages)
 
 ## Native Anki baseline
@@ -42,97 +40,6 @@ override for today. The Browser's `preset:` search returns cards in decks
 using the preset. These tools leave room for a collection-wide view of presets,
 their assigned deck paths, and unused presets. [Anki manual on per-deck daily limits](https://docs.ankiweb.net/manual/deck-options#per-deck-daily-limits),
 [Anki manual on Browser search](https://docs.ankiweb.net/manual/searching#tags-decks-cards-and-notes)
-
-## First release
-
-The initial scope was a read-only inventory of the active collection. Use
-[the Anki development reference](ANKI-DEVELOPMENT.md) for collection access,
-profile changes, and release verification.
-
-### Preset list
-
-- Show one row per saved preset, including unused presets, with sortable
-  **Preset** and **Decks** columns. A **Default** marker may appear beside the
-  name of Anki's built-in default preset.
-- **Decks** is the exact count of ordinary decks directly assigned to the
-  preset. Count empty decks and count each directly assigned parent or child
-  separately. Exclude filtered decks and count from actual assignments even
-  when the list is narrowed by a search or filter.
-- Start with **All**, an empty search, and name A–Z. Support both directions for
-  each column. Sort names alphabetically, ignoring case, and use ascending
-  preset ID when names compare equal. Sort counts numerically, with ties ordered
-  by name A–Z and then ascending preset ID in both count directions.
-- Trim leading and trailing whitespace from search input. Match the remaining
-  text as a case-insensitive literal substring of the preset name or any
-  assigned deck's full path. Blank input matches every preset. A matching deck
-  path keeps its preset row visible with the full count and complete detail.
-- Intersect the search with one filter. **All** accepts every count, **Used**
-  accepts counts above zero, and **Unused** accepts zero.
-- Select the first row on open when rows are available. Keep the selected
-  preset by ID as long as it stays visible. When it disappears, select the
-  first remaining row in the current sort order. If no rows remain, clear the
-  selection and show a no-results message with the detail pane empty.
-
-### Preset detail and native navigation
-
-- Show the selected preset's assigned decks by full path, such as
-  `Languages::French::Vocabulary`. For each deck, show saved overrides for
-  new cards per day and maximum reviews per day. Label persistent overrides
-  **This deck**. Show **Today only** separately for a temporary override active
-  on Anki's current study day. It takes precedence over the persistent value
-  for that limit until the study day rolls over. Indicate when both limits
-  use the preset. For a selected unused preset, show **No decks use this
-  preset** in the detail pane. [Anki 26.09.5 daily-limit state](https://github.com/ankitects/anki/blob/26.09.5/rslib/src/deckconfig/update.rs#L416-L429)
-- Offer **Open Deck Options** for each assigned deck. Open Anki's native
-  dialog for that exact deck. Opening or cancelling the dialog makes no
-  collection changes. Save any edits through Anki's dialog and refresh the
-  inventory on return. An unused preset has no deck action.
-- Discard collection-specific state when a profile closes. Load the inventory
-  from the current collection when it opens or when switching profiles.
-
-### Acceptance examples
-
-Use a temporary collection for assignment checks and an Anki Desktop 26.09.5
-test profile for navigation and profile switching. A representative collection
-has these presets and ordinary deck assignments.
-
-| Preset | Directly assigned decks |
-| --- | --- |
-| Default | `Languages` |
-| Language Review | `Languages::French`, `Languages::French::Vocabulary` (empty) |
-| Travel Review | `Trips`, `Trips::Phrases` |
-| Unassigned | None |
-
-- Under **All**, show every preset once with counts of 1, 2, 2, and 0 in
-  name order. Selecting **Language Review** lists both French paths. The
-  parent `Languages` belongs to **Default**. A filtered deck adds no
-  assignment to the inventory.
-- Set `Languages::French` to 15 new cards per day for **This deck** and 5
-  for **Today only**. Show 5 as active for the current study day and 15 as
-  the persistent override. After Anki rolls over to the next study day,
-  the detail shows 15 and omits the expired **Today only** value even if Anki
-  still stores it. The `Languages::French::Vocabulary` row shows that its
-  limits use the preset. Set a maximum-reviews override of 0 on `Trips` and
-  check that the detail shows 0 under **This deck**.
-- Search for `  FRENCH::VOCAB  ` under **Used**. Only **Language Review**
-  appears, still with count 2 and both paths in the detail pane. **Unused**
-  with that search shows no results and no selection. Searching for `ASSIGNED`
-  under **Unused** selects **Unassigned**, shows count 0, and explains that
-  no decks use it.
-- Sort by count in either direction. **Language Review** comes before
-  **Travel Review** within the count-2 tie. Add a preset used by 10 decks and
-  check that 10 sorts after 2 in ascending order and before 2 in descending
-  order. Select **Travel Review**, change the sort, and check that it remains
-  selected. Apply a search that hides it but leaves **Language Review** visible
-  and check that **Language Review** becomes selected.
-- Open Deck Options for `Languages::French::Vocabulary`. Verify that the
-  dialog targets that child and shows **Language Review**. Close without saving
-  and verify assignments and limits are unchanged. Reopen and use Anki's
-  dialog to assign that child to **Travel Review**. After saving, verify that
-  **Language Review** drops to 1 and still lists `Languages::French`, and
-  **Travel Review** rises to 3 and now also lists the child. All other deck
-  assignments stay the same. Switch to a separate profile and check that its
-  own presets, counts, and deck actions populate the inventory.
 
 ## Roadmap priorities
 

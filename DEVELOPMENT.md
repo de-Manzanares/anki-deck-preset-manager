@@ -1,9 +1,9 @@
 # Develop Deck Preset Manager
 
-The add-on targets Anki Desktop `26.09.5`. The
-[Anki development reference](ANKI-DEVELOPMENT.md) covers collection APIs,
-hooks, and native Deck Options. To try a source checkout in your own Desktop
-installation, follow the [local installation steps](README.md#install-locally).
+Anki Desktop `26.09.5` is the pinned development target. For collection APIs,
+hooks, and native Deck Options, see the [Anki development reference](ANKI-DEVELOPMENT.md).
+To try a source checkout in Desktop, follow the
+[source installation steps](README.md#copy-the-add-on-folder).
 
 ## Set up the test environment
 
@@ -15,34 +15,42 @@ active environment to install the packages.
 python -m pip install "anki==26.9.5" "aqt[qt]==26.9.5"
 ```
 
-To reproduce the separate Anki Desktop `26.09.4` compatibility check, use
-another Python environment and install `anki==26.9.4` and `aqt[qt]==26.9.4`.
-Run the collection and Desktop checks below in that environment as well.
+For a separate Anki Desktop `26.09.4` compatibility check, use another
+Python environment with `anki==26.9.4` and `aqt[qt]==26.9.4`. Run the
+collection and Desktop checks in that environment and record the results
+against the revision you tested.
 
 ## Verify
 
 Run these commands from the repository root in the selected environment.
 
-- Temporary-collection tests
+- **Fast suite.** Temporary collections exercise direct assignments,
+  daily limits, and preset removal, including undo, redo, and FSRS handling.
+  The tests import `aqt` and Qt without launching Desktop.
 
   ```sh
   python -m unittest discover -s tests -v
   ```
 
-- Desktop acceptance check (requires a working graphical session)
+- **Desktop acceptance.** Use a working graphical session and quit any
+  running Anki instance before starting the check.
 
   ```sh
   python -m tests.desktop_check /path/to/new/disposable/base
   ```
 
 Choose a base directory path that does not exist for each Desktop run. The
-check copies the add-on into that base and creates two test profiles. It covers
-both the study-day change notification and the fallback timer. To run just the
-fallback timer, use the following command with a new base path.
+check copies the source add-on into that base and creates two test profiles.
+It covers the inventory, search and sorting, both deck layouts and their
+persistence across restarts, native Deck Options, refreshes and profile
+switching, and the removal preview and confirmation. To exercise only the
+fallback study-day timer, use a new base path.
 
 ```sh
 python -m tests.desktop_check /path/to/new/disposable/base rollover_timer
 ```
 
-See the [CI guidelines](CI-GUIDELINES.md#required-local-checks) for when each
-check is required and how to record the results.
+Use the [required local checks](CI-GUIDELINES.md#required-local-checks) to
+decide which checks to run and what to record. To check the exact bytes
+intended for distribution, follow the
+[archive import and installation checks](RELEASE-GUIDELINES.md#build-the-archive).

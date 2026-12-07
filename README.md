@@ -8,7 +8,11 @@ deck.
 
 ## Install locally
 
-Deck Preset Manager `0.1.0` targets Anki Desktop `26.09.5`.
+Deck Preset Manager `0.1.0` was verified on Anki Desktop `26.09.5`,
+including installation from a locally built archive. The GitHub release
+provides the tagged source. [Deck Preset Manager v0.1.0](https://github.com/de-Manzanares/anki-deck-preset-manager/releases/tag/v0.1.0)
+
+### Copy the add-on folder
 
 1. In Anki, open **Tools → Add-ons**. With no add-on selected, click
    **View Files** to open the add-ons folder.
@@ -21,13 +25,24 @@ To uninstall, quit Anki, remove the copied `anki_deck_preset_manager` folder,
 and reopen Anki. Your presets and deck assignments are stored in your Anki
 collection.
 
+### Install a locally built archive
+
+Check out the `v0.1.0` tag in Git and follow the
+[archive build instructions](RELEASE-GUIDELINES.md#build-the-archive).
+If you already copied the source folder into Anki, remove that copy while
+Anki is closed before installing the archive. In Anki, open
+**Tools → Add-ons → Install from file...**, select the built `.ankiaddon`,
+and restart. Open a profile and choose **Tools → Deck Preset Manager**.
+
 ## Find presets and their decks
 
 - Use **Search** to find a preset by name or by any part of an assigned deck's
-  full path, such as `Languages::French`. A matching deck path brings up the
-  preset with its full assignment list and total.
-- Clear **Search** to see all saved presets. Click the **Preset** or
-  **Decks** column header to sort by name or deck count.
+  full path, such as `Languages::French`. Search ignores case and leading or
+  trailing spaces. A match shows the full assignment list and total.
+- Clear **Search** to see all saved presets. The inventory opens in name
+  order. Click the **Preset** or **Decks** header to sort by name or deck count,
+  and click the same header again to reverse the order. Sort by **Decks** in
+  ascending order to bring unused presets to the top.
 - Select a preset to see every deck directly assigned to it. The **Decks**
   count includes empty ordinary decks and excludes filtered decks. Each deck
   counts toward its own preset, so a parent deck and its subdeck can count
@@ -42,9 +57,9 @@ Anki's built-in Default preset is protected even if renamed or unused. The
 menu action is disabled while presets load or when none are eligible.
 
 Uncheck any presets you want to keep, then click **Remove** with the
-displayed count. If a checked preset changed while the preview was open,
-review the updated list and confirm again. Click **Cancel** to leave the
-presets as they are.
+displayed count. If a checked preset was renamed, deleted, or assigned to
+an ordinary deck, or if the disclosed FSRS copy changed, review the updated
+preview and confirm again. Click **Cancel** to leave the presets as they are.
 
 When Anki needs to copy older FSRS weights into its newer field, the preview
 names the preset it will keep and update. The copy uses the same weights and
@@ -53,17 +68,17 @@ changing a scheduling setting, the add-on leaves the collection untouched
 and explains the error.
 
 Removing presets requires a full sync the next time you sync the profile.
-Before syncing, use Anki's **Undo** to restore the whole batch in one step or
-**Redo** to remove it again. The removal preserves deck assignments and
-other preset settings.
+Before syncing, use Anki's **Undo** to restore the whole batch in one step
+and reverse any disclosed weight copy. Use **Redo** to reapply the operation.
+The removal preserves deck assignments and other preset settings.
 
 ## Choose a deck layout
 
 Open **View → Settings…** in the inventory and choose a **Deck layout**.
 
 - **Nested** is the default. It shows assigned decks in an expanded hierarchy.
-  Muted parent rows show where a deck belongs in the hierarchy. Those rows have
-  no assignment to the selected preset and are excluded from its count.
+  Muted parent rows show where a deck belongs in the hierarchy. Only assigned
+  rows contribute to the count, show daily limits, and open Deck Options.
 - **Flat** shows each deck's full path in a row, such as
   `Languages::French::Vocabulary`.
 
@@ -81,6 +96,8 @@ where it comes from.
   study day, the saved **This deck** value resumes if there is one. Otherwise,
   the deck uses the **Preset** value.
 
+See **Maximum reviews/day** in Anki's Deck Options.
+
 ## Edit in Anki Deck Options
 
 Double-click an assigned deck, or select it and click **Open Deck Options**.
@@ -88,10 +105,11 @@ Changing a shared preset setting affects all decks using it. Choosing a
 different preset for the selected deck moves that deck to the chosen preset.
 A deck-specific limit applies to that deck.
 
-The inventory refreshes when Deck Options closes, when decks or presets are
-changed elsewhere in Anki (including undo and redo), and at the start of the
-next Anki study day. Open the inventory in another profile to see that
-profile's presets and assignments.
+The inventory refreshes when its Deck Options dialog closes, when Anki
+reports changes to decks or presets (including undo and redo), and at the
+start of the next Anki study day. The inventory closes when you close your
+profile. Reopen it in another profile to see that profile's presets and
+assignments.
 
 ## Development
 

@@ -66,8 +66,8 @@ Use [Semantic Versioning 2.0.0](https://semver.org/) for the add-on. Its compati
 
 Compare the full release candidate with the last released version and use the largest applicable bump. Reset the patch to zero on a minor bump and both the minor and patch to zero on a major bump. Set the canonical `__version__` in [the add-on package](anki_deck_preset_manager/__init__.py). Before releasing, verify that the candidate reports that version and that the README and any release tags or artifact names use the matching add-on version. Keep the contents of a released version fixed. Ship changes under a new version.
 
-Once packaging exists, follow the
-[release package checks](CI-GUIDELINES.md#release-packages) before publishing.
+Follow the [release package checks](CI-GUIDELINES.md#release-packages) before
+publishing.
 
 ## Review and repair
 

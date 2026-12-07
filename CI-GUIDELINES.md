@@ -12,21 +12,22 @@ Run checks from the repository root using the
 
 | Check | What it covers |
 | --- | --- |
-| Unit tests | Isolated logic that can be exercised without a collection or Desktop. Include these tests in the fast suite as they are added. |
-| Collection integration | `python -m unittest discover -s tests -v` exercises direct preset assignments and daily limits against temporary Anki collections. Imports require `aqt` and Qt. The suite runs without launching Desktop. |
-| Desktop acceptance | `python -m tests.desktop_check /path/to/new/disposable/base` copies the source add-on into a fresh base and creates two test profiles. It exercises add-on loading, the inventory, native Deck Options, and profile switching. Use a new directory path and a working graphical session. |
+| Fast suite | `python -m unittest discover -s tests -v` exercises direct assignments, daily limits, and unused-preset removal against temporary collections. Imports require `aqt` and Qt. The suite runs without launching Desktop. |
+| Desktop acceptance | `python -m tests.desktop_check /path/to/new/disposable/base` checks the source add-on in two disposable profiles. It covers search, sorting, both layouts and restart persistence, native Deck Options, refresh and study-day rollover, and the removal workflow. Use a new directory path and a working graphical session. |
 
 Before integrating software changes, run the fast suite on the Anki version
-pinned in the [README](README.md#install-locally) and record the Python, Anki,
-and Qt versions. The current Desktop target is `26.09.5`, which corresponds to
-Python package version `26.9.5` for `anki` and `aqt`. For changes that affect
-add-on loading, UI, hooks, profile handling, or native Deck Options, also run
-Desktop acceptance on the pinned release.
+pinned in the [developer guide](DEVELOPMENT.md#set-up-the-test-environment)
+and record the Python, Anki, and Qt versions. Desktop `26.09.5` corresponds
+to Python package version `26.9.5` for `anki` and `aqt`. For changes that affect
+add-on loading, UI, hooks, profile handling, native Deck Options, or the
+removal workflow, also run Desktop acceptance on the pinned release.
 [Anki · Desktop 26.09.5](https://github.com/ankitects/anki/releases/tag/26.09.5) ·
 [PyPI · anki 26.9.5](https://pypi.org/project/anki/26.9.5/) ·
 [PyPI · aqt 26.9.5](https://pypi.org/project/aqt/26.9.5/)
 
-For documentation-only changes, run the applicable documentation checks. Record
+For documentation-only changes, choose checks appropriate to the edit, such
+as checking claims against source or release records, validating relative
+links and anchors, and rendering changed Markdown. Record
 required results against the exact candidate under the
 [repository verification workflow](AGENTS.md#implement-and-verify). A failed
 or unrun required check blocks integration, including a local fast-forward.
@@ -66,8 +67,9 @@ Both workflows run `python -m unittest discover -s tests -v` and log the
 checked-out commit and installed Python, Anki, aqt, and Qt versions.
 
 - [**Pinned Anki fast suite**](.github/workflows/anki-fast-suite.yml) runs on
-  pull requests targeting `main` and every push to `main`. It installs
-  `anki==26.9.5` and `aqt[qt]==26.9.5`. Configure any required status check
+  pull requests targeting `main` when opened, synchronized, reopened, or edited,
+  and on every push to `main`. It installs `anki==26.9.5` and `aqt[qt]==26.9.5`.
+  Configure any required status check
   so its suite actually runs. GitHub can accept skipped or neutral statuses
   for branch protection.
 - [**Latest stable Anki**](.github/workflows/anki-latest-stable.yml) runs
@@ -84,18 +86,17 @@ checked-out commit and installed Python, Anki, aqt, and Qt versions.
 Follow the [release checklist](RELEASE-GUIDELINES.md) to prepare and
 publish an add-on release.
 
-Once packaging exists, build the archive from the exact release candidate.
-Check its contents, layout, and manifest against the distribution channel's
-rules. For AnkiWeb, put the add-on files at the archive root and exclude Python
-cache directories. For direct `.ankiaddon` distribution, include a
-`manifest.json` with `package` and `name`. Verify that every `.ankiaddon`
-archive includes the add-on's `LICENSE` and `NOTICE` files at its root.
-Check the version using the
-[release versioning rules](AGENTS.md#release-versioning).
+Build the archive from the exact release candidate and check its contents,
+layout, manifest, and version. The add-on files, `manifest.json`, `LICENSE`,
+and `NOTICE` go at the archive root. Run the
+[isolated archive import check](RELEASE-GUIDELINES.md#build-the-archive)
+to confirm it loads without the source checkout.
 [Anki Add-on Guide · Sharing add-ons](https://docs.ankiweb.net/addons/sharing)
 
-Install the archive in a fresh disposable environment on each Anki Desktop
-version claimed for the release. Confirm that the add-on loads and exercise
-its key workflow through the installed copy. Record the archive and versions
-tested. If verification fails or cannot run, hold publication until the
-candidate passes. Publish the exact verified archive.
+Use Anki's installer to verify the exact archive in a fresh disposable data
+directory on each Desktop version claimed for the release. Check upgrades
+where applicable and exercise the key workflow through the installed copy.
+Record the archive and versions tested. If a required check fails or cannot
+run, hold publication until the candidate passes. Publish the exact verified
+archive on each selected package channel.
+[Installation and upgrade checks](RELEASE-GUIDELINES.md#verify-installation-and-upgrades)
