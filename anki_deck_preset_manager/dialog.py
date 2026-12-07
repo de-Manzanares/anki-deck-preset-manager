@@ -160,7 +160,7 @@ class PresetDialog(QDialog):
         self._visible_presets: list[Preset] = []
         self._visible_decks: tuple[AssignedDeck, ...] = ()
         config = mw.addonManager.getConfig(__name__) or {}
-        self._nested = config.get(DECK_LAYOUT) == "nested"
+        self._nested = config.get(DECK_LAYOUT) != "flat"
         self._sort_column = 0
         self._ascending = True
         self._native_options: DeckOptionsDialog | None = None

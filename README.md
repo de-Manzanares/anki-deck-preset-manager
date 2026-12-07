@@ -38,11 +38,11 @@ collection.
 
 Open **View → Settings…** in the inventory and choose a **Deck layout**.
 
-- **Flat** is the default. Each row shows the deck's full path, such as
+- **Nested** is the default. It shows assigned decks in an expanded hierarchy.
+  Muted parent rows show where a deck belongs in the hierarchy. Those rows have
+  no assignment to the selected preset and are excluded from its count.
+- **Flat** shows each deck's full path in a row, such as
   `Languages::French::Vocabulary`.
-- **Nested** shows assigned decks in an expanded hierarchy. Muted parent rows
-  show where a deck belongs in the hierarchy. Those rows have no assignment to
-  the selected preset and are excluded from its count.
 
 Hover over a deck name to see its full path. The layout choice applies across
 Anki profiles and is remembered when you restart Anki.

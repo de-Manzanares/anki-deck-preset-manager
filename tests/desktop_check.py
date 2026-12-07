@@ -30,6 +30,9 @@ from PyQt6.QtTest import QTest
 from tests.fixtures import add_deck, add_example
 
 
+ADDON = "anki_deck_preset_manager"
+
+
 def wait_until(condition, description):
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline:
@@ -55,7 +58,9 @@ class DesktopCheck:
             if action.text() == "Deck Preset Manager"
         )
 
-    def open_inventory(self, count=4):
+    def open_inventory(self, count=4, *, layout=None):
+        if layout is not None:
+            self.mw.addonManager.writeConfig(ADDON, {"deck_layout": layout})
         assert self.action.isEnabled()
         self.action.trigger()
         self.dialog = wait_until(
@@ -80,7 +85,7 @@ class DesktopCheck:
         return dict(zip(text_rows(self.details), text_rows(self.details, 1))).get(path)
 
     def snapshot(self):
-        self.open_inventory()
+        self.open_inventory(layout="flat")
         assert self.dialog.findChild(QComboBox).currentText() == "All"
         assert self.dialog.findChild(QLineEdit).text() == ""
         assert text_rows(self.presets) == ["Default", "Language Review", "Travel Review", "Unassigned"]
@@ -110,7 +115,7 @@ class DesktopCheck:
         self.dialog.close()
 
     def review_limits(self):
-        self.open_inventory()
+        self.open_inventory(layout="flat")
         assert not any(
             checkbox.isVisible() for checkbox in self.dialog.findChildren(QCheckBox)
             if checkbox.text() == "Show maximum reviews per day"
@@ -134,7 +139,7 @@ class DesktopCheck:
         for index in range(10):
             add_deck(self.mw.col, f"Bulk {index}", many)
 
-        self.open_inventory(count=7)
+        self.open_inventory(count=7, layout="flat")
         assert text_rows(self.presets) == [
             "Bulk", "Default", "Language Review", "paired.+", "Paired.+", "Travel Review", "Unassigned",
         ]
@@ -216,7 +221,7 @@ class DesktopCheck:
         return result[0]
 
     def double_click(self):
-        self.open_inventory(count=len(self.mw.col.decks.all_config()))
+        self.open_inventory(count=len(self.mw.col.decks.all_config()), layout="flat")
         self.choose_preset("Language Review")
         path = "Languages::French::Vocabulary"
         did = self.mw.col.decks.id_for_name(path)
@@ -257,7 +262,7 @@ class DesktopCheck:
     def guarded_options(self):
         col = self.mw.col
         did = add_deck(col, "Temporary stale deck", DEFAULT_DECK_ID)
-        self.open_inventory(count=len(col.decks.all_config()))
+        self.open_inventory(count=len(col.decks.all_config()), layout="flat")
         self.choose_preset("Default")
         row = text_rows(self.details).index("Temporary stale deck")
         self.details.selectRow(row)
@@ -301,7 +306,7 @@ class DesktopCheck:
             self._check_native_options(reads)
 
     def _check_native_options(self, reads):
-        self.open_inventory(count=len(self.mw.col.decks.all_config()))
+        self.open_inventory(count=len(self.mw.col.decks.all_config()), layout="flat")
         self.choose_preset("Language Review")
         path = "Languages::French::Vocabulary"
         did = self.mw.col.decks.id_for_name(path)
@@ -367,7 +372,7 @@ class DesktopCheck:
         sibling = add_deck(col, "Refresh Parent::Middle", primary)
         other = add_deck(col, "Refresh Parent::Other", alternate)
         parent = col.decks.id_for_name("Refresh Parent")
-        self.open_inventory(count=len(col.decks.all_config()))
+        self.open_inventory(count=len(col.decks.all_config()), layout="flat")
         search = self.dialog.findChild(QLineEdit)
         usage = self.dialog.findChild(QComboBox)
         usage.setCurrentText("Used")
@@ -489,7 +494,7 @@ class DesktopCheck:
 
         col = self.mw.col
         deck = add_deck(col, "Burst Before", DEFAULT_DECK_CONF_ID)
-        self.open_inventory(count=len(col.decks.all_config()))
+        self.open_inventory(count=len(col.decks.all_config()), layout="flat")
         self.choose_preset("Default")
         captured = Event()
         release = Event()
@@ -533,7 +538,7 @@ class DesktopCheck:
         col.decks.remove([deck])
 
     def rollover(self):
-        self.open_inventory(count=len(self.mw.col.decks.all_config()))
+        self.open_inventory(count=len(self.mw.col.decks.all_config()), layout="flat")
         phrases = "Trips::Phrases"
         french = "Languages::French"
         self.choose_preset("Travel Review")
@@ -581,7 +586,7 @@ class DesktopCheck:
             patch.object(dialog, "read_inventory", short_first_cutoff),
             patch.object(gui_hooks, "day_did_change", lambda: None),
         ):
-            self.open_inventory(count=len(col.decks.all_config()))
+            self.open_inventory(count=len(col.decks.all_config()), layout="flat")
             self.choose_preset("Default")
             assert self.new_limit(path) == "5 · Today only\n15 · This deck (resumes next study day)"
 
@@ -635,7 +640,7 @@ class DesktopCheck:
         self.mw.loadProfile(lambda: loaded.append(True))
         wait_until(lambda: loaded, "second profile load")
         assert Path(self.mw.col.path).is_relative_to(self.base / "Other Profile")
-        self.open_inventory(count=1)
+        self.open_inventory(count=1, layout="flat")
         assert text_rows(self.presets) == ["Default"]
         assert text_rows(self.presets, 1) == ["1"]
         assert text_rows(self.details) == ["Other Profile Deck"]
@@ -663,17 +668,22 @@ class DesktopCheck:
         close = settings.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Close)
         return layout, close
 
+    def default_layout(self):
+        assert "deck_layout" not in self.mw.addonManager.addonMeta(ADDON).get("config", {})
+        self.open_inventory()
+        self.choose_preset("Language Review")
+        self.settings("Nested")[1].click()
+        tree = self.dialog.findChild(QTreeWidget)
+        assert tree.isVisible() and not self.details.isVisible()
+        root = tree.topLevelItem(0)
+        assert root.text(0) == "Languages" and root.isExpanded()
+        assert root.child(0).text(0) == "French"
+        self.dialog.close()
+
     def deck_layout(self):
         col = self.mw.col
         count = len(col.decks.all_config())
-        self.open_inventory(count=count)
-        self.choose_preset("Language Review")
-        self.settings("Flat")[1].click()
-        assert self.details.isVisible()
-        self.dialog.close()
-
-        addon = "anki_deck_preset_manager"
-        self.mw.addonManager.writeConfig(addon, {"deck_layout": ["invalid"], "other": 1})
+        self.mw.addonManager.writeConfig(ADDON, {"deck_layout": ["invalid"], "other": 1})
         preset_name = "Layout Test"
         preset = col.decks.add_config(preset_name)
         preset["new"]["perDay"] = 37
@@ -694,8 +704,13 @@ class DesktopCheck:
         standalone_id = add_deck(col, standalone_path, preset_id)
         self.open_inventory(count=count + 1)
         self.choose_preset(preset_name)
-        layout, close = self.settings("Flat")
-        assert self.details.isVisible()
+        layout, close = self.settings("Nested")
+        tree = self.dialog.findChild(QTreeWidget)
+        assert tree.isVisible() and not self.details.isVisible()
+        root = tree.topLevelItem(0)
+        assert root.text(0) == "Paths" and root.isExpanded()
+        layout.setCurrentText("Flat")
+        assert self.details.isVisible() and not tree.isVisible()
         assert self.details.item(2, 0).toolTip() == duplicate_path
         expected_limits = [
             "5 · Today only\n15 · This deck (resumes next study day)",
@@ -714,10 +729,9 @@ class DesktopCheck:
 
         layout, close = self.settings("Flat")
         layout.setCurrentText("Nested")
-        tree = self.dialog.findChild(QTreeWidget)
         assert tree.isVisible() and not self.details.isVisible()
         close.click()
-        assert self.mw.addonManager.getConfig(addon)["other"] == 1
+        assert self.mw.addonManager.getConfig(ADDON)["other"] == 1
         assert text_rows(self.presets)[self.presets.currentRow()] == preset_name
         assert text_rows(self.presets, 1)[self.presets.currentRow()] == "4"
         assert tree.topLevelItemCount() == 2
@@ -844,17 +858,29 @@ class DesktopCheck:
         QTest.mouseDClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=point)
 
     def layout_persistence(self):
-        current_profile = self.mw.pm.name
-        target = "Inventory Test" if current_profile == "Other Profile" else "Other Profile"
-        count = len(self.mw.col.decks.all_config())
-        self.open_inventory(count=count)
+        original = self.mw.pm.name
+        target = "Inventory Test" if original == "Other Profile" else "Other Profile"
+        self.open_inventory(count=len(self.mw.col.decks.all_config()), layout="flat")
         layout, close = self.settings("Flat")
         layout.setCurrentText("Nested")
         close.click()
         self.dialog.close()
-        self.open_inventory(count=count)
-        self.settings("Nested")[1].click()
+
+        self.open_saved_layout("Nested")[1].click()
         self.dialog.close()
+        self.switch_profile(target)
+        layout, close = self.open_saved_layout("Nested")
+        layout.setCurrentText("Flat")
+        close.click()
+        self.dialog.close()
+
+        self.open_saved_layout("Flat")[1].click()
+        self.dialog.close()
+        self.switch_profile(original)
+        self.open_saved_layout("Flat")[1].click()
+        self.dialog.close()
+
+    def switch_profile(self, target):
         unloaded = []
         self.mw.unloadProfile(lambda: unloaded.append(True))
         wait_until(lambda: unloaded, "profile unload")
@@ -862,38 +888,47 @@ class DesktopCheck:
         loaded = []
         self.mw.loadProfile(lambda: loaded.append(True))
         wait_until(lambda: loaded, "the other profile to load")
-        if target == "Inventory Test":
-            self.check_saved_nested_layout()
-        else:
-            self.open_inventory(count=1)
-            self.settings("Nested")[1].click()
-            assert self.dialog.findChild(QTreeWidget).topLevelItem(0).text(0) == "Other Profile Deck"
-            self.dialog.close()
+        assert Path(self.mw.col.path).is_relative_to(self.base / target)
 
-    def layout_after_restart(self):
-        assert self.mw.pm.name == "Inventory Test"
-        self.check_saved_nested_layout()
-
-    def check_saved_nested_layout(self):
+    def open_saved_layout(self, expected):
+        assert self.mw.addonManager.addonMeta(ADDON)["config"]["deck_layout"] == expected.lower()
         self.open_inventory(count=len(self.mw.col.decks.all_config()))
-        self.choose_preset("Language Review")
+        if self.mw.pm.name == "Inventory Test":
+            self.choose_preset("Language Review")
         tree = self.dialog.findChild(QTreeWidget)
-        assert tree.isVisible() and not self.details.isVisible()
+        assert tree.isVisible() == (expected == "Nested")
+        assert self.details.isVisible() == (expected == "Flat")
+        if self.mw.pm.name == "Other Profile" and expected == "Nested":
+            assert tree.topLevelItem(0).text(0) == "Other Profile Deck"
+        return self.settings(expected)
+
+    def flat_after_restart(self):
+        assert self.mw.pm.name == "Inventory Test"
+        layout, close = self.open_saved_layout("Flat")
+        assert "Languages::French" in text_rows(self.details)
+        layout.setCurrentText("Nested")
+        close.click()
+        self.dialog.close()
+
+    def nested_after_restart(self):
+        assert self.mw.pm.name == "Inventory Test"
+        layout, close = self.open_saved_layout("Nested")
+        tree = self.dialog.findChild(QTreeWidget)
         french = tree.topLevelItem(0).child(0)
         assert french.text(0) == "French"
-        nested_height = tree.visualItemRect(french.child(0)).height()
-        layout, close = self.settings("Nested")
+        nested_height = tree.visualItemRect(french).height()
         layout.setCurrentText("Flat")
-        flat_height = self.details.rowHeight(1)
-        assert nested_height == flat_height, (nested_height, flat_height)
+        french_row = text_rows(self.details).index("Languages::French")
+        flat_height = self.details.rowHeight(french_row)
+        assert nested_height == flat_height > 0, (nested_height, flat_height)
         layout.setCurrentText("Nested")
         close.click()
         self.dialog.close()
 
 
-def run_desktop(base: Path, checks: list[str]) -> int:
+def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
     assert point_version() in (260904, 260905), f"Unexpected Anki version: {aqt.appVersion}"
-    if checks != ["layout_after_restart"]:
+    if not restart:
         prepare_base(base)
 
     app = aqt._run(["anki", "-b", str(base), "-p", "Inventory Test", "-l", "en"], exec=False)
@@ -905,7 +940,7 @@ def run_desktop(base: Path, checks: list[str]) -> int:
         try:
             desktop = DesktopCheck(base)
             for name in checks or [
-                "snapshot", "window_controls", "review_limits", "list", "double_click",
+                "default_layout", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "rollover", "rollover_timer", "deck_layout",
                 "external_operations", "operation_bursts", "profile", "layout_persistence",
             ]:
@@ -927,13 +962,19 @@ def main() -> int:
     checks = sys.argv[2:]
     if checks[:1] == ["--desktop"]:
         return run_desktop(base, checks[1:])
+    if checks[:1] == ["--restart"]:
+        return run_desktop(base, checks[1:], restart=True)
     if checks and "layout_persistence" not in checks:
         return run_desktop(base, checks)
 
     # Wait for the first process to release Anki's single-instance server.
-    command = [sys.executable, "-m", "tests.desktop_check", str(base), "--desktop"]
-    status = subprocess.call([*command, *checks])
-    return status or subprocess.call([*command, "layout_after_restart"])
+    command = [sys.executable, "-m", "tests.desktop_check", str(base)]
+    status = subprocess.call([*command, "--desktop", *checks])
+    for name in ("flat_after_restart", "nested_after_restart"):
+        if status:
+            return status
+        status = subprocess.call([*command, "--restart", name])
+    return status
 
 
 def prepare_base(base):
@@ -954,8 +995,8 @@ def prepare_base(base):
         col.close()
     pm.save()
     shutil.copytree(
-        Path(__file__).resolve().parents[1] / "anki_deck_preset_manager",
-        Path(pm.addonFolder()) / "anki_deck_preset_manager",
+        Path(__file__).resolve().parents[1] / ADDON,
+        Path(pm.addonFolder()) / ADDON,
     )
 
 
