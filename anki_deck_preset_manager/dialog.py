@@ -20,12 +20,17 @@ from aqt.qt import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMenuBar,
+    QPalette,
     QPushButton,
     QSignalBlocker,
     QSplitter,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QTimer,
+    QTreeWidget,
+    QTreeWidgetItem,
     Qt,
     QVBoxLayout,
     QWidget,
@@ -39,6 +44,8 @@ if TYPE_CHECKING:
 
 
 TITLE = "Deck Preset Manager"
+DECK_LAYOUT = "deck_layout"
+DECK_ROLE = Qt.ItemDataRole.UserRole
 
 
 class PresetManager:
@@ -111,6 +118,8 @@ class PresetDialog(QDialog):
         self._presets: tuple[Preset, ...] = ()
         self._visible_presets: list[Preset] = []
         self._visible_decks: tuple[AssignedDeck, ...] = ()
+        config = mw.addonManager.getConfig(__name__) or {}
+        self._nested = config.get(DECK_LAYOUT) == "nested"
         self._sort_column = 0
         self._ascending = True
         self._native_options: DeckOptionsDialog | None = None
@@ -121,6 +130,11 @@ class PresetDialog(QDialog):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle(TITLE)
         self.resize(1000, 450)
+
+        menu = QMenuBar(self)
+        menu.setNativeMenuBar(False)
+        view = menu.addMenu("View")
+        view.addAction("Settings…", self._open_settings)
 
         self._search = QLineEdit()
         self._search.setPlaceholderText("Preset name or deck path")
@@ -147,16 +161,31 @@ class PresetDialog(QDialog):
         self._search.textChanged.connect(self._show_presets)
         self._usage.currentIndexChanged.connect(self._show_presets)
 
-        self._deck_table = _table(
-            "Assigned decks", ("Deck path", "New cards per day", "Maximum reviews per day")
-        )
-        deck_header = self._deck_table.horizontalHeader()
-        for column in (1, 2):
-            deck_header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
-        self._deck_table.setColumnHidden(2, True)
+        deck_headers = ("Deck path", "New cards per day", "Maximum reviews per day")
+        self._deck_table = _table("Assigned decks", deck_headers)
         self._deck_table.itemSelectionChanged.connect(self._update_options_button)
         self._deck_table.cellDoubleClicked.connect(self._open_clicked_deck_options)
-        self._deck_table.hide()
+
+        self._deck_tree = QTreeWidget()
+        self._deck_tree.setAccessibleName("Assigned decks")
+        self._deck_tree.setHeaderLabels(("Deck", *deck_headers[1:]))
+        self._deck_tree.header().setStretchLastSection(False)
+        self._deck_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self._deck_tree.setWordWrap(True)
+        self._deck_tree.itemSelectionChanged.connect(self._update_options_button)
+        self._deck_tree.itemDoubleClicked.connect(self._open_clicked_tree_options)
+        for deck_view, header in (
+            (self._deck_table, self._deck_table.horizontalHeader()),
+            (self._deck_tree, self._deck_tree.header()),
+        ):
+            for column in (1, 2):
+                header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+            deck_view.setColumnHidden(2, True)
+
+        self._deck_views = QStackedWidget()
+        self._deck_views.addWidget(self._deck_table)
+        self._deck_views.addWidget(self._deck_tree)
+        self._deck_views.hide()
         self._deck_status = QLabel()
         show_reviews = QCheckBox("Show maximum reviews per day")
         show_reviews.toggled.connect(self._show_review_limits)
@@ -167,7 +196,7 @@ class PresetDialog(QDialog):
         details = QWidget()
         detail_layout = QVBoxLayout(details)
         detail_layout.setContentsMargins(0, 0, 0, 0)
-        detail_layout.addWidget(self._deck_table)
+        detail_layout.addWidget(self._deck_views)
         detail_controls = QHBoxLayout()
         detail_controls.addWidget(self._deck_status, 1)
         detail_controls.addWidget(show_reviews)
@@ -184,11 +213,43 @@ class PresetDialog(QDialog):
         buttons.rejected.connect(self.reject)
 
         layout = QVBoxLayout(self)
+        layout.setMenuBar(menu)
         layout.addLayout(filters)
         layout.addWidget(split, 1)
         layout.addWidget(self._status)
         layout.addWidget(buttons)
         self.finished.connect(self._on_finished)
+
+    def _open_settings(self) -> None:
+        settings = QDialog(self)
+        settings.setWindowTitle("Settings")
+        settings.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        choices = QComboBox()
+        choices.addItem("Flat", "flat")
+        choices.addItem("Nested", "nested")
+        choices.setCurrentIndex(int(self._nested))
+        choices.currentIndexChanged.connect(
+            lambda: self._set_deck_layout(choices.currentData())
+        )
+        label = QLabel("&Deck layout")
+        label.setBuddy(choices)
+        row = QHBoxLayout()
+        row.addWidget(label)
+        row.addWidget(choices, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(settings.close)
+        layout = QVBoxLayout(settings)
+        layout.addLayout(row)
+        layout.addWidget(buttons)
+        settings.open()
+
+    def _set_deck_layout(self, layout: str) -> None:
+        addons = self._mw.addonManager
+        config = addons.getConfig(__name__) or {}
+        config[DECK_LAYOUT] = layout
+        addons.writeConfig(__name__, config)
+        self._nested = layout == "nested"
+        self._show_details()
 
     def _on_finished(self) -> None:
         self._closed = True
@@ -247,6 +308,8 @@ class PresetDialog(QDialog):
         self._show_presets()
 
     def _show_presets(self) -> None:
+        if self._closed:
+            return
         selected = self._selected_preset()
         query = self._search.text().strip().casefold()
         usage = self._usage.currentText()
@@ -289,34 +352,78 @@ class PresetDialog(QDialog):
         return self._visible_presets[selection[0].topRow()] if selection else None
 
     def _selected_deck(self) -> AssignedDeck | None:
+        if self._deck_views.currentWidget() is self._deck_tree:
+            selection = self._deck_tree.selectedItems()
+            return selection[0].data(0, DECK_ROLE) if selection else None
         selection = self._deck_table.selectedRanges()
         return self._visible_decks[selection[0].topRow()] if selection else None
 
     def _show_details(self) -> None:
         selected = self._selected_deck()
+        selected_id = selected.id if selected else None
         preset = self._selected_preset()
         self._visible_decks = preset.decks if preset is not None else ()
-        table = self._deck_table
-        table.setVisible(bool(self._visible_decks))
-        with QSignalBlocker(table):
-            table.setRowCount(len(self._visible_decks))
-            for row, deck in enumerate(self._visible_decks):
-                path = QTableWidgetItem(deck.path)
-                path.setToolTip(deck.path)
-                table.setItem(row, 0, path)
-                table.setItem(row, 1, QTableWidgetItem(_limit_text(deck.new)))
-                table.setItem(row, 2, QTableWidgetItem(_limit_text(deck.reviews)))
-            table.resizeRowsToContents()
-            if self._visible_decks:
-                row = next(
-                    (row for row, deck in enumerate(self._visible_decks) if selected and deck.id == selected.id),
-                    0,
-                )
-                table.selectRow(row)
+        view = self._deck_tree if self._nested else self._deck_table
+        self._deck_views.setCurrentWidget(view)
+        self._deck_views.setVisible(bool(self._visible_decks))
+        with QSignalBlocker(view):
+            if self._nested:
+                self._show_nested_decks(selected_id)
+            else:
+                self._show_flat_decks(selected_id)
         self._deck_status.setText(
             "No decks use this preset." if preset is not None and not preset.decks else ""
         )
         self._update_options_button()
+
+    def _show_flat_decks(self, selected_id: int | None) -> None:
+        table = self._deck_table
+        table.setRowCount(len(self._visible_decks))
+        selected_row = 0
+        for row, deck in enumerate(self._visible_decks):
+            path = QTableWidgetItem(deck.path)
+            path.setToolTip(deck.path)
+            table.setItem(row, 0, path)
+            for column, limit in enumerate(_deck_limits(deck), start=1):
+                table.setItem(row, column, QTableWidgetItem(limit))
+            if deck.id == selected_id:
+                selected_row = row
+        table.resizeRowsToContents()
+        if self._visible_decks:
+            table.selectRow(selected_row)
+
+    def _show_nested_decks(self, selected_id: int | None) -> None:
+        tree = self._deck_tree
+        tree.clear()
+        muted = tree.palette().brush(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text)
+        assignments = {deck.path: deck for deck in self._visible_decks}
+        items: dict[str, QTreeWidgetItem] = {}
+        default = selected = None
+        for path in sorted(assignments, key=lambda path: path.casefold().split("::")):
+            parent: QTreeWidget | QTreeWidgetItem = tree
+            parts = path.split("::")
+            for depth, name in enumerate(parts, start=1):
+                prefix = "::".join(parts[:depth])
+                item = items.get(prefix)
+                if item is None:
+                    deck = assignments.get(prefix)
+                    item = QTreeWidgetItem(parent, [name])
+                    item.setToolTip(0, prefix)
+                    items[prefix] = item
+                    if deck is None:
+                        item.setForeground(0, muted)
+                    else:
+                        for column, limit in enumerate(_deck_limits(deck), start=1):
+                            item.setText(column, limit)
+                        item.setData(0, DECK_ROLE, deck)
+                        if default is None:
+                            default = item
+                        if deck.id == selected_id:
+                            selected = item
+                parent = item
+        tree.expandAll()
+        if default is not None:
+            tree.setCurrentItem(selected if selected is not None else default)
 
     def _update_options_button(self) -> None:
         self._open_options.setVisible(bool(self._visible_decks))
@@ -327,10 +434,22 @@ class PresetDialog(QDialog):
     def _show_review_limits(self, show: bool) -> None:
         self._deck_table.setColumnHidden(2, not show)
         self._deck_table.resizeRowsToContents()
+        self._deck_tree.setColumnHidden(2, not show)
 
     def _open_clicked_deck_options(self, row: int, column: int) -> None:
-        if self._deck_table.item(row, column) is not None and not self._deck_table.isColumnHidden(column):
+        if (
+            self._deck_views.currentWidget() is self._deck_table
+            and self._deck_table.item(row, column) is not None
+            and not self._deck_table.isColumnHidden(column)
+        ):
             self._open_deck_options(self._visible_decks[row])
+
+    def _open_clicked_tree_options(self, item: QTreeWidgetItem, column: int) -> None:
+        if (
+            self._deck_views.currentWidget() is self._deck_tree
+            and not self._deck_tree.isColumnHidden(column)
+        ):
+            self._open_deck_options(item.data(0, DECK_ROLE))
 
     def _open_deck_options(self, assigned: AssignedDeck | None) -> None:
         col = self._col
@@ -367,6 +486,10 @@ def _table(name: str, headers: tuple[str, ...]) -> QTableWidget:
     table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
     table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     return table
+
+
+def _deck_limits(deck: AssignedDeck) -> tuple[str, str]:
+    return _limit_text(deck.new), _limit_text(deck.reviews)
 
 
 def _limit_text(limit: Limit) -> str:

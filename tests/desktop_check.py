@@ -4,6 +4,7 @@ from dataclasses import replace
 from math import ceil
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import time
 import traceback
@@ -18,8 +19,8 @@ from aqt import gui_hooks
 from aqt.deckoptions import DeckOptionsDialog
 from aqt.profiles import ProfileManager
 from aqt.qt import (
-    QCheckBox, QComboBox, QItemSelectionModel, QLabel, QLineEdit, QPushButton, QTableWidget,
-    QTimer, Qt,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QItemSelectionModel, QLabel, QLineEdit,
+    QMenuBar, QPalette, QPushButton, QTableWidget, QTimer, QTreeWidget, Qt,
 )
 from PyQt6.QtTest import QTest
 
@@ -438,10 +439,225 @@ class DesktopCheck:
         wait_until(lambda: self.options_button().isEnabled(), "second profile's refresh")
         self.dialog.close()
 
+    def settings(self, current):
+        menu = self.dialog.findChild(QMenuBar)
+        assert menu is not None, "The inventory needs a View menu"
+        view = next(action.menu() for action in menu.actions() if action.text() == "View")
+        next(action for action in view.actions() if action.text() == "Settings…").trigger()
+        settings = wait_until(
+            lambda: next(
+                (child for child in self.dialog.findChildren(QDialog)
+                 if child.windowTitle() == "Settings" and child.isVisible()),
+                None,
+            ),
+            "View Settings",
+        )
+        layout = settings.findChild(QComboBox)
+        assert layout.currentText() == current
+        close = settings.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Close)
+        return layout, close
+
+    def deck_layout(self):
+        col = self.mw.col
+        count = len(col.decks.all_config())
+        self.open_inventory(count=count)
+        self.choose_preset("Language Review")
+        self.settings("Flat")[1].click()
+        assert self.details.isVisible()
+        self.dialog.close()
+
+        addon = "anki_deck_preset_manager"
+        self.mw.addonManager.writeConfig(addon, {"deck_layout": ["invalid"], "other": 1})
+        preset_name = "Layout Test"
+        preset_id = col.decks.add_config_returning_id(preset_name)
+        french_id = add_deck(
+            col, "Paths::French", preset_id, newLimit=15,
+            newLimitToday={"limit": 5, "today": col.sched.today},
+        )
+        first_path = "Paths::French::Vocabulary"
+        first_id = add_deck(col, first_path, preset_id)
+        duplicate_path = "Paths::Spanish::Vocabulary"
+        duplicate_id = add_deck(col, duplicate_path, preset_id)
+        self.open_inventory(count=count + 1)
+        self.choose_preset(preset_name)
+        layout, close = self.settings("Flat")
+        assert self.details.isVisible()
+        assert self.details.item(2, 0).toolTip() == duplicate_path
+        flat_limits = [tuple(self.details.item(row, column).text() for column in (1, 2))
+                       for row in range(self.details.rowCount())]
+        close.click()
+        self.details.selectRow(2)
+
+        layout, close = self.settings("Flat")
+        layout.setCurrentText("Nested")
+        tree = self.dialog.findChild(QTreeWidget)
+        assert tree.isVisible() and not self.details.isVisible()
+        close.click()
+        assert self.mw.addonManager.getConfig(addon)["other"] == 1
+        assert text_rows(self.presets)[self.presets.currentRow()] == preset_name
+        assert text_rows(self.presets, 1)[self.presets.currentRow()] == "3"
+        assert tree.topLevelItemCount() == 1
+        root = tree.topLevelItem(0)
+        assert root.text(0) == "Paths" and root.isExpanded() and root.childCount() == 2
+        french, spanish = root.child(0), root.child(1)
+        assert (french.text(0), spanish.text(0)) == ("French", "Spanish")
+        assert french.isExpanded() and spanish.isExpanded()
+        first_leaf, second_leaf = french.child(0), spanish.child(0)
+        assert first_leaf.text(0) == second_leaf.text(0) == "Vocabulary"
+        assert first_leaf.toolTip(0) == first_path
+        assert second_leaf.toolTip(0) == duplicate_path
+        assert tree.selectedItems() == [second_leaf]
+        assert [tuple(item.text(column) for column in (1, 2))
+                for item in (french, first_leaf, second_leaf)] == flat_limits
+        assert tree.visualItemRect(french).height() > tree.visualItemRect(first_leaf).height()
+        assert tree.visualItemRect(second_leaf).x() > tree.visualItemRect(root).x()
+        search = self.dialog.findChild(QLineEdit)
+        for query, expected in [
+            ("SPANISH::VOCAB", [preset_name]), ("nonexistent deck", []),
+        ]:
+            search.setText(query)
+            assert text_rows(self.presets) == expected
+        search.clear()
+        self.choose_preset(preset_name)
+        root = tree.topLevelItem(0)
+        french, spanish = root.child(0), root.child(1)
+        second_leaf = spanish.child(0)
+
+        opened = []
+        gui_hooks.deck_options_did_load.append(opened.append)
+        try:
+            for context in (root, spanish):
+                assert context.text(1) == context.text(2) == ""
+                muted = tree.palette().brush(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text)
+                assert context.foreground(0) == muted
+                tree.setCurrentItem(context)
+                assert not self.options_button().isEnabled()
+                self.options_button().clicked.emit(False)
+                self.double_click_tree_item(tree, context)
+                assert not self.visible_options()
+
+            def assert_target(did):
+                native = wait_until(lambda: opened and opened[-1], "nested Deck Options")
+                assert self.web_eval(native, "location.pathname").endswith(f"/{did}")
+                native.close()
+                wait_until(self.options_button().isEnabled, "nested inventory refresh")
+                opened.clear()
+
+            french = tree.topLevelItem(0).child(0)
+            tree.setCurrentItem(french)
+            assert tree.selectedItems() == [french]
+            assert self.options_button().isEnabled()
+            self.options_button().click()
+            assert self.visible_options(), "The assigned ancestor should open Deck Options"
+            assert_target(french_id)
+            second_leaf = tree.topLevelItem(0).child(1).child(0)
+            self.double_click_tree_item(tree, second_leaf)
+            assert_target(duplicate_id)
+        finally:
+            gui_hooks.deck_options_did_load.remove(opened.append)
+
+        layout, close = self.settings("Nested")
+        layout.setCurrentText("Flat")
+        close.click()
+        assert self.details.isVisible() and not tree.isVisible()
+        assert self.details.item(self.details.currentRow(), 0).text() == duplicate_path
+        assert text_rows(self.presets)[self.presets.currentRow()] == preset_name
+        search.setText("SPANISH::VOCAB")
+        assert text_rows(self.presets) == [preset_name]
+        self.dialog.close()
+        col.decks.remove([
+            first_id, duplicate_id, french_id,
+            col.decks.id_for_name("Paths::Spanish"), col.decks.id_for_name("Paths"),
+        ])
+        col.decks.remove_config(preset_id)
+
+    @staticmethod
+    def double_click_tree_item(tree, item):
+        point = tree.visualItemRect(item).center()
+        assert tree.itemAt(point) is item
+        QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        QTest.mouseDClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=point)
+
+    def layout_persistence(self):
+        current_profile = self.mw.pm.name
+        target = "Inventory Test" if current_profile == "Other Profile" else "Other Profile"
+        count = len(self.mw.col.decks.all_config())
+        self.open_inventory(count=count)
+        layout, close = self.settings("Flat")
+        layout.setCurrentText("Nested")
+        close.click()
+        self.dialog.close()
+        self.open_inventory(count=count)
+        self.settings("Nested")[1].click()
+        self.dialog.close()
+        unloaded = []
+        self.mw.unloadProfile(lambda: unloaded.append(True))
+        wait_until(lambda: unloaded, "profile unload")
+        self.mw.pm.openProfile(target)
+        loaded = []
+        self.mw.loadProfile(lambda: loaded.append(True))
+        wait_until(lambda: loaded, "the other profile to load")
+        if target == "Inventory Test":
+            self.check_saved_nested_layout()
+        else:
+            self.open_inventory(count=1)
+            self.settings("Nested")[1].click()
+            assert self.dialog.findChild(QTreeWidget).topLevelItem(0).text(0) == "Other Profile Deck"
+            self.dialog.close()
+
+    def layout_after_restart(self):
+        assert self.mw.pm.name == "Inventory Test"
+        self.check_saved_nested_layout()
+
+    def check_saved_nested_layout(self):
+        self.open_inventory(count=len(self.mw.col.decks.all_config()))
+        self.choose_preset("Language Review")
+        self.settings("Nested")[1].click()
+        tree = self.dialog.findChild(QTreeWidget)
+        assert tree.isVisible() and not self.details.isVisible()
+        assert tree.topLevelItem(0).child(0).text(0) == "French"
+        self.dialog.close()
+
 
 def main() -> int:
     assert point_version() in (260904, 260905), f"Unexpected Anki version: {aqt.appVersion}"
     base = Path(sys.argv[1]).resolve()
+    checks = sys.argv[2:]
+    restarting = checks == ["layout_after_restart"]
+    if not restarting:
+        prepare_base(base)
+
+    app = aqt._run(["anki", "-b", str(base), "-p", "Inventory Test", "-l", "en"], exec=False)
+    assert app is not None
+    status = 1
+
+    def check():
+        nonlocal status
+        try:
+            desktop = DesktopCheck(base)
+            for name in checks or [
+                "snapshot", "window_controls", "review_limits", "list", "double_click",
+                "guarded_options", "native", "rollover", "rollover_timer", "deck_layout",
+                "profile", "layout_persistence",
+            ]:
+                getattr(desktop, name)()
+                print(f"Anki {aqt.appVersion} {name} check passed", flush=True)
+            status = 0
+        except Exception:
+            traceback.print_exc()
+        finally:
+            QTimer.singleShot(100, app.quit)
+
+    QTimer.singleShot(100, check)
+    app.exec()
+    if status == 0 and (not checks or "layout_persistence" in checks):
+        return subprocess.call(
+            [sys.executable, "-m", "tests.desktop_check", str(base), "layout_after_restart"]
+        )
+    return status
+
+
+def prepare_base(base):
     base.mkdir(parents=True)
     anki.lang.set_lang(anki.lang.get_def_lang("en")[1])
     pm = ProfileManager(base)
@@ -462,30 +678,6 @@ def main() -> int:
         Path(__file__).resolve().parents[1] / "anki_deck_preset_manager",
         Path(pm.addonFolder()) / "anki_deck_preset_manager",
     )
-
-    app = aqt._run(["anki", "-b", str(base), "-p", "Inventory Test", "-l", "en"], exec=False)
-    assert app is not None
-    status = 1
-
-    def check():
-        nonlocal status
-        try:
-            desktop = DesktopCheck(base)
-            for name in sys.argv[2:] or [
-                "snapshot", "window_controls", "review_limits", "list", "double_click",
-                "guarded_options", "native", "rollover", "rollover_timer", "profile",
-            ]:
-                getattr(desktop, name)()
-                print(f"Anki {aqt.appVersion} {name} check passed", flush=True)
-            status = 0
-        except Exception:
-            traceback.print_exc()
-        finally:
-            QTimer.singleShot(100, app.quit)
-
-    QTimer.singleShot(100, check)
-    app.exec()
-    return status
 
 
 if __name__ == "__main__":

@@ -23,6 +23,10 @@ assignments live in Anki's collection.
 
 - Search by preset name or full deck path. Use **Usage** to show all, used, or
   unused presets. Click **Preset** or **Decks** to sort the inventory.
+- In **View → Settings…**, choose **Flat** (the default) to show full deck paths or
+  **Nested** to show an expanded deck hierarchy. Muted ancestors provide
+  context. Hover over a deck to see its full path. The layout is shared across
+  Anki profiles and remembered when Anki restarts.
 - Select a preset to see its assigned decks, full paths, and overrides for
   new cards per day. Check **Show maximum reviews per day** to see review
   limits. **This deck** is saved on that deck. **Today only** takes precedence
