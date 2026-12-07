@@ -84,7 +84,9 @@ Once packaging exists, build the archive from the exact release candidate.
 Check its contents, layout, and manifest against the distribution channel's
 rules. For AnkiWeb, put the add-on files at the archive root and exclude Python
 cache directories. For direct `.ankiaddon` distribution, include a
-`manifest.json` with `package` and `name`. Check the version using the
+`manifest.json` with `package` and `name`. Verify that every `.ankiaddon`
+archive includes the add-on's `LICENSE` and `NOTICE` files at its root.
+Check the version using the
 [release versioning rules](AGENTS.md#release-versioning).
 [Anki Add-on Guide · Sharing add-ons](https://docs.ankiweb.net/addons/sharing)
 

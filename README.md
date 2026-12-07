@@ -50,3 +50,8 @@ timer, use
 
 See the [CI guidelines](CI-GUIDELINES.md#required-local-checks) for when each
 check is required and how to record the results.
+
+## License
+
+Anki Deck Preset Manager is licensed under the [GNU Affero General Public
+License](LICENSE), version 3 or later (`AGPL-3.0-or-later`).
