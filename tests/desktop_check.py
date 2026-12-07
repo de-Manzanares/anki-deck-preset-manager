@@ -619,12 +619,9 @@ class DesktopCheck:
         self.dialog.close()
 
 
-def main() -> int:
+def run_desktop(base: Path, checks: list[str]) -> int:
     assert point_version() in (260904, 260905), f"Unexpected Anki version: {aqt.appVersion}"
-    base = Path(sys.argv[1]).resolve()
-    checks = sys.argv[2:]
-    restarting = checks == ["layout_after_restart"]
-    if not restarting:
+    if checks != ["layout_after_restart"]:
         prepare_base(base)
 
     app = aqt._run(["anki", "-b", str(base), "-p", "Inventory Test", "-l", "en"], exec=False)
@@ -650,11 +647,21 @@ def main() -> int:
 
     QTimer.singleShot(100, check)
     app.exec()
-    if status == 0 and (not checks or "layout_persistence" in checks):
-        return subprocess.call(
-            [sys.executable, "-m", "tests.desktop_check", str(base), "layout_after_restart"]
-        )
     return status
+
+
+def main() -> int:
+    base = Path(sys.argv[1]).resolve()
+    checks = sys.argv[2:]
+    if checks[:1] == ["--desktop"]:
+        return run_desktop(base, checks[1:])
+    if checks and "layout_persistence" not in checks:
+        return run_desktop(base, checks)
+
+    # Wait for the first process to release Anki's single-instance server.
+    command = [sys.executable, "-m", "tests.desktop_check", str(base), "--desktop"]
+    status = subprocess.call([*command, *checks])
+    return status or subprocess.call([*command, "layout_after_restart"])
 
 
 def prepare_base(base):
