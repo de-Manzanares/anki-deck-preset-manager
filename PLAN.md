@@ -2,13 +2,19 @@
 
 ## Current status
 
-- The read-only inventory is implemented. It shows saved presets, their direct
+- The inventory shows saved presets, their direct
   ordinary-deck assignments, full deck paths, and daily limit overrides. It
   supports search, usage filters, sorting, and switching profiles.
 - **Open Deck Options** opens Anki's native dialog for the selected deck. The
   inventory refreshes when the dialog closes. Desktop acceptance covers
   both the study-day change notification and the fallback timer that expire
   **Today only** values in an open inventory.
+- **Remove All Unused…** previews eligible presets in the current profile,
+  protects the built-in Default preset, and lets users uncheck presets
+  before confirming. In a disposable Anki Desktop 26.09.5 collection, one
+  native Undo restored both deleted presets and cleared the full-sync
+  requirement before syncing. Redo reapplied the deletion.
+  [Remove unused presets](README.md#remove-unused-presets)
 - The add-on declares version `0.1.0`. Anki Desktop `26.09.5` is the pinned
   target, with a separate `26.09.4` compatibility check. The local repository
   had no Git tags at the time of this update. [Add-on version](anki_deck_preset_manager/__init__.py) ·
@@ -39,7 +45,7 @@ their assigned deck paths, and unused presets. [Anki manual on per-deck daily li
 
 ## First release
 
-Provide a read-only inventory of the active collection. Use
+The initial scope was a read-only inventory of the active collection. Use
 [the Anki development reference](ANKI-DEVELOPMENT.md) for collection access,
 profile changes, and release verification.
 
@@ -130,14 +136,7 @@ has these presets and ordinary deck assignments.
 
 ## Roadmap priorities
 
-1. **Remove unused presets.** Start from the **Unused** filter and preview
-   the presets to remove. Let users uncheck presets before confirming and
-   always protect **Default**, even when it is unused. Tell users before
-   confirmation that preset deletion requires a full sync. In a disposable
-   Anki Desktop 26.09.5 collection, one native Undo restored both deleted
-   presets and cleared the full-sync requirement before syncing. Redo
-   reapplied the deletion.
-2. **Optimize all presets.** Run Anki's native FSRS optimization operation on
+1. **Optimize all presets.** Run Anki's native FSRS optimization operation on
    demand. Keep a last-run summary for each profile with the date and time,
    whether the run was manual or scheduled, and the overall outcome. Show
    each preset's result and an expandable comparison of its before-and-after
@@ -147,7 +146,7 @@ has these presets and ordinary deck assignments.
    unknown when the optimizer's outcome is unavailable. Determine how to
    obtain structured per-preset results since the native operation currently
    logs each outcome and returns a collection change summary.
-3. **Scheduled optimization.** Build on the manual optimization workflow
+2. **Scheduled optimization.** Build on the manual optimization workflow
    after it is available. Make scheduling opt-in. Decide the cadence and
    what should happen when the profile is closed at the scheduled time.
 
