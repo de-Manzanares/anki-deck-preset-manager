@@ -80,6 +80,9 @@ checked-out commit and installed Python, Anki, aqt, and Qt versions.
 
 ## Release packages
 
+Follow the [release checklist](RELEASE-GUIDELINES.md) to prepare and
+publish an add-on release.
+
 Once packaging exists, build the archive from the exact release candidate.
 Check its contents, layout, and manifest against the distribution channel's
 rules. For AnkiWeb, put the add-on files at the archive root and exclude Python
