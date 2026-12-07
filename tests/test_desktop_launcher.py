@@ -72,13 +72,26 @@ class DesktopLauncherTest(TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Xvfb failed to start", result.stderr)
 
-    def test_unreachable_display_stops_before_opening_anki(self):
+    def hand_off_to_display(self):
         self.executable("xvfb-run", '''
             shift
             shift 2
-            DISPLAY=:65533 exec "$@"
+            DISPLAY=:65533 XAUTHORITY=/temporary/xauthority exec "$@"
         ''')
+
+    def test_unreachable_display_stops_before_opening_anki(self):
+        self.hand_off_to_display()
+        self.executable("xauth", 'printf "%s\\n" "matching authority entry"')
         self.executable("xdpyinfo", "exit 1")
+        result = self.run_desktop_command()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Xvfb display", result.stderr)
+        self.assertIn(":65533", result.stderr)
+
+    def test_reachable_display_without_matching_authority_stops_before_opening_anki(self):
+        self.hand_off_to_display()
+        self.executable("xauth", 'test "$1" = nlist && test "$2" = :65533')
+        self.executable("xdpyinfo", "exit 0")
         result = self.run_desktop_command()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Xvfb display", result.stderr)

@@ -8,14 +8,18 @@ from uuid import uuid4
 
 
 def run_on_virtual_display() -> int:
-    # Some xvfb-run versions invoke their command after exhausting Xvfb retries.
     display = os.environ.get("DISPLAY")
     try:
-        if not display or subprocess.call(["xdpyinfo"], stdout=subprocess.DEVNULL):
-            print(f"Cannot connect to the Xvfb display ({display or 'unset'}).", file=sys.stderr)
+        # Some xvfb-run versions hand off an untested display after exhausting retries.
+        # Check the launcher's authority entry before contacting any display.
+        if not display or not os.environ.get("XAUTHORITY") or not subprocess.check_output(
+            ["xauth", "nlist", display]
+        ).strip():
+            print(f"No Xauthority entry for the Xvfb display ({display or 'unset'}).", file=sys.stderr)
             return 1
-    except OSError as error:
-        print(f"Cannot run xdpyinfo to check the Xvfb display: {error}", file=sys.stderr)
+        subprocess.run(["xdpyinfo"], stdout=subprocess.DEVNULL, check=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        print(f"Cannot verify the Xvfb display ({display}): {error}", file=sys.stderr)
         return 1
 
     from tests._desktop_check import run_checks
