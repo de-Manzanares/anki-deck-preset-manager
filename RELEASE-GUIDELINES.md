@@ -75,7 +75,8 @@ def committed_file(path):
 files = {
     name: committed_file(f"{package}/{name}")
     for name in (
-        "__init__.py", "config.json", "dialog.py", "inventory.py", "LICENSE", "NOTICE"
+        "__init__.py", "config.json", "dialog.py", "inventory.py", "removal.py",
+        "LICENSE", "NOTICE",
     )
 }
 version_assignments = [
@@ -115,11 +116,21 @@ print(f"{hashlib.sha256(artifact.read_bytes()).hexdigest()}  {artifact}")
 PY
 ```
 
-Confirm that `__init__.py`, `config.json`, `manifest.json`, `LICENSE`, and
-`NOTICE` are at the archive root. The archive should exclude the enclosing
+Confirm that `__init__.py`, `config.json`, `dialog.py`, `inventory.py`,
+`removal.py`, `manifest.json`, `LICENSE`, and `NOTICE` are at the archive root.
+The archive should exclude the enclosing
 package folder, caches, tests, development files, and local metadata such as
 `meta.json`. Retain the file and SHA-256 for publication.
 [Anki add-on sharing and manifest format](https://docs.ankiweb.net/addons/sharing)
+
+With the [pinned development environment](DEVELOPMENT.md#set-up-the-test-environment)
+active, run the archive import check from the repository root. It loads the
+exact archive's contents without the checkout on Python's import path and
+compares the loaded add-on version with the manifest.
+
+```sh
+python -m tests.archive_check "$build_dir/deck-preset-manager-$release_version.ankiaddon"
+```
 
 ## Verify installation and upgrades
 
