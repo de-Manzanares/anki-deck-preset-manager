@@ -86,7 +86,13 @@ class DesktopCheck:
 
     def snapshot(self):
         self.open_inventory(layout="flat")
-        assert self.dialog.findChild(QComboBox).currentText() == "All"
+        assert self.dialog.findChild(QComboBox) is None
+        assert not any("Usage" in label.text() for label in self.dialog.findChildren(QLabel))
+        assert not any(
+            button.text() == "Remove All Unused…" for button in self.dialog.findChildren(QPushButton)
+        )
+        menu = self.dialog.findChild(QMenuBar)
+        assert [action.text() for action in menu.actions()] == ["View", "Tools"]
         assert self.dialog.findChild(QLineEdit).text() == ""
         assert text_rows(self.presets) == ["Default", "Language Review", "Travel Review", "Unassigned"]
         assert text_rows(self.presets, 1) == ["1", "2", "2", "0"]
@@ -144,7 +150,6 @@ class DesktopCheck:
             "Bulk", "Default", "Language Review", "paired.+", "Paired.+", "Travel Review", "Unassigned",
         ]
         search = self.dialog.findChild(QLineEdit)
-        usage = self.dialog.findChild(QComboBox)
         header = self.presets.horizontalHeader()
         self.choose_preset("Travel Review")
 
@@ -162,13 +167,12 @@ class DesktopCheck:
         assert text_rows(self.presets)[1:3] == ["Language Review", "Travel Review"]
         assert text_rows(self.presets)[self.presets.currentRow()] == "Travel Review"
 
-        usage.setCurrentText("Used")
         search.setText("  FRENCH::VOCAB  ")
         assert text_rows(self.presets) == ["Language Review"]
         assert text_rows(self.presets, 1) == ["2"]
         assert self.presets.currentRow() == 0
         assert text_rows(self.details) == ["Languages::French", "Languages::French::Vocabulary"]
-        usage.setCurrentText("Unused")
+        search.setText("no matching preset")
         assert not self.presets.selectedItems()
         assert self.details.rowCount() == 0
         labels = self.dialog.findChildren(QLabel)
@@ -182,7 +186,6 @@ class DesktopCheck:
         search.setText(".+")
         assert text_rows(self.presets) == ["paired.+", "Paired.+"]
         search.clear()
-        usage.setCurrentText("All")
         click_header(0)
         click_header(0)
         assert text_rows(self.presets) == [
@@ -374,8 +377,6 @@ class DesktopCheck:
         parent = col.decks.id_for_name("Refresh Parent")
         self.open_inventory(count=len(col.decks.all_config()), layout="flat")
         search = self.dialog.findChild(QLineEdit)
-        usage = self.dialog.findChild(QComboBox)
-        usage.setCurrentText("Used")
         search.setText("  REFRESH  ")
         self.presets.horizontalHeader().sectionClicked.emit(0)
         self.choose_preset("Active Preset")
@@ -421,7 +422,7 @@ class DesktopCheck:
             lambda: text_rows(self.presets) == ["Zulu Preset", "Zebra Preset", "Default"],
             "renamed preset in descending name order",
         )
-        assert search.text() == "  REFRESH  " and usage.currentText() == "Used"
+        assert search.text() == "  REFRESH  "
         assert_selection("Zulu Preset", path)
         search.setText("  ZED  ")
         assert text_rows(self.presets) == ["Zulu Preset"]
@@ -438,7 +439,7 @@ class DesktopCheck:
         wait_until(lambda: text_rows(self.presets) == ["Zebra Preset"], "redone assignment in search")
         assert text_rows(self.presets, 1) == ["2"]
         assert path in text_rows(self.details)
-        assert search.text() == "  ZED  " and usage.currentText() == "Used"
+        assert search.text() == "  ZED  "
         self.details.selectRow(text_rows(self.details).index(path))
 
         layout, close = self.settings("Flat")
@@ -469,7 +470,6 @@ class DesktopCheck:
         assert tree.selectedItems()[0].toolTip(0) == path
         assert text_rows(self.presets) == ["Zebra Preset"]
         assert search.text() == "  NESTED REFRESH PARENT::ZED  "
-        assert usage.currentText() == "Used"
 
         opened = []
         gui_hooks.deck_options_did_load.append(opened.append)
@@ -604,10 +604,21 @@ class DesktopCheck:
             self.dialog.close()
         col.decks.remove([did])
 
-    def removal_button(self):
-        return next(
-            button for button in self.dialog.findChildren(QPushButton)
-            if button.text() == "Remove All Unused…"
+    def removal_action(self):
+        menu = self.dialog.findChild(QMenuBar)
+        tools = next(action.menu() for action in menu.actions() if action.text() == "Tools")
+        return next(action for action in tools.actions() if action.text() == "Remove Unused Presets…")
+
+    def click_removal_menu(self):
+        menu = self.dialog.findChild(QMenuBar)
+        action = self.removal_action()
+        tools = action.parent()
+        QTest.mouseClick(
+            menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(tools.menuAction()).center(),
+        )
+        wait_until(tools.isVisible, "manager Tools menu")
+        QTest.mouseClick(
+            tools, Qt.MouseButton.LeftButton, pos=tools.actionGeometry(action).center(),
         )
 
     def removal_preview(self, *, after=None):
@@ -638,14 +649,12 @@ class DesktopCheck:
         before = {config["id"] for config in decks.all_config()}
         self.open_inventory(count=len(before))
         search = self.dialog.findChild(QLineEdit)
-        usage = self.dialog.findChild(QComboBox)
-        action = self.removal_button()
-        assert not action.isVisible()
-        usage.setCurrentText("Used")
-        assert not action.isVisible()
-        usage.setCurrentText("Unused")
-        search.setText("unassigned")
-        self.choose_preset("Unassigned")
+        action = self.removal_action()
+        search.setText("missing search result")
+        assert text_rows(self.presets) == []
+        assert action.isVisible() and action.isEnabled()
+        search.setText("FRENCH::VOCAB")
+        self.choose_preset("Language Review")
         assert action.isVisible() and action.isEnabled()
         release = Event()
         read_inventory = dialog.read_inventory
@@ -662,8 +671,9 @@ class DesktopCheck:
                 release.set()
             wait_until(action.isEnabled, "removal enabled after refresh")
 
-        action.click()
+        self.click_removal_menu()
         preview, rows, cancel, remove = self.removal_preview()
+        assert not action.isEnabled()
         assert list(rows) == ["alpha Removal", "Unassigned", "Zulu Removal"]
         assert all(item.checkState() == Qt.CheckState.Checked for item in rows.values())
         assert cancel.isDefault()
@@ -677,40 +687,49 @@ class DesktopCheck:
         assert not remove.isEnabled()
         cancel.click()
         assert not preview.isVisible()
+        assert action.isEnabled()
         assert {config["id"] for config in decks.all_config()} == before
 
-        action.click()
+        action.trigger()
         preview, *_ = self.removal_preview()
         QTest.keyClick(preview, Qt.Key.Key_Return)
         assert not preview.isVisible()
+        assert action.isEnabled()
         assert {config["id"] for config in decks.all_config()} == before
 
-        action.click()
+        action.trigger()
         preview, *_ = self.removal_preview()
         preview.close()
         assert {config["id"] for config in decks.all_config()} == before
 
-        action.click()
+        action.trigger()
         _, rows, _, remove = self.removal_preview()
         rows["Unassigned"].setCheckState(Qt.CheckState.Unchecked)
         remove.click()
+        assert not action.isEnabled()
         wait_until(
             lambda: any(label.text() == "Removed 2 presets."
                         for label in self.dialog.findChildren(QLabel)) and action.isEnabled(),
             "removal feedback and refresh",
         )
-        assert search.text() == "unassigned" and usage.currentText() == "Unused"
-        assert text_rows(self.presets) == ["Unassigned"]
+        assert search.text() == "FRENCH::VOCAB"
+        assert text_rows(self.presets) == ["Language Review"]
+        assert self.presets.selectedItems()[0].text() == "Language Review"
         assert {config["id"] for config in decks.all_config()} == before - {first, second}
 
         search.clear()
         undo(parent=self.mw)
         wait_until(
-            lambda: text_rows(self.presets) == ["alpha Removal", "Unassigned", "Zulu Removal"],
+            lambda: text_rows(self.presets) == [
+                "alpha Removal", "Default", "Language Review", "Travel Review", "Unassigned", "Zulu Removal",
+            ],
             "both presets restored by one Undo",
         )
         redo(parent=self.mw)
-        wait_until(lambda: text_rows(self.presets) == ["Unassigned"], "both presets removed by one Redo")
+        wait_until(
+            lambda: text_rows(self.presets) == ["Default", "Language Review", "Travel Review", "Unassigned"],
+            "both presets removed by one Redo",
+        )
         self.dialog.close()
 
     def bulk_remove_stale(self):
@@ -722,9 +741,8 @@ class DesktopCheck:
         renamed = decks.add_config_returning_id("Stale Original")
         unchanged = decks.add_config_returning_id("Stale Unchanged")
         self.open_inventory(count=len(decks.all_config()))
-        self.dialog.findChild(QComboBox).setCurrentText("Unused")
-        action = self.removal_button()
-        action.click()
+        action = self.removal_action()
+        action.trigger()
         preview, rows, _, remove = self.removal_preview()
         for name in ("Unassigned", "Stale Keep"):
             rows[name].setCheckState(Qt.CheckState.Unchecked)
@@ -753,7 +771,7 @@ class DesktopCheck:
         undo(parent=self.mw)
         wait_until(lambda: "Stale Unchanged" in text_rows(self.presets), "undo refreshed removal")
 
-        action.click()
+        action.trigger()
         _, _, _, remove = self.removal_preview()
         with patch.object(dialog, "remove_unused_presets", side_effect=RuntimeError("Injected removal error")):
             remove.click()
@@ -765,7 +783,9 @@ class DesktopCheck:
         assert {config["id"] for config in decks.all_config()} == before
 
         # Remove all eligible entries so the action remains visible but disabled.
-        action.click()
+        search = self.dialog.findChild(QLineEdit)
+        search.setText("Stale Keep")
+        action.trigger()
         _, _, _, remove = self.removal_preview()
         remove.click()
         wait_until(
@@ -776,7 +796,18 @@ class DesktopCheck:
         assert not {kept, renamed, unchanged, new}.intersection(config["id"] for config in decks.all_config())
         # Restore the fixture and remove this check's extra presets.
         undo(parent=self.mw)
-        wait_until(lambda: "Unassigned" in text_rows(self.presets), "restore the fixture")
+        wait_until(
+            lambda: action.isEnabled() and text_rows(self.presets) == ["Stale Keep"],
+            "restore the fixture temporarily and re-enable removal",
+        )
+        redo(parent=self.mw)
+        wait_until(
+            lambda: not action.isEnabled() and text_rows(self.presets) == [],
+            "disable removal again after Redo",
+        )
+        assert action.isVisible() and search.text() == "Stale Keep"
+        undo(parent=self.mw)
+        wait_until(action.isEnabled, "restore the fixture")
         self.dialog.close()
         for preset_id in (kept, renamed, unchanged, new):
             decks.remove_config(preset_id)
@@ -798,9 +829,8 @@ class DesktopCheck:
 
         before = configs()
         self.open_inventory(count=len(before))
-        self.dialog.findChild(QComboBox).setCurrentText("Unused")
-        action = self.removal_button()
-        action.click()
+        action = self.removal_action()
+        action.trigger()
         preview, rows, cancel, remove = self.removal_preview()
 
         def check_notice(window):
@@ -819,7 +849,7 @@ class DesktopCheck:
         cancel.click()
         assert configs() == before
 
-        action.click()
+        action.trigger()
         preview, _, _, remove = self.removal_preview()
         changed = decks.get_config(DEFAULT_DECK_CONF_ID)
         changed["fsrsParams5"] = [2.0] * 19
@@ -831,7 +861,7 @@ class DesktopCheck:
         assert cancel.isDefault() and configs() == before
         remove.click()
         wait_until(lambda: clean not in configs(), "legacy removal confirmation")
-        wait_until(lambda: text_rows(self.presets) == [], "legacy removal inventory refresh")
+        wait_until(lambda: not action.isEnabled(), "legacy removal inventory refresh")
         assert decks.get_config(DEFAULT_DECK_CONF_ID)["fsrsParams6"] == [2.0] * 19
         undo(parent=self.mw)
         wait_until(lambda: clean in configs(), "legacy removal undo")
@@ -848,8 +878,7 @@ class DesktopCheck:
         col = self.mw.col
         before = {config["id"] for config in col.decks.all_config()}
         self.open_inventory(count=len(before))
-        self.dialog.findChild(QComboBox).setCurrentText("Unused")
-        self.removal_button().click()
+        self.removal_action().trigger()
         preview, _, _, _ = self.removal_preview()
         preview_finished = []
         preview.finished.connect(preview_finished.append)
@@ -859,8 +888,7 @@ class DesktopCheck:
         assert {config["id"] for config in col.decks.all_config()} == before
 
         self.open_inventory(count=len(self.mw.col.decks.all_config()))
-        self.dialog.findChild(QComboBox).setCurrentText("Unused")
-        self.removal_button().click()
+        self.removal_action().trigger()
         preview, _, _, _ = self.removal_preview()
         preview_finished = []
         preview.finished.connect(preview_finished.append)
@@ -898,6 +926,7 @@ class DesktopCheck:
         assert Path(self.mw.col.path).is_relative_to(self.base / "Other Profile")
         self.open_inventory(count=1, layout="flat")
         assert text_rows(self.presets) == ["Default"]
+        assert self.removal_action().isVisible() and not self.removal_action().isEnabled()
         assert text_rows(self.presets, 1) == ["1"]
         assert text_rows(self.details) == ["Other Profile Deck"]
         native = self.open_options("Other Profile Deck")

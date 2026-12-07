@@ -4,14 +4,14 @@
 
 - The inventory shows saved presets, their direct
   ordinary-deck assignments, full deck paths, and daily limit overrides. It
-  supports search, usage filters, sorting, and switching profiles.
+  supports search, sorting, and switching profiles.
 - **Open Deck Options** opens Anki's native dialog for the selected deck. The
   inventory refreshes when the dialog closes. Desktop acceptance covers
   both the study-day change notification and the fallback timer that expire
   **Today only** values in an open inventory.
-- **Remove All Unused…** previews eligible presets in the current profile,
-  protects the built-in Default preset, and lets users uncheck presets
-  before confirming. In a disposable Anki Desktop 26.09.5 collection, one
+- **Tools → Remove Unused Presets…** previews eligible presets in the current
+  profile, protects the built-in Default preset, and lets users uncheck
+  presets before confirming. In a disposable Anki Desktop 26.09.5 collection, one
   native Undo restored both deleted presets and cleared the full-sync
   requirement before syncing. Redo reapplied the deletion.
   [Remove unused presets](README.md#remove-unused-presets)

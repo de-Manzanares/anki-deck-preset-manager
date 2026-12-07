@@ -26,8 +26,8 @@ collection.
 - Use **Search** to find a preset by name or by any part of an assigned deck's
   full path, such as `Languages::French`. A matching deck path brings up the
   preset with its full assignment list and total.
-- Use **Usage** to show **All**, **Used**, or **Unused** presets. Click the
-  **Preset** or **Decks** column header to sort by name or deck count.
+- Clear **Search** to see all saved presets. Click the **Preset** or
+  **Decks** column header to sort by name or deck count.
 - Select a preset to see every deck directly assigned to it. The **Decks**
   count includes empty ordinary decks and excludes filtered decks. Each deck
   counts toward its own preset, so a parent deck and its subdeck can count
@@ -35,10 +35,11 @@ collection.
 
 ## Remove unused presets
 
-Set **Usage** to **Unused**, then click **Remove All Unused…**. The preview
-lists eligible presets across the current profile, regardless of your search
-or selected row. Eligible presets have no directly assigned ordinary decks.
-Anki's built-in Default preset is protected even if renamed or unused.
+In the manager, choose **Tools → Remove Unused Presets…**. The preview lists
+eligible presets across the current profile, regardless of your search or
+selected row. Eligible presets have no directly assigned ordinary decks.
+Anki's built-in Default preset is protected even if renamed or unused. The
+menu action is disabled while presets load or when none are eligible.
 
 Uncheck any presets you want to keep, then click **Remove** with the
 displayed count. If a checked preset changed while the preview was open,

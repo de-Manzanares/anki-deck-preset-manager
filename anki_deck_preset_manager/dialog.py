@@ -267,25 +267,17 @@ class PresetDialog(QDialog):
         menu.setNativeMenuBar(False)
         view = menu.addMenu("View")
         view.addAction("Settings…", self._open_settings)
+        tools = menu.addMenu("Tools")
+        self._remove_unused = tools.addAction("Remove Unused Presets…", self._preview_unused)
+        self._remove_unused.setEnabled(False)
 
         self._search = QLineEdit()
         self._search.setPlaceholderText("Preset name or deck path")
-        self._usage = QComboBox()
-        self._usage.addItems(["All", "Used", "Unused"])
-        self._remove_unused = QPushButton("Remove All Unused…")
-        self._remove_unused.setEnabled(False)
-        self._remove_unused.hide()
-        self._remove_unused.clicked.connect(self._preview_unused)
         search_label = QLabel("&Search")
         search_label.setBuddy(self._search)
-        filter_label = QLabel("&Usage")
-        filter_label.setBuddy(self._usage)
-        filters = QHBoxLayout()
-        filters.addWidget(search_label)
-        filters.addWidget(self._search, 1)
-        filters.addWidget(filter_label)
-        filters.addWidget(self._usage)
-        filters.addWidget(self._remove_unused)
+        search_row = QHBoxLayout()
+        search_row.addWidget(search_label)
+        search_row.addWidget(self._search, 1)
 
         self._preset_table = _table("Presets", ("Preset", "Decks"))
         preset_header = self._preset_table.horizontalHeader()
@@ -296,7 +288,6 @@ class PresetDialog(QDialog):
         preset_header.sectionClicked.connect(self._sort)
         self._preset_table.itemSelectionChanged.connect(self._show_details)
         self._search.textChanged.connect(self._show_presets)
-        self._usage.currentIndexChanged.connect(self._show_presets)
 
         deck_headers = ("Deck path", "New cards per day", "Maximum reviews per day")
         self._deck_table = _table("Assigned decks", deck_headers)
@@ -352,7 +343,7 @@ class PresetDialog(QDialog):
 
         layout = QVBoxLayout(self)
         layout.setMenuBar(menu)
-        layout.addLayout(filters)
+        layout.addLayout(search_row)
         layout.addWidget(split, 1)
         layout.addWidget(self._status)
         layout.addWidget(buttons)
@@ -430,7 +421,7 @@ class PresetDialog(QDialog):
         self._status.setText("Loading presets…")
         self._status.setToolTip("")
         self._update_options_button()
-        self._update_removal_button()
+        self._update_removal_action()
 
         def load(active_col: Collection | None) -> Inventory | None:
             if not self._closed and active_col is col and col.db is not None:
@@ -447,6 +438,7 @@ class PresetDialog(QDialog):
         self._presets = ()
         self._unused_presets = ()
         self._show_presets()
+        self._update_removal_action()
         self._status.setText("Unable to load deck presets.")
         self._status.setToolTip(str(error))
 
@@ -459,6 +451,7 @@ class PresetDialog(QDialog):
         self._presets = inventory.presets
         self._unused_presets = unused_presets(inventory.presets)
         self._show_presets()
+        self._update_removal_action()
         # The inventory can stay open outside the main window's day-change path.
         delay_ms = max(100, ceil((inventory.day_cutoff - time()) * 1000))
         self._rollover.start(delay_ms)
@@ -487,12 +480,10 @@ class PresetDialog(QDialog):
             return
         selected = self._selected_preset()
         query = self._search.text().strip().casefold()
-        usage = self._usage.currentText()
         visible = [
             preset for preset in self._presets
-            if (usage == "All" or bool(preset.decks) == (usage == "Used"))
-            and (query in preset.name.casefold()
-                 or any(query in deck.path.casefold() for deck in preset.decks))
+            if query in preset.name.casefold()
+            or any(query in deck.path.casefold() for deck in preset.decks)
         ]
         # Stable sorts preserve ascending IDs across equal names in either direction.
         visible.sort(key=lambda preset: preset.id)
@@ -519,18 +510,15 @@ class PresetDialog(QDialog):
                 )
                 table.selectRow(row)
         self._show_details()
-        self._update_removal_button()
         if not self._loading:
             self._status.setText(
                 self._removal_feedback
-                or ("" if visible else "No presets match your search and usage filter.")
+                or ("" if visible else "No presets match your search.")
             )
 
-    def _update_removal_button(self) -> None:
-        unused_filter = self._usage.currentText() == "Unused"
-        self._remove_unused.setVisible(unused_filter)
+    def _update_removal_action(self) -> None:
         self._remove_unused.setEnabled(
-            unused_filter and not self._loading and not self._removing
+            not self._loading and not self._removing
             and self._removal_preview is None and bool(self._unused_presets)
         )
 
@@ -540,7 +528,7 @@ class PresetDialog(QDialog):
             return
         self._removal_feedback = ""
         self._removing = True
-        self._update_removal_button()
+        self._update_removal_action()
 
         def load(active_col: Collection | None) -> RemovalPreview | None:
             if not self._closed and active_col is col and col.db is not None:
@@ -567,7 +555,7 @@ class PresetDialog(QDialog):
     ) -> None:
         preview = _RemovalPreview(self, snapshot, previous)
         self._removal_preview = preview
-        self._update_removal_button()
+        self._update_removal_action()
         preview.finished.connect(lambda result: self._finish_removal_preview(preview, result))
         preview.open()
 
@@ -578,12 +566,12 @@ class PresetDialog(QDialog):
             return
         checked = preview.checked_presets() if result == QDialog.DialogCode.Accepted else {}
         if not checked:
-            self._update_removal_button()
+            self._update_removal_action()
             return
 
         confirmed_copy = preview.snapshot.weight_copy(checked)
         self._removing = True
-        self._update_removal_button()
+        self._update_removal_action()
 
         def perform(active_col: Collection | None) -> OpChanges:
             if self._closed or active_col is not col or col.db is None:
