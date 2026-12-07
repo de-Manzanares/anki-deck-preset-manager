@@ -20,6 +20,13 @@ Python environment with `anki==26.9.4` and `aqt[qt]==26.9.4`. Run the
 collection and Desktop checks in that environment and record the results
 against the revision you tested.
 
+The Desktop check requires `xvfb-run`, `Xvfb`, `xauth`, and `xdpyinfo` on your
+`PATH`. On Debian and Ubuntu, install them with the following command.
+
+```sh
+sudo apt install xvfb xauth x11-utils
+```
+
 ## Verify
 
 Run these commands from the repository root in the selected environment.
@@ -32,8 +39,7 @@ Run these commands from the repository root in the selected environment.
   python -m unittest discover -s tests -v
   ```
 
-- **Desktop acceptance.** Use a working graphical session and quit any
-  running Anki instance before starting the check.
+- **Desktop acceptance.** The check runs on a private Xvfb display.
 
   ```sh
   python -m tests.desktop_check /path/to/new/disposable/base
@@ -41,10 +47,14 @@ Run these commands from the repository root in the selected environment.
 
 Choose a base directory path that does not exist for each Desktop run. The
 check copies the source add-on into that base and creates two test profiles.
+It uses its private display for the whole run, including restarts, and stops
+before opening Anki if it cannot start or connect to that display.
+
 It covers the inventory, search and sorting, both deck layouts and their
 persistence across restarts, native Deck Options, refreshes and profile
-switching, and the removal preview and confirmation. To exercise only the
-fallback study-day timer, use a new base path.
+switching, the study-day change notification and fallback timer, and the
+removal preview and confirmation. To exercise only the fallback timer, use
+a new base path.
 
 ```sh
 python -m tests.desktop_check /path/to/new/disposable/base rollover_timer

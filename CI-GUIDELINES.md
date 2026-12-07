@@ -13,7 +13,7 @@ Run checks from the repository root using the
 | Check | What it covers |
 | --- | --- |
 | Fast suite | `python -m unittest discover -s tests -v` exercises direct assignments, daily limits, and unused-preset removal against temporary collections. Imports require `aqt` and Qt. The suite runs without launching Desktop. |
-| Desktop acceptance | `python -m tests.desktop_check /path/to/new/disposable/base` checks the source add-on in two disposable profiles. It covers search, sorting, both layouts and restart persistence, native Deck Options, refresh and study-day rollover, and the removal workflow. Use a new directory path and a working graphical session. |
+| Desktop acceptance | `python -m tests.desktop_check /path/to/new/disposable/base` checks the source add-on in two disposable profiles. It covers search, sorting, both layouts and restart persistence, native Deck Options, refresh and study-day rollover, and the removal workflow. Use a new directory path and install the [Xvfb dependencies](DEVELOPMENT.md#set-up-the-test-environment). |
 
 Before integrating software changes, run the fast suite on the Anki version
 pinned in the [developer guide](DEVELOPMENT.md#set-up-the-test-environment)
@@ -56,7 +56,7 @@ in [Required local checks](#required-local-checks).
 
 When evaluating a new stable release for support, run Desktop acceptance on
 that exact release. Update the version assertion in the
-[Desktop harness](tests/desktop_check.py) in the verification workspace for
+[Desktop harness](tests/_desktop_check.py) in the verification workspace for
 the candidate run and record the tested version. Investigate harness or add-on
 failures before declaring support. Update the documented support baseline once
 collection and Desktop checks pass on the candidate release.
