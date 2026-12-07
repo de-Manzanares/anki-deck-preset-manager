@@ -6,12 +6,14 @@ from math import ceil
 from time import time
 from typing import TYPE_CHECKING
 
+from anki.decks import DEFAULT_DECK_CONF_ID
 from aqt import gui_hooks
 from aqt.deckoptions import DeckOptionsDialog
 from aqt.operations import CollectionOp, QueryOp
 from aqt.qt import (
     QAbstractItemView,
     QAction,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -48,6 +50,8 @@ from .removal import (
     unused_presets,
 )
 
+from .rename import RenameChoice, RenamePreview, StaleRename, read_rename_preview, rename_presets
+
 if TYPE_CHECKING:
     from anki.collection import Collection, OpChanges
     from anki.decks import DeckConfigId
@@ -56,6 +60,7 @@ if TYPE_CHECKING:
 
 
 TITLE = "Deck Preset Manager"
+RENAME_TITLE = "Rename Presets from Deck Names"
 DECK_LAYOUT = "deck_layout"
 DECK_ROLE = Qt.ItemDataRole.UserRole
 
@@ -163,6 +168,113 @@ class _RemovalPreview(QDialog):
         self._remove.setEnabled(count > 0)
 
 
+class _RenamePreview(QDialog):
+    def __init__(
+        self,
+        parent: QWidget,
+        snapshot: RenamePreview,
+        previous: dict[DeckConfigId, RenameChoice] | None = None,
+        notice: str = "",
+    ) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setWindowTitle(RENAME_TITLE)
+        self.resize(900, 390)
+        self.snapshot = snapshot
+        self._rows: dict[DeckConfigId, tuple[QComboBox, QLineEdit, QCheckBox]] = {}
+
+        layout = QVBoxLayout(self)
+        help_text = QLabel(
+            "Choose a source deck, edit the proposed name if needed, and uncheck any presets to skip."
+        )
+        help_text.setWordWrap(True)
+        layout.addWidget(help_text)
+        if notice:
+            changed = QLabel(notice)
+            changed.setTextFormat(Qt.TextFormat.PlainText)
+            changed.setWordWrap(True)
+            layout.addWidget(changed)
+
+        table = _table("Preset rename preview", ("Current name", "Source deck", "Proposed name", "Rename"))
+        header = table.horizontalHeader()
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        table.setRowCount(len(snapshot.rows))
+        for index, row in enumerate(snapshot.rows):
+            table.setItem(index, 0, QTableWidgetItem(row.name))
+            source = QComboBox()
+            source.setAccessibleName(f"Source deck for {row.name}")
+            if len(row.sources) > 1:
+                source.addItem("Choose a deck…")
+            for deck in row.sources:
+                source.addItem(deck.path, deck.id)
+                source.setItemData(source.count() - 1, deck.path, Qt.ItemDataRole.ToolTipRole)
+            choice = previous.get(row.id) if previous is not None else None
+            if choice is not None:
+                source.setCurrentIndex(source.findData(choice.source_id))
+            proposed = QLineEdit(choice.name if choice else (source.currentText() if source.currentData() else ""))
+            proposed.setAccessibleName(f"Proposed name for {row.name}")
+            proposed.setEnabled(source.currentData() is not None)
+            checked = QCheckBox()
+            checked.setAccessibleName(f"Rename {row.name}")
+            checked.setChecked(previous is None or choice is not None)
+            source.setToolTip(source.currentText())
+            source.currentIndexChanged.connect(
+                lambda _index, combo=source, edit=proposed: self._source_changed(combo, edit)
+            )
+            proposed.textChanged.connect(self._update_button)
+            checked.toggled.connect(self._update_button)
+            table.setCellWidget(index, 1, source)
+            table.setCellWidget(index, 2, proposed)
+            table.setCellWidget(index, 3, checked)
+            self._rows[row.id] = (source, proposed, checked)
+        table.resizeRowsToContents()
+        layout.addWidget(table, 1)
+
+        self._validation = QLabel()
+        self._validation.setTextFormat(Qt.TextFormat.PlainText)
+        self._validation.setWordWrap(True)
+        layout.addWidget(self._validation)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        self._apply = buttons.addButton("", QDialogButtonBox.ButtonRole.ActionRole)
+        self._apply.setAutoDefault(False)
+        self._apply.clicked.connect(self.accept)
+        cancel = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        cancel.setDefault(True)
+        cancel.setFocus()
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self._update_button()
+
+    def choices(self) -> dict[DeckConfigId, RenameChoice]:
+        return {
+            preset_id: RenameChoice(source_id, proposed.text())
+            for preset_id, (source, proposed, checked) in self._rows.items()
+            if checked.isChecked() and (source_id := source.currentData()) is not None
+        }
+
+    def _source_changed(self, source: QComboBox, proposed: QLineEdit) -> None:
+        resolved = source.currentData() is not None
+        source.setToolTip(source.currentText())
+        proposed.setEnabled(resolved)
+        proposed.setText(source.currentText() if resolved else "")
+        self._update_button()
+
+    def _update_button(self) -> None:
+        message = ""
+        count = 0
+        try:
+            count = len(self.snapshot.proposed_names(self.choices()))
+        except ValueError as error:
+            message = str(error)
+        self._validation.setText(message)
+        self._validation.setVisible(bool(message))
+        noun = "Preset" if count == 1 else "Presets"
+        self._apply.setText(f"Rename {count} {noun}" if count else "Rename")
+        self._apply.setEnabled(count > 0)
+
+
 class PresetManager:
     def __init__(self, mw: AnkiQt) -> None:
         self._mw = mw
@@ -254,7 +366,9 @@ class PresetDialog(QDialog):
         self._native_options: DeckOptionsDialog | None = None
         self._removal_preview: _RemovalPreview | None = None
         self._removing = False
-        self._removal_feedback = ""
+        self._rename_preview: _RenamePreview | None = None
+        self._renaming = False
+        self._tool_feedback = ""
         self._rollover = QTimer(self)
         self._rollover.setSingleShot(True)
         self._rollover.setTimerType(Qt.TimerType.PreciseTimer)
@@ -270,6 +384,8 @@ class PresetDialog(QDialog):
         tools = menu.addMenu("Tools")
         self._remove_unused = tools.addAction("Remove Unused Presets…", self._preview_unused)
         self._remove_unused.setEnabled(False)
+        self._rename_presets = tools.addAction(f"{RENAME_TITLE}…", self._preview_rename)
+        self._rename_presets.setEnabled(False)
 
         self._search = QLineEdit()
         self._search.setPlaceholderText("Preset name or deck path")
@@ -392,12 +508,14 @@ class PresetDialog(QDialog):
         self._visible_decks = ()
         if self._removal_preview is not None:
             self._removal_preview.reject()
+        if self._rename_preview is not None:
+            self._rename_preview.reject()
         if self._native_options is not None:
             self._native_options.require_close()
 
     def collection_changed(self, initiator: object | None) -> None:
         if initiator is not self:
-            self._removal_feedback = ""
+            self._tool_feedback = ""
         self.request_refresh()
 
     def request_refresh(self) -> None:
@@ -421,7 +539,7 @@ class PresetDialog(QDialog):
         self._status.setText("Loading presets…")
         self._status.setToolTip("")
         self._update_options_button()
-        self._update_removal_action()
+        self._update_tool_actions()
 
         def load(active_col: Collection | None) -> Inventory | None:
             if not self._closed and active_col is col and col.db is not None:
@@ -438,7 +556,7 @@ class PresetDialog(QDialog):
         self._presets = ()
         self._unused_presets = ()
         self._show_presets()
-        self._update_removal_action()
+        self._update_tool_actions()
         self._status.setText("Unable to load deck presets.")
         self._status.setToolTip(str(error))
 
@@ -451,7 +569,7 @@ class PresetDialog(QDialog):
         self._presets = inventory.presets
         self._unused_presets = unused_presets(inventory.presets)
         self._show_presets()
-        self._update_removal_action()
+        self._update_tool_actions()
         # The inventory can stay open outside the main window's day-change path.
         delay_ms = max(100, ceil((inventory.day_cutoff - time()) * 1000))
         self._rollover.start(delay_ms)
@@ -512,23 +630,125 @@ class PresetDialog(QDialog):
         self._show_details()
         if not self._loading:
             self._status.setText(
-                self._removal_feedback
+                self._tool_feedback
                 or ("" if visible else "No presets match your search.")
             )
 
-    def _update_removal_action(self) -> None:
-        self._remove_unused.setEnabled(
-            not self._loading and not self._removing
-            and self._removal_preview is None and bool(self._unused_presets)
+    def _update_tool_actions(self) -> None:
+        ready = (
+            not self._loading and not self._removing and not self._renaming
+            and self._removal_preview is None and self._rename_preview is None
+        )
+        self._remove_unused.setEnabled(ready and bool(self._unused_presets))
+        self._rename_presets.setEnabled(ready and any(
+            preset.decks and preset.id != DEFAULT_DECK_CONF_ID for preset in self._presets
+        ))
+
+    def _preview_rename(self) -> None:
+        col = self._col
+        if col is None or not self._rename_presets.isEnabled():
+            return
+        self._tool_feedback = ""
+        self._renaming = True
+        self._update_tool_actions()
+
+        def load(active_col: Collection | None) -> RenamePreview | None:
+            if not self._closed and active_col is col and col.db is not None:
+                return read_rename_preview(col)
+            return None
+
+        def loaded(snapshot: RenamePreview | None) -> None:
+            if self._col is not col or self._mw.col is not col:
+                return
+            self._renaming = False
+            if snapshot is not None and snapshot.rows:
+                self._show_rename_preview(snapshot)
+            else:
+                self._tool_feedback = "No presets are eligible to rename."
+                self.refresh()
+
+        def failed(error: Exception) -> None:
+            if self._col is not col or self._mw.col is not col:
+                return
+            self._renaming = False
+            self._tool_feedback = f"Unable to load the rename preview. {error}"
+            self.refresh()
+
+        QueryOp(parent=self, op=load, success=loaded).failure(failed).run_in_background()
+
+    def _show_rename_preview(
+        self,
+        snapshot: RenamePreview,
+        previous: dict[DeckConfigId, RenameChoice] | None = None,
+        notice: str = "",
+    ) -> None:
+        preview = _RenamePreview(self, snapshot, previous, notice)
+        self._rename_preview = preview
+        self._update_tool_actions()
+        preview.finished.connect(lambda result: self._finish_rename_preview(preview, result))
+        preview.open()
+
+    def _finish_rename_preview(self, preview: _RenamePreview, result: int) -> None:
+        self._rename_preview = None
+        col = self._col
+        if col is None or self._mw.col is not col:
+            return
+        if result != QDialog.DialogCode.Accepted:
+            self._update_tool_actions()
+            return
+
+        snapshot = preview.snapshot
+        choices = preview.choices()
+        proposed = snapshot.proposed_names(choices)
+        if not proposed:
+            self._update_tool_actions()
+            return
+        self._renaming = True
+        self._update_tool_actions()
+
+        def perform(active_col: Collection | None) -> OpChanges:
+            if self._closed or active_col is not col or col.db is None:
+                raise RuntimeError("The collection is unavailable.")
+            return rename_presets(col, snapshot, choices)
+
+        def succeeded(_changes: OpChanges) -> None:
+            if self._col is not col or self._mw.col is not col:
+                return
+            self._renaming = False
+            count = len(proposed)
+            noun = "preset" if count == 1 else "presets"
+            self._tool_feedback = f"Renamed {count} {noun}."
+            self.request_refresh()
+
+        def failed(error: Exception) -> None:
+            if self._col is not col or self._mw.col is not col:
+                return
+            self._renaming = False
+            if isinstance(error, StaleRename):
+                old = {row.id: row for row in snapshot.rows}
+                retained = {
+                    row.id: choices[row.id] for row in error.preview.rows
+                    if row.id in choices and old.get(row.id) == row
+                }
+                self._show_rename_preview(
+                    error.preview, retained,
+                    "Rename details changed. Review the updated preview and confirm again.",
+                )
+            else:
+                self._show_rename_preview(snapshot, choices, f"Unable to rename presets. {error}")
+            self.refresh()
+
+        CollectionOp(parent=self, op=perform).success(succeeded).failure(failed).run_in_background(
+            initiator=self,
         )
 
     def _preview_unused(self) -> None:
         col = self._col
         if col is None or not self._remove_unused.isEnabled():
             return
-        self._removal_feedback = ""
+        self._tool_feedback = ""
         self._removing = True
-        self._update_removal_action()
+        self._update_tool_actions()
 
         def load(active_col: Collection | None) -> RemovalPreview | None:
             if not self._closed and active_col is col and col.db is not None:
@@ -555,7 +775,7 @@ class PresetDialog(QDialog):
     ) -> None:
         preview = _RemovalPreview(self, snapshot, previous)
         self._removal_preview = preview
-        self._update_removal_action()
+        self._update_tool_actions()
         preview.finished.connect(lambda result: self._finish_removal_preview(preview, result))
         preview.open()
 
@@ -566,12 +786,12 @@ class PresetDialog(QDialog):
             return
         checked = preview.checked_presets() if result == QDialog.DialogCode.Accepted else {}
         if not checked:
-            self._update_removal_action()
+            self._update_tool_actions()
             return
 
         confirmed_copy = preview.snapshot.weight_copy(checked)
         self._removing = True
-        self._update_removal_action()
+        self._update_tool_actions()
 
         def perform(active_col: Collection | None) -> OpChanges:
             if self._closed or active_col is not col or col.db is None:
@@ -584,7 +804,7 @@ class PresetDialog(QDialog):
             self._removing = False
             count = len(checked)
             noun = "preset" if count == 1 else "presets"
-            self._removal_feedback = f"Removed {count} {noun}."
+            self._tool_feedback = f"Removed {count} {noun}."
             self.request_refresh()
 
         def failed(error: Exception) -> None:
@@ -605,7 +825,7 @@ class PresetDialog(QDialog):
         if self._col is None or self._mw.col is not self._col:
             return
         self._removing = False
-        self._removal_feedback = f"Unable to remove unused presets. {error}"
+        self._tool_feedback = f"Unable to remove unused presets. {error}"
         self.refresh()
 
     def _selected_preset(self) -> Preset | None:

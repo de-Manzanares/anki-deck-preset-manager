@@ -15,6 +15,10 @@
   native Undo restored both deleted presets and cleared the full-sync
   requirement before syncing. Redo reapplied the deletion.
   [Remove unused presets](README.md#remove-unused-presets)
+- **Tools → Rename Presets from Deck Names…** previews proposed names for used
+  presets in the current profile. It groups source decks by direct assignment,
+  protects the built-in Default preset, and applies confirmed renames in one
+  native Undo step. [Rename presets from deck names](README.md#rename-presets-from-deck-names)
 - The add-on declares version `0.1.0`. Anki Desktop `26.09.5` is the pinned
   target, with a separate `26.09.4` compatibility check. The local repository
   had no Git tags at the time of this update. [Add-on version](anki_deck_preset_manager/__init__.py) ·
@@ -155,13 +159,6 @@ confirmed change into a single undo step where Anki supports it.
 
 ## Later milestones
 
-- **Bulk rename.** Preview each preset's current and proposed names. Use the
-  highest directly assigned deck as the source of a suggestion when every
-  other direct assignment is a descendant of that deck. Show the full deck
-  path that led to the suggestion. Flag presets with no direct assignments
-  or assignments in separate branches for manual naming. Flag name
-  collisions with existing presets or within the batch. Let users edit or
-  skip suggestions before confirming and protect **Default** from renaming.
 - **Bulk reassignment.** Preview the exact decks, their current and proposed
   presets, and relevant deck-level limit overrides before applying changes.
 - **By deck view.** Browse the deck hierarchy and see each deck's assigned
