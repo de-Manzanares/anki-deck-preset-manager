@@ -52,7 +52,7 @@ class NewCardRatesTest(unittest.TestCase):
                 self.assertEqual(col._backend.get_deck_config(example.language), preset)
                 col.undo()
                 self.assertEqual(col._backend.get_deck(example.french), before)
-                self.assertEqual(col.undo_status().last_step, previous.last_step)
+                self.assertEqual(col.undo_status().undo, previous.undo)
 
     def test_invalid_unchanged_and_stale_edits_do_not_write(self):
         from anki_deck_preset_manager.new_card_rates import StaleDeckRate, edit_deck_rate
@@ -128,7 +128,7 @@ class ZeroNewCardRatesTest(unittest.TestCase):
         card.due = 13
         col.update_card(card)
         col.merge_undo_entries(prior)
-        card_before = card.to_backend_card()
+        card_before = card._to_backend_card()
 
         preview = self.rates.read_zero_preview(col)
         presets = {preset.id: preset for preset in preview.presets}
@@ -164,7 +164,7 @@ class ZeroNewCardRatesTest(unittest.TestCase):
                     saved.normal.new_limit_today.CopyFrom(before.normal.new_limit_today)
                 saved.mtime_secs, saved.usn = before.mtime_secs, before.usn
             self.assertEqual(saved, before)
-        self.assertEqual(col.get_card(card_id).to_backend_card(), card_before)
+        self.assertEqual(col.get_card(card_id)._to_backend_card(), card_before)
         col.undo()
         self.assertEqual(self.state(), (old_presets, old_decks))
         self.assertEqual(col.undo_status().undo, "Prior scheduling change")

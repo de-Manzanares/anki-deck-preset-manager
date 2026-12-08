@@ -7,7 +7,7 @@ from anki.decks import DeckConfigId, DeckId
 from anki.decks_pb2 import Deck
 from anki.errors import NotFoundError
 
-from .inventory import AssignedDeck, Limit, configured_limit
+from .inventory import AssignedDeck, Limit, deck_limit
 from .preset_updates import preset_for_update, save_presets
 
 
@@ -31,26 +31,26 @@ def _new_limit(deck: Deck, preset_rate: int, study_day: int) -> Limit:
 
 
 def edit_deck_rate(
-    col: Collection, preset_id: DeckConfigId, layer: AssignedDeck, rate: int | None,
+    col: Collection, preset_id: DeckConfigId, expected: AssignedDeck, rate: int | None,
 ) -> OpChanges:
     if rate is not None and (type(rate) is not int or not 0 <= rate <= MAX_NEW_CARDS):
         raise ValueError(INVALID_RATE)
 
     try:
-        deck = col._backend.get_deck(layer.id)
+        deck = col._backend.get_deck(expected.id)
         preset = col._backend.get_deck_config(preset_id)
     except NotFoundError as error:
         raise StaleDeckRate from error
     if (
         not deck.HasField("normal")
-        or deck.name != layer.path
+        or deck.name != expected.path
         or deck.normal.config_id != preset_id
         or preset.id != preset_id
-        or _new_limit(deck, preset.config.new_per_day, col.sched.today) != layer.new
+        or _new_limit(deck, preset.config.new_per_day, col.sched.today) != expected.new
     ):
         raise StaleDeckRate
 
-    if rate == layer.new.this_deck:
+    if rate == expected.new.this_deck:
         return OpChanges()
     if rate is None:
         deck.normal.ClearField("new_limit")
@@ -116,7 +116,7 @@ def read_zero_preview(col: Collection) -> ZeroPreview:
             raise RuntimeError(f"“{deck['name']}” is assigned to a missing preset. Check its Deck Options.")
         decks.append(DeckRate(
             DeckId(deck["id"]), deck["name"], preset_id,
-            configured_limit(deck, "newLimit", preset.rate, study_day),
+            deck_limit(deck, "newLimit", preset.rate, study_day),
         ))
     return ZeroPreview(
         cutoff,
