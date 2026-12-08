@@ -3,6 +3,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from anki.collection import Collection
+from anki.consts import QUEUE_TYPE_REV
 from anki.decks import DEFAULT_DECK_CONF_ID
 
 from tests.fixtures import add_deck
@@ -27,43 +28,47 @@ class ForecastViewTest(TestCase):
                 note["Back"] = "Answer"
                 self.col.add_note(note, deck)
 
-    def test_direct_view_and_independent_source_with_today_rate_and_no_new(self):
-        from anki_deck_preset_manager.forecast_view import Scope, project_view, read_forecast_inputs
+    def test_collection_projection_uses_only_the_direct_scenario_source(self):
+        from anki_deck_preset_manager.forecast_view import project_view, read_forecast_inputs
 
-        source = Scope("decks", frozenset({self.parent, self.child, self.sibling}))
-        parent = Scope("decks", frozenset({self.parent}))
-        shared = Scope("presets", frozenset({self.shared}))
-        collection = Scope("collection")
-        inputs = read_forecast_inputs(self.col)
-        self.assertEqual(project_view(inputs, 2, parent, source), ((0, 3, 0), (0, 0, 0)))
-        self.assertEqual(project_view(inputs, 2, shared, source), ((0, 4, 0), (0, 0, 0)))
-        self.assertEqual(project_view(inputs, 2, collection, shared), ((0, 4, 0), (0, 0, 0)))
-        self.assertEqual(project_view(inputs, 2, collection, source), ((0, 7, 0), (0, 0, 0)))
-        self.assertEqual(project_view(inputs, 2, collection, Scope("none")), ((0, 0, 0),) * 2)
-        self.assertEqual(project_view(inputs, 2, Scope("decks"), source), ((0, 0, 0),) * 2)
-
-    def test_draft_rates_preview_effective_today_and_ongoing_rates(self):
-        from anki_deck_preset_manager.forecast_view import (
-            RateEdit, Scope, preview_rates, project_view, read_forecast_inputs,
-        )
+        for deck in (self.parent, self.child, self.sibling):
+            note = self.col.new_note(self.col.models.by_name("Basic"))
+            note["Front"] = f"Review in {deck}"
+            self.col.add_note(note, deck)
+            card = note.cards()[0]
+            card.queue = QUEUE_TYPE_REV
+            card.due = self.col.sched.today
+            self.col.update_card(card)
 
         inputs = read_forecast_inputs(self.col)
-        collection = Scope("collection")
+        before_decks = {deck["id"]: deck for deck in self.col.decks.all()}
+        before_configs = {config["id"]: config for config in self.col.decks.all_config()}
+        before_undo = self.col.undo_status()
+        baseline = ((3, 0, 0), (0, 0, 0), (0, 0, 0))
+        self.assertEqual(project_view(inputs, 3, None, 2), baseline)
+        self.assertEqual(project_view(inputs, 3, self.parent, 0), baseline)
+        # The Spanish deck's saved Today only limit is 1 and ongoing override is 0.
+        expected = ((3, 2, 0), (0, 1, 0), (0, 0, 0))
+        self.assertEqual(project_view(inputs, 3, self.sibling, 2), expected)
+        self.assertEqual(project_view(inputs, 3, self.parent, 2), expected)
+        self.assertEqual({deck["id"]: deck for deck in self.col.decks.all()}, before_decks)
+        self.assertEqual({config["id"]: config for config in self.col.decks.all_config()}, before_configs)
+        self.assertEqual(self.col.undo_status(), before_undo)
+
+    def test_rate_preview_preserves_effective_today_and_ongoing_rates(self):
+        from anki_deck_preset_manager.forecast_view import RateEdit, preview_rates
+        from anki_deck_preset_manager.inventory import read_inventory
+
+        inventory = read_inventory(self.col)
         edit = RateEdit("preset", frozenset({self.shared}), 1)
-        preview = preview_rates(inputs.inventory, edit)
+        preview = preview_rates(inventory, edit)
         self.assertEqual([row.deck.id for row in preview.rows], [self.parent, self.sibling])
         self.assertEqual(
-            [(row.current.today, row.proposed.today, row.proposed.this_deck)
+            [(row.proposed.preset, row.current.today, row.proposed.today, row.proposed.this_deck)
              for row in preview.rows],
-            [(None, None, None), (1, 1, 0)],
+            [(1, None, None, None), (1, 1, 1, 0)],
         )
-        self.assertEqual(project_view(inputs, 2, collection, collection, preview),
-                         ((0, 5, 0), (0, 1, 0)))
-        clear = preview_rates(inputs.inventory, RateEdit("clear", frozenset({self.sibling})))
-        self.assertEqual(clear.rows[0].proposed.this_deck, None)
-        self.assertEqual(project_view(inputs, 2, collection, collection, clear),
-                         ((0, 7, 0), (0, 2, 0)))
-        zero = preview_rates(inputs.inventory, RateEdit("deck", frozenset({self.parent}), 0))
+        clear = preview_rates(inventory, RateEdit("clear", frozenset({self.sibling})))
+        self.assertIsNone(clear.rows[0].proposed.this_deck)
+        zero = preview_rates(inventory, RateEdit("deck", frozenset({self.parent}), 0))
         self.assertEqual(zero.rows[0].proposed.this_deck, 0)
-        self.assertEqual(project_view(inputs, 2, collection, collection, zero),
-                         ((0, 4, 0), (0, 0, 0)))

@@ -77,8 +77,8 @@ files = {
     for name in (
         "__init__.py", "config.json", "dialog.py", "inventory.py", "removal.py",
         "rename.py", "forecast.py", "forecast_chart.py", "forecast_chart.js",
-        "forecast_dialog.py", "forecast_view.py",
-        "forecast_rates.py", "preset_updates.py", "review_history.py", "LICENSE", "NOTICE",
+        "forecast_dialog.py", "forecast_view.py", "forecast_rates.py", "rate_dialog.py",
+        "preset_updates.py", "review_history.py", "LICENSE", "NOTICE",
     )
 }
 version_assignments = [

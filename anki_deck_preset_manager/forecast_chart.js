@@ -8,7 +8,7 @@
     if (location.pathname !== "/graphs") return;
 
     let { days, generation, graphs } = forecastPayload;
-    const { preferences, title } = forecastPayload;
+    const { preferences, nativeTitle, title } = forecastPayload;
     const fetchNative = window.fetch.bind(window);
     window.fetch = (input, options) => {
         const url = new URL(input instanceof Request ? input.url : input, location.href);
@@ -40,7 +40,7 @@
 
     document.addEventListener("DOMContentLoaded", () => {
         const loadingStyle = document.createElement("style");
-        loadingStyle.textContent = "html:not([data-forecast-ready]) body { visibility: hidden; }";
+        loadingStyle.textContent = "html:not([data-forecast-presented]) body { visibility: hidden; }";
         document.head.append(loadingStyle);
     });
 
@@ -136,7 +136,7 @@
 
     function setup() {
         const heading = Array.from(document.querySelectorAll(".graphs-container h1"))
-            .find(element => element.textContent.trim() === title.trim());
+            .find(element => element.textContent.trim() === nativeTitle.trim());
         const card = heading?.closest(".graphs-container > *");
         const svg = card?.querySelector("svg:has(g.bars)");
         const bars = svg?.querySelector("g.bars");
@@ -146,6 +146,7 @@
         if (!bars || !all || !search) return;
 
         mountObserver.disconnect();
+        heading.textContent = title;
         const legend = onlyShowFutureDue(card, card.parentElement);
         const defs = document.createElementNS(svgNamespace, "defs");
         svg.prepend(defs);

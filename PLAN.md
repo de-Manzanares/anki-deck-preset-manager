@@ -95,6 +95,9 @@ confirmed change into a single undo step where Anki supports it.
 
 ## New-card workload forecast
 
+See [Predicted Daily Load](#predicted-daily-load) for the current controls and
+verification. This section records the original forecast design.
+
 Show how introducing new cards changes the projected workload over a
 user-selected number of Anki study days. Start from a read-only snapshot of
 the active collection's due dates, review history, deck and preset assignments,
@@ -219,23 +222,21 @@ projected from previously studied French and Spanish cards.
 - Choose a default and maximum forecast length, and decide how to communicate
   uncertainty when longer forecasts require many simulated answers.
 
-## Predicted Daily Load (planned)
+## Predicted Daily Load
 
-Simplify the current Workload Forecast in a follow-up milestone. This design
-supersedes the scope, length, and rate-preview controls in the earlier
-[forecast plan](#new-card-workload-forecast). Use one collection-wide chart
-of distinct cards per Anki study day with the visible heading **Predicted
-Daily Load**. Keep Anki's native Future Due axes and study-day labels,
-with previously studied cards in the simulated base and separate tips for
-first introductions and later follow-ups.
+[Predicted Daily Load](README.md#predicted-daily-load) uses one collection-wide
+chart of distinct cards per Anki study day. It keeps Anki's native Future Due
+axes and study-day labels, with previously studied cards in the simulated base
+and separate tips for first introductions and later follow-ups.
 
-### Implementation and verification
+### Controls and loading
 
-1. **Whole collection and one introduction source.** Remove the workload
-   scope picker and offer **None** or one ordinary deck as the new-card
-   source. Count only unseen cards directly in the selected deck. The add-on
-   still pools the qualifying history by preset across the collection for
-   the simulation. Omit filtered decks from the source picker.
+The Desktop acceptance checks cover the following behavior.
+
+1. **Whole collection and one introduction source.** Choose **None** or one
+   ordinary deck as the new-card source. The scenario counts unseen cards
+   directly in the selected deck. The simulation pools qualifying history by
+   preset across the collection. The source picker lists ordinary decks.
 
    Verify with two ordinary decks that share a preset, a child deck, and a
    filtered deck. Selecting the parent adds introductions only from the
@@ -244,14 +245,11 @@ first introductions and later follow-ups.
    previously studied cards as well. The filtered deck is absent from the
    picker. With **None**, the chart displays only the base.
 
-2. **Introductions per day.** Replace the rate-preview editor with a
-   nonnegative whole-number field that starts at zero. Use the entered rate
-   for a what-if scenario, limited by the selected deck's remaining unseen
-   cards. With no source or a zero rate, show the no-new-card baseline.
-   Keep this input in the dialog and leave the saved rates untouched when
-   it changes. Keep the existing shared-preset and single- or multiple-deck
-   rate edits available outside the chart through a separate manager entry
-   point or the existing native workflow.
+2. **Introductions per day.** The scenario uses a nonnegative whole-number
+   rate that starts at zero, up to the selected deck's remaining unseen cards.
+   With no source or a zero rate, the chart shows the no-new-card baseline.
+   The rate stays in the dialog. The separate **Edit New-Card Rates…** manager
+   action saves shared preset rates and single- or multiple-deck overrides.
 
    Verify that a rate of two with three unseen cards adds two introductions
    today and one on the next study day, with later bars showing only any
@@ -274,7 +272,24 @@ first introductions and later follow-ups.
    agree at both horizons, including around rollover. Open ordinary Anki
    Stats and verify that its Future Due heading is intact.
 
-4. **Set all preset new-card rates to zero.** Add a button that previews
+4. **Loading and chart readiness.** Show a visible loading indicator while
+   the current request is pending, computing, or waiting for the native
+   renderer to report that the chart is ready. Apply results and render
+   acknowledgements only for the latest request in the current profile
+   session. If the mounted chart already has the same acknowledged data, it
+   is ready immediately. On failure, clear loading and show the error for the
+   current request.
+
+   Verify by delaying computation and then delaying the native chart
+   acknowledgement. The indicator stays visible through both waits.
+   Complete requests out of order after changing the controls or switching
+   profiles and verify that only the current request can update the chart
+   or clear its loading state. Exercise repeat data, computation failure,
+   and render failure.
+
+### Planned follow-ups
+
+1. **Set all preset new-card rates to zero.** Add a button that previews
    each shared preset's current rate and proposed zero, including Default
    and unused presets. Identify decks whose **This deck** or active
    **Today only** limits could still allow new cards and indicate whether
@@ -303,22 +318,7 @@ first introductions and later follow-ups.
    rollover. Each stale attempt writes nothing and requires confirmation
    of a fresh preview.
 
-5. **Loading and chart readiness.** Show a visible loading indicator while
-   the current request is pending, computing, or waiting for the native
-   renderer to report that the chart is ready. Apply results and render
-   acknowledgements only for the latest request in the current profile
-   session. A cache hit skips computation and still waits for rendering
-   whenever the displayed chart needs an update. On failure, clear loading
-   and show the error for the current request.
-
-   Verify by delaying computation and then delaying the native chart
-   acknowledgement. The indicator stays visible through both waits.
-   Complete requests out of order after changing the controls or switching
-   profiles and verify that only the current request can update the chart
-   or clear its loading state. Exercise a cache hit, a computation failure,
-   and a render failure.
-
-6. **Reuse within the active profile session.** Keep a bounded in-memory
+2. **Reuse within the active profile session.** Keep a bounded in-memory
    cache across forecast dialog openings. Cache the snapshot and history
    data separately from the no-new-card baseline and source scenarios.
    Key forecast results by snapshot identity, study day, and horizon,

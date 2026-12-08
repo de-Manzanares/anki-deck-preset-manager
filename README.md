@@ -143,45 +143,39 @@ start of the next Anki study day. The inventory closes when you close your
 profile. Reopen it in another profile to see that profile's presets and
 assignments.
 
-## Preview new-card workload
+## Predicted Daily Load
 
-Install the development checkout by copying its add-on folder to use the
-forecast. [Copy the add-on folder](#copy-the-add-on-folder)
+The development checkout includes **Tools → Predicted Daily Load…** in the
+manager. The chart starts on the current Anki study day and shows **1 month**
+(31 study days) by default. Choose **3 months** to see 90 study days.
+[Copy the add-on folder](#copy-the-add-on-folder)
 
-In the manager, choose **Tools → Workload Forecast…**. The forecast starts
-today and defaults to 14 Anki study days. Set **Forecast length** to any
-value from 1 to 60 days.
+The chart uses Anki’s Future Due bars to show distinct cards per day from
+the whole collection. The base projects workload from previously studied
+cards using their due dates and past answers. Colored tips show first
+introductions and follow-ups from the what-if scenario. Hover over a bar
+or use **Study day** to see the date and counts.
 
-- **Show workload for** chooses the collection, selected decks, or selected
-  presets. A deck selection includes cards directly in those decks. Select
-  any subdecks you also want to include. A preset selection includes all
-  ordinary decks directly using any selected preset. Filtered decks are
-  excluded. Use Ctrl or Command to select multiple entries.
-- **Introduce new cards from** follows the workload selection by default.
-  You can choose a separate set of decks or presets, the collection, or
-  **No new cards** for the baseline. The chart counts introductions and
-  follow-ups from source decks in the workload selection.
+For a what-if scenario, choose one ordinary deck under **Introduce new cards
+from** and set **Introductions per day**. The projection uses the unseen cards
+directly in that deck, up to the entered rate on each study day until they run
+out. **None** or a rate of zero shows the same baseline. Each time you open
+the chart, the scenario rate starts at zero. Changing it leaves saved rates,
+card scheduling, and review history intact.
 
-Anki’s Future Due chart shows distinct cards per study day. The bottom segment shows the
-projected workload from previously studied cards. The top segments show
-new introductions and the later follow-ups from those cards. Hover over
-a bar or use the **Study day** field to see the date, counts, and total.
-The forecast uses existing due dates and past answers. It uses available
-unseen cards and per-deck new-card rates, honoring **Today only** on the
-first day. It does not model parent-deck limits, review limits, or how many
-of today's new-card slots you have already used. Forecasting leaves your
-card scheduling and review history intact.
+## Edit new-card rates
 
-Change **New-card rates for this forecast** to preview a shared preset rate,
-set a **This deck** override for chosen decks, or clear overrides to inherit
-the preset. **Review rate change…** shows current and proposed daily rates
-for each affected deck, including any active **Today only** setting.
-**Apply Rates** saves the chosen preset or deck overrides and refreshes the
-chart. If the rates or assignments changed, check the latest preview before
-confirming again. Each successful save is one step in Anki’s **Undo**.
-Canceling a review leaves your saved rates alone. If an unexpected native
-write error interrupts a batch, the rates roll back. Anki may show an inert
-step for the failed attempt or clear earlier **Undo** and **Redo** history.
+In the manager, choose **Tools → Edit New-Card Rates…** to change a shared
+preset rate, set a **This deck** override for one or more decks, or clear
+overrides so those decks inherit their presets. **Review rate change…**
+shows each affected deck’s current and proposed rates, including any active
+**Today only** setting. Select **Apply Rates** to save. If the rates or
+assignments changed, check the latest preview before confirming again.
+
+Each successful save is one step in Anki’s **Undo**. Canceling a review leaves
+your saved rates alone. If an unexpected native write error interrupts a
+batch, the rates roll back. Anki may show an inert step for the failed
+attempt or clear earlier **Undo** and **Redo** history.
 
 ## Development
 

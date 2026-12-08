@@ -1,4 +1,4 @@
-"""Select forecast scopes and preview daily new-card limits."""
+"""Project collection workload and describe proposed new-card limits."""
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -9,22 +9,6 @@ from anki.decks import DeckConfigId, DeckId
 
 from .forecast import ForecastSnapshot, capture_forecast_snapshot, simulate_forecast
 from .inventory import AssignedDeck, Inventory, Limit, read_inventory
-
-
-@dataclass(frozen=True)
-class Scope:
-    kind: Literal["collection", "decks", "presets", "none"]
-    ids: frozenset[int] = frozenset()
-
-    def deck_ids(self, inventory: Inventory) -> set[DeckId]:
-        return {
-            deck.id
-            for preset in inventory.presets
-            for deck in preset.decks
-            if self.kind == "collection"
-            or (self.kind == "presets" and preset.id in self.ids)
-            or (self.kind == "decks" and deck.id in self.ids)
-        }
 
 
 @dataclass(frozen=True)
@@ -108,32 +92,17 @@ def ongoing_rate(limit: Limit) -> int:
 def project_view(
     inputs: ForecastInputs,
     horizon: int,
-    view: Scope,
-    sources: Scope,
-    preview: RatePreview | None = None,
+    source: DeckId | None,
+    rate: int,
     *,
     cancelled: Callable[[], bool] | None = None,
 ) -> tuple[tuple[int, int, int], ...]:
-    source_ids = sources.deck_ids(inputs.inventory)
-    proposed = {row.deck.id: row.proposed for row in preview.rows} if preview else {}
-    rates = {
-        deck.id: proposed.get(deck.id, deck.new)
-        for preset in inputs.inventory.presets
-        for deck in preset.decks
-        if deck.id in source_ids
-    }
-    result = simulate_forecast(
-        inputs.snapshot,
-        horizon,
-        {deck_id: ongoing_rate(limit) for deck_id, limit in rates.items()},
-        first_day_rates={
-            deck_id: limit.today for deck_id, limit in rates.items() if limit.today is not None
-        },
-        cancelled=cancelled,
-    )
+    # The hypothetical rate is independent of saved preset and deck limits.
+    rates = {source: rate} if source is not None and rate else {}
+    result = simulate_forecast(inputs.snapshot, horizon, rates, cancelled=cancelled)
     days = [[0, 0, 0] for _ in range(horizon)]
-    for deck_id in view.deck_ids(inputs.inventory):
-        for totals, workload in zip(days, result.by_deck[deck_id]):
+    for workloads in result.by_deck.values():
+        for totals, workload in zip(days, workloads):
             totals[0] += workload.existing.cards
             totals[1] += workload.introductions.cards
             totals[2] += workload.follow_ups.cards

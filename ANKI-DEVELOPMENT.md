@@ -20,16 +20,16 @@ Use documented hooks and filters to connect add-on behavior to Anki. Consult the
 
 Gather UI inputs and update Qt on the main thread. Use `QueryOp` for long-running read-only or non-undoable work and `CollectionOp` for undoable collection changes. Anki serializes collection operations by default. Prefer a native operation wrapper when it matches the intended mutation. Consult the background guide for callbacks and the current desktop deck operations for wrappers and their arguments, including `update_deck_configs`. [Background Operations](https://docs.ankiweb.net/addons/background-ops), [Anki source · Desktop deck operation wrappers](https://github.com/ankitects/anki/blob/main/qt/aqt/operations/deck.py)
 
-## Forecast chart integration
+## Predicted Daily Load chart integration
 
-The forecast hosts the bundled Stats page in its own Anki Stats webview. A
+Predicted Daily Load hosts the bundled Stats page in its own Anki Stats webview. A
 page-scoped script supplies a synthetic Future Due protobuf response, isolates
 the native chart, and colors the upper portions of native bars based on the
 projected counts. It keeps one page mounted while the controls change.
 The adapter does not edit installed resources or persist
 graph preferences. Verify the response fields, native daily bin binding,
-interactions, and ordinary Stats isolation on the pinned release when
-upgrading Anki.
+interactions, the visible chart heading, and ordinary Stats isolation on the pinned
+release when upgrading Anki.
 [Anki 26.09.5 Future Due component](https://github.com/ankitects/anki/blob/c2d0ab093763cc00321732deca7725adb645b832/ts/routes/graphs/FutureDue.svelte) ·
 [Anki 26.09.5 histogram renderer](https://github.com/ankitects/anki/blob/c2d0ab093763cc00321732deca7725adb645b832/ts/routes/graphs/histogram-graph.ts)
 

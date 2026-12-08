@@ -41,7 +41,8 @@ from aqt.qt import (
     QWidget,
 )
 
-from .forecast_dialog import ForecastDialog
+from .forecast_dialog import TITLE as FORECAST_TITLE, ForecastDialog
+from .rate_dialog import TITLE as RATE_TITLE, RateDialog
 from .inventory import AssignedDeck, Inventory, Limit, Preset, read_inventory
 from .removal import (
     RemovalPreview,
@@ -313,6 +314,7 @@ class PresetManager:
         if self._dialog is not None:
             self._dialog.refresh()
             self._dialog.refresh_forecast()
+            self._dialog.refresh_rates()
 
     def _operation_executed(self, changes: OpChanges, initiator: object | None) -> None:
         if self._profile_active and self._dialog is not None:
@@ -320,6 +322,8 @@ class PresetManager:
                 self._dialog.collection_changed(initiator)
             if changes.deck or changes.deck_config or changes.card or changes.config:
                 self._dialog.refresh_forecast()
+            if changes.deck or changes.deck_config or changes.config:
+                self._dialog.refresh_rates(initiator)
 
     def _open(self) -> None:
         col = self._mw.col
@@ -367,6 +371,7 @@ class PresetDialog(QDialog):
         self._ascending = True
         self._native_options: DeckOptionsDialog | None = None
         self._forecast: ForecastDialog | None = None
+        self._rates: RateDialog | None = None
         self._removal_preview: _RemovalPreview | None = None
         self._removing = False
         self._rename_preview: _RenamePreview | None = None
@@ -389,7 +394,8 @@ class PresetDialog(QDialog):
         self._remove_unused.setEnabled(False)
         self._rename_presets = tools.addAction(f"{RENAME_TITLE}…", self._preview_rename)
         self._rename_presets.setEnabled(False)
-        tools.addAction("Workload Forecast…", self._open_forecast)
+        tools.addAction(f"{FORECAST_TITLE}…", self._open_forecast)
+        tools.addAction(f"{RATE_TITLE}…", self._open_rates)
 
         self._search = QLineEdit()
         self._search.setPlaceholderText("Preset name or deck path")
@@ -487,6 +493,24 @@ class PresetDialog(QDialog):
         if self._forecast is not None:
             self._forecast.refresh()
 
+    def _open_rates(self) -> None:
+        col = self._col
+        if col is None or self._mw.col is not col:
+            return
+        if self._rates is None:
+            self._rates = RateDialog(self, self._mw, col)
+            self._rates.finished.connect(self._rates_closed)
+        self._rates.show()
+        self._rates.raise_()
+        self._rates.activateWindow()
+
+    def _rates_closed(self) -> None:
+        self._rates = None
+
+    def refresh_rates(self, initiator: object | None = None) -> None:
+        if self._rates is not None and initiator is not self._rates:
+            self._rates.refresh()
+
     def _open_settings(self) -> None:
         settings = QDialog(self)
         settings.setWindowTitle("Settings")
@@ -530,6 +554,8 @@ class PresetDialog(QDialog):
         self._visible_decks = ()
         if self._forecast is not None:
             self._forecast.close()
+        if self._rates is not None:
+            self._rates.close()
         if self._removal_preview is not None:
             self._removal_preview.reject()
         if self._rename_preview is not None:
