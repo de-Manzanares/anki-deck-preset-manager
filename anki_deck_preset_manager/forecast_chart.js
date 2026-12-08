@@ -7,7 +7,7 @@
 (() => {
     if (location.pathname !== "/graphs") return;
 
-    let { days, firstDate, generation, graphs, trends: fits, bucketWidth, scaleAnchor } = forecastPayload;
+    let { days, zeroNew, firstDate, generation, graphs, trends: fits, bucketWidth, scaleAnchor } = forecastPayload;
     const { preferences, nativeTitle, title, renderTimeoutMs } = forecastPayload;
     const fetchNative = window.fetch.bind(window);
     window.fetch = (input, options) => {
@@ -155,7 +155,7 @@
         const legend = document.createElement("div");
         legend.className = "forecast-legend";
         const labels = [
-            ["Baseline", "var(--forecast-native-fill, currentColor)"],
+            ["Previously studied", "var(--forecast-native-fill, currentColor)"],
             ["Introductions", introductionColor],
             ["Follow-ups", followUpColor],
         ];
@@ -233,7 +233,9 @@
                 }
                 const total = counts.reduce((sum, count) => sum + count, 0);
                 runningTotal += total;
-                result.push({ counts, total, runningTotal });
+                const withoutNew = zeroNew.slice(start, start + bucketWidth)
+                    .reduce((sum, count) => sum + count, 0);
+                result.push({ counts, total, runningTotal, withoutNew });
             }
             return result;
         }
@@ -242,9 +244,9 @@
             const [baseline, total] = fits;
             const coincide = baseline.every((value, index) => value === total[index]);
             const weeklySlope = ([first, last]) => slopeFormat.format((last - first) * 7 / (days.length - 1));
-            const baselineLabel = coincide ? "Baseline and total trend" : "Baseline trend";
+            const baselineLabel = coincide ? "No-new and total trend" : "No-new trend";
             baselineTrend.lastChild.textContent = `${baselineLabel} (${weeklySlope(baseline)})`;
-            totalTrend.lastChild.textContent = `Total trend (${weeklySlope(total)})`;
+            totalTrend.lastChild.textContent = `Scenario total trend (${weeklySlope(total)})`;
             baselineTrend.classList.toggle("forecast-trend-combined", coincide);
             totalTrend.hidden = coincide;
             units.textContent = bucketWidth === 1 ? "Cards/day" : `Cards/day · ${bucketWidth}-day averages`;
@@ -315,11 +317,11 @@
                 bucket.bar = bar;
                 mapped += 1;
                 if (start === 0) legend.style.setProperty("--forecast-native-fill", nativeColor);
-                const [baseline, introductions, followUps] = bucket.counts;
+                const [existing, introductions, followUps] = bucket.counts;
                 if (!introductions && !followUps) continue;
                 const id = `forecast-tip-${start}`;
                 const gradient = document.getElementById(id) ?? makeGradient(defs, id);
-                setStops(gradient, baseline, introductions, followUps, nativeColor);
+                setStops(gradient, existing, introductions, followUps, nativeColor);
                 bar.style.fill = `url(#${id})`;
                 bar.dataset.forecastGradient = id;
             }
@@ -388,11 +390,11 @@
             const label = bucketWidth === 1 ? dateFormat.format(from)
                 : dateFormat.formatRange(from, dateAt(start + bucketWidth - 1));
             const average = count => numberFormat.format(count / bucketWidth);
-            const [baseline, introductions, followUps] = bucket.counts.map(average);
+            const [existing, introductions, followUps] = bucket.counts.map(average);
             const unit = bucketWidth === 1 ? "" : " per study day";
             detail.textContent = `${index === 0 ? "Today · " : ""}${label}\n`
-                + `${baseline} baseline · ${introductions} introductions · ${followUps} follow-ups · ${average(bucket.total)} total${unit}\n`
-                + `Running total: ${bucket.runningTotal}`;
+                + `${existing} previously studied · ${introductions} introductions · ${followUps} follow-ups · ${average(bucket.total)} total${unit}\n`
+                + `Without new cards: ${average(bucket.withoutNew)}${unit} · Running total: ${bucket.runningTotal}`;
             detail.hidden = false;
             pointedDay = index;
 
@@ -428,7 +430,7 @@
         window.clearForecastDetail = clearDetail;
         window.updateForecast = payload => {
             previousAnchor = hoverColumns.lastElementChild?.__data__?.[0];
-            ({ days, firstDate, generation, graphs, trends: fits, bucketWidth, scaleAnchor } = payload);
+            ({ days, zeroNew, firstDate, generation, graphs, trends: fits, bucketWidth, scaleAnchor } = payload);
             buckets = makeBuckets();
             updateLegend();
             ready = false;

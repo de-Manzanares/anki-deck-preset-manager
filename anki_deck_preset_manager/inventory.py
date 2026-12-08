@@ -35,7 +35,7 @@ class Inventory:
     day_cutoff: int
 
 
-def _limit(deck: DeckDict, key: str, preset: int, study_day: int) -> Limit:
+def deck_limit(deck: DeckDict, key: str, preset: int, study_day: int) -> Limit:
     temporary = deck.get(f"{key}Today")
     active = temporary["limit"] if temporary and temporary["today"] == study_day else None
     return Limit(preset, deck.get(key), active)
@@ -60,8 +60,8 @@ def read_inventory(
                 AssignedDeck(
                     DeckId(int(deck["id"])),
                     deck["name"],
-                    _limit(deck, "newLimit", config["new"]["perDay"], study_day),
-                    _limit(deck, "reviewLimit", config["rev"]["perDay"], study_day),
+                    deck_limit(deck, "newLimit", config["new"]["perDay"], study_day),
+                    deck_limit(deck, "reviewLimit", config["rev"]["perDay"], study_day),
                 )
             )
     return Inventory(

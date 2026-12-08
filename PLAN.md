@@ -104,38 +104,26 @@ and separate tips for first introductions and later follow-ups.
 
 The Desktop acceptance checks cover the following behavior.
 
-1. **Introduction sources.** Choose **None** or one top-level ordinary deck,
-   or check **All top-level decks**. Each root pools its own unseen cards
-   and those of its ordinary subdecks. Draw from the root and then its
-   descendants in path order. In all-deck mode the roots take turns in
-   source list order, continuing across study days and skipping exhausted
-   pools. Each card uses its owning preset and the effective desired
-   retention of its deck.
+1. **Introduction sources.** Choose **None** or one top-level ordinary
+   deck. **Include other decks at saved rates** adds every other ordinary
+   top-level deck and its subdecks at their saved new-card limits. With
+   **None** selected, it uses saved limits for every ordinary deck.
+   Scheduled cards across all ordinary decks remain in scope.
 
-   Verify with a parent, child, deeper descendant, similarly named root,
-   and filtered deck. Selecting the parent draws unseen stock from the
-   parent and both descendants. Verify that an empty root still draws
-   from its descendants and that cards from a subdeck with a different
-   preset follow that preset's FSRS settings. Scheduled work from
-   unrelated ordinary decks still contributes to the baseline. Check that
-   all-deck mode starts off and disables the picker while active. Unchecking
-   it restores the prior source, or **None** if that deck was removed.
+   Verify direct and descendant stock, including an empty root,
+   deep descendants, and different owning presets. Check the selected
+   root stays selected with the box checked and an unavailable source
+   returns to **None** after refresh.
 
-2. **Introductions per day.** The scenario uses a nonnegative whole-number
-   rate that starts at zero and applies once across the selected source or
-   all the roots together. With no source selected and all-deck mode off, or
-   with a zero rate, the chart shows the no-new-card baseline.
-   The rate stays in the dialog. The separate **Edit New-Card Rates…** manager
-   action saves shared preset rates and single- or multiple-deck overrides.
-
-   Verify that a rate of two with three unseen cards adds two introductions
-   today and one on the next study day, with later bars showing only any
-   follow-ups from that cohort above the base. Changing the rate to zero
-   clears the tips. Closing and reopening resets the input. Compare the
-   collection's limits, due dates, and review history before and after
-   changing the input. Verify that the separate editing workflow can still
-   save a shared preset rate and set or clear overrides for one deck or
-   multiple decks.
+2. **Introductions per day.** The nonnegative rate starts at zero and
+   caps introductions across the selected root and its subdecks.
+   Apply remaining Today counters, stricter Today-only limits,
+   descendant limits, review capacity, and sibling burying. A zero rate
+   prevents introductions in the selected root. Use the no-new baseline
+   when neither the selected scenario nor the other decks introduce
+   cards. Verify the separate **Edit New-Card Rates…** workflow saves
+   preset rates and deck overrides, and the forecast leaves all settings
+   and review history intact.
 
 3. **Forecast horizons.** Offer inline **1 month**, **3 months**,
    **6 months**, and **9 months** radio choices for 31, 90, 180, and 270
@@ -168,7 +156,8 @@ The Desktop acceptance checks cover the following behavior.
    and render failure.
 
 5. **Daily workload trends.** Draw ordinary least-squares lines for the
-   baseline and the total, including introductions and follow-ups. Fit the
+   independent zero-new workload and the scenario total, including
+   introductions and follow-ups. Fit the
    original daily counts over the selected horizon, including zero days
    and days shown in grouped bars. Use the left cards-per-day axis. In the
    legend, show each signed weekly slope to one decimal place in cards/day

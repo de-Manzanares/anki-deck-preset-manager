@@ -1,6 +1,5 @@
 """Project collection workload and describe proposed new-card limits."""
 
-from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Literal
@@ -65,30 +64,6 @@ def top_level_decks(inventory: Inventory) -> tuple[AssignedDeck, ...]:
     return tuple(deck for deck in _ordered_decks(inventory) if "::" not in deck.path)
 
 
-def _pool_decks(inventory: Inventory, source: DeckId) -> tuple[DeckId, ...]:
-    decks = _ordered_decks(inventory)
-    root = next((deck for deck in decks if deck.id == source), None)
-    if root is None:
-        raise ValueError(f"Unknown introduction deck {source}")
-    prefix = f"{root.path}::"
-    return (source, *(deck.id for deck in decks if deck.path.startswith(prefix)))
-
-
-def _all_root_pools(snapshot: ForecastSnapshot) -> tuple[tuple[DeckId, ...], ...]:
-    # The snapshot includes ordinary decks that use the existing preset fallback.
-    decks = sorted(snapshot.decks.items(), key=lambda entry: (entry[1].path.casefold(), entry[0]))
-    descendants = defaultdict(list)
-    roots = []
-    for deck_id, deck in decks:
-        # Anki can store distinct roots whose names have the same casefold.
-        root_path, separator, _ = deck.path.partition("::")
-        if separator:
-            descendants[root_path].append(deck_id)
-        else:
-            roots.append((root_path, deck_id))
-    return tuple((deck_id, *descendants[path]) for path, deck_id in roots)
-
-
 def preview_rates(inventory: Inventory, edit: RateEdit) -> RatePreview:
     if edit.kind == "clear":
         if edit.rate is not None:
@@ -123,6 +98,12 @@ def ongoing_rate(limit: Limit) -> int:
     return limit.this_deck if limit.this_deck is not None else limit.preset
 
 
+@dataclass(frozen=True)
+class ForecastSeries:
+    days: tuple[tuple[int, int, int], ...]
+    zero_new: tuple[int, ...]
+
+
 def project_view(
     inputs: ForecastInputs,
     horizon: int,
@@ -131,20 +112,26 @@ def project_view(
     *,
     all_top_level: bool = False,
     cancelled: Callable[[], bool] | None = None,
-) -> tuple[tuple[int, int, int], ...]:
-    # The hypothetical rate is independent of saved preset and deck limits.
-    pools = ()
-    if rate:
-        if all_top_level:
-            pools = _all_root_pools(inputs.snapshot)
-        elif source is not None:
-            pools = (_pool_decks(inputs.inventory, source),)
-    rates = {pools[0][0]: rate} if pools else {}
-    result = simulate_forecast(inputs.snapshot, horizon, rates, round_robin_pools=pools, cancelled=cancelled)
+) -> ForecastSeries:
+    baseline = simulate_forecast(inputs.snapshot, horizon, {}, cancelled=cancelled)
+    rates = {source: rate} if source is not None else {}
+    if not all_top_level and (source is None or rate == 0):
+        scenario = baseline
+    else:
+        scenario = simulate_forecast(
+            inputs.snapshot, horizon, rates, saved_rates=all_top_level, cancelled=cancelled,
+        )
     days = [[0, 0, 0] for _ in range(horizon)]
-    for workloads in result.by_deck.values():
-        for totals, workload in zip(days, workloads):
+    zero_new = [0] * horizon
+    for workloads in scenario.by_deck.values():
+        for totals, workload in zip(days, workloads, strict=True):
             totals[0] += workload.existing.cards
             totals[1] += workload.introductions.cards
             totals[2] += workload.follow_ups.cards
-    return tuple((existing, introduced, follow_ups) for existing, introduced, follow_ups in days)
+    for workloads in baseline.by_deck.values():
+        for day, workload in enumerate(workloads):
+            zero_new[day] += workload.existing.cards
+    return ForecastSeries(
+        tuple((existing, introduced, follow_ups) for existing, introduced, follow_ups in days),
+        tuple(zero_new),
+    )

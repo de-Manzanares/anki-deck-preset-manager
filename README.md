@@ -152,40 +152,41 @@ The chart defaults to **1 month**. Enable FSRS in Anki’s Deck Options to use t
 edit new-card rates with either scheduler.
 [Copy the add-on folder](#copy-the-add-on-folder)
 
-The chart uses Anki’s Future Due bars to show distinct cards per day from
-the whole collection. The base projects workload from previously studied
-cards starting on their actual due dates. It uses Py-FSRS to project returns
-from the card’s memory state and the effective settings of its deck. Colored tips show first
-introductions and follow-ups from the what-if scenario. Bars represent one
-study day at 1 and 3 months, two at 6 months, and five at 9 months. A grouped
-bar averages its daily counts. Hover over a bar for its dates and counts, or
-focus the chart and use the left and right arrow keys to move between bars.
+The chart uses Anki’s Future Due bars to show distinct cards per day
+across ordinary decks. Each bar shows previously studied cards, first
+introductions, and follow-ups studied under the selected scenario. Due
+cards that exceed a daily limit or are buried wait for another study
+day. Bars represent one study day at 1 and 3 months, two at 6 months,
+and five at 9 months. Grouped bars show daily averages. Hover over a bar
+for dates and counts, or focus the chart and use the arrow keys.
 
-Straight trend lines fit the baseline and total cards per day across the
-selected range. The fits use every study day, including days with zero cards.
-The legend shows each slope in cards/day per week. For example, +2.0 means
-the fitted daily load increases by two cards each week. One line and slope
-represent both trends when they coincide.
+The **No-new trend** fits a separate projection with zero introductions.
+The **Scenario total trend** fits the total height of the bars. Both use
+every study day, including zero-count days. The legend shows slopes in
+cards/day per week. The tooltip also shows the projected workload
+without new cards for that date or group of dates. The no-new projection
+can differ from the previously studied segment when introductions and
+their follow-ups change which cards fit in the scenario.
 
-For a what-if scenario, choose a top-level deck under **Introduce new cards
-from** and set **Introductions per day**. That daily rate applies to the
-combined pool of unseen cards from the deck and its ordinary subdecks.
-Check **All top-level decks** to share that daily rate across the collection.
-Top-level decks with eligible cards take turns in the source list’s order,
-continuing over study days and skipping decks that run out. Each deck’s turn
-can draw from the deck or its ordinary subdecks. Uncheck the box to restore
-the individual source.
-Each card uses its own preset parameters and learning steps, plus its deck’s
-desired-retention override if set. The forecast draws **Good** with
-probability equal to that retention target and **Again** otherwise.
-With the box unchecked, **None** shows the baseline. A rate of zero shows
-the baseline in either mode. Each time you open the chart, the box starts
-unchecked and the scenario rate starts at zero. Changing the scenario leaves
-saved rates, card scheduling, and review history intact.
+Choose a top-level deck under **Introduce new cards from** and set
+**Introductions per day** to give that deck and its ordinary subdecks a
+shared maximum. Today’s study and active **Today only** cap can reduce
+that maximum. Subdeck limits, review capacity, and sibling burying also
+apply. Check **Include other decks at saved rates** to introduce cards
+from the other top-level decks and their subdecks at their saved rates.
+With **None** selected, the checkbox includes every ordinary top-level
+deck at its saved rates. The chart still projects scheduled study across
+all ordinary decks when the box is off. The box starts unchecked and the
+rate starts at zero each time the chart opens.
 
-The chart is an estimate. Py-FSRS projects intervals without Anki’s native
-fuzz, load balancing, or daily limits. Cards whose memory state cannot be
-recovered contribute their first scheduled event only.
+The forecast assumes one study session per top-level deck per day in
+Anki’s deck order and uses Py-FSRS with
+each card’s owning deck settings. It draws **Good** with probability
+equal to the deck’s desired retention and **Again** otherwise. The estimate
+uses projected intervals without Anki’s fuzz or load balancing and can
+vary with study order, timing, and recall. Cards without usable memory data
+contribute their first eligible answer only. Forecasting leaves saved
+rates, card scheduling, and review history intact.
 
 ## Edit new-card rates
 

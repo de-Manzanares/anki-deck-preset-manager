@@ -1097,7 +1097,7 @@ class DesktopCheck:
         decks = {
             french: add_deck(
                 col, french, shared["id"], newLimit=0,
-                newLimitToday={"limit": 1, "today": col.sched.today},
+                newLimitToday={"limit": 2, "today": col.sched.today},
             ),
             vocabulary: add_deck(col, vocabulary, shared["id"]),
             advanced: add_deck(col, advanced, shared["id"]),
@@ -1147,7 +1147,7 @@ class DesktopCheck:
         assert not any(widget.accessibleName() == "Forecast study day"
                        for widget in dialog.findChildren(QSpinBox))
         sources = self.forecast_control(dialog, QComboBox, "Introduce new cards from")
-        all_top_level = self.forecast_control(dialog, QCheckBox, "All top-level decks")
+        all_top_level = self.forecast_control(dialog, QCheckBox, "Include other decks at saved rates")
         rate = self.forecast_control(dialog, QSpinBox, "Introductions per day")
         status = self.forecast_control(dialog, QLabel, "Predicted Daily Load status")
 
@@ -1242,33 +1242,36 @@ class DesktopCheck:
         assert all("::" not in choice for choice in choices)
         assert initial["legendVisible"] and initial["lastTickVisible"]
         assert initial["bars"][30]["total"] == 3 and not any(bar["stops"] for bar in initial["bars"])
-        today = hover(1, "3 baseline · 0 introductions · 0 follow-ups · 3 total")
+        today = hover(1, "3 previously studied · 0 introductions · 0 follow-ups · 3 total")
         assert today.startswith("Today · ") and "\n" in today
 
         rate.setValue(2)
         wait_until(lambda: not status.text() and self.forecast_presented(web), "the baseline with no source")
-        hover(1, "3 baseline · 0 introductions · 0 follow-ups · 3 total")
+        hover(1, "3 previously studied · 0 introductions · 0 follow-ups · 3 total")
         sources.setCurrentText(empty)
         native_days(31, lambda bars: bars[0]["total"] == 4)
-        hover(1, "3 baseline · 1 introductions · 0 follow-ups · 4 total")
-        hover(2, "2 baseline · 0 introductions · 0 follow-ups · 2 total")
+        hover(1, "3 previously studied · 1 introductions · 0 follow-ups · 4 total")
+        hover(2, "2 previously studied · 0 introductions · 0 follow-ups · 2 total")
 
         all_top_level.click()
-        assert not sources.isEnabled() and rate.isEnabled() and sources.currentText() == empty
-        native_days(31, lambda bars: bars[0]["total"] == 5)
-        hover(1, "3 baseline · 2 introductions · 0 follow-ups · 5 total")
+        assert sources.isEnabled() and rate.isEnabled() and sources.currentText() == empty
+        native_days(31, lambda bars: bars[0]["total"] == 7)
+        hover(1, "3 previously studied · 4 introductions · 0 follow-ups · 7 total")
         rate.setValue(0)
-        native_days(31, lambda bars: all(not bar["stops"] for bar in bars))
+        native_days(31, lambda bars: bars[0]["total"] == 6)
         self.dialog.refresh_forecast()
-        native_days(31, lambda bars: all(not bar["stops"] for bar in bars))
-        assert all_top_level.isChecked() and not sources.isEnabled() and sources.currentText() == empty
+        native_days(31, lambda bars: bars[0]["total"] == 6)
+        assert all_top_level.isChecked() and sources.isEnabled() and sources.currentText() == empty
+        sources.setCurrentText("None")
+        native_days(31, lambda bars: bars[0]["total"] == 7)
+        sources.setCurrentText(empty)
         all_top_level.click()
         assert sources.isEnabled() and sources.currentText() == empty
         rate.setValue(2)
 
         sources.setCurrentText(french)
         projected = native_days(31, lambda bars: bars[0]["total"] == 5)
-        hover(1, "3 baseline · 2 introductions · 0 follow-ups · 5 total")
+        hover(1, "3 previously studied · 2 introductions · 0 follow-ups · 5 total")
         peak = projected["bars"][1]
         assert peak["total"] == 5 and max(label for _, label in projected["ticks"]) >= 5
         last = projected["bars"][-1]
@@ -1276,12 +1279,12 @@ class DesktopCheck:
         assert len(peak["stops"]) == 6 and peak["native"] == peak["stops"][0][1]
         assert [stop[0] for stop in peak["stops"]] == [0, .4, .4, .6, .6, 1]
         assert len({stop[1] for stop in peak["stops"]}) == 3
-        mixed = hover(2, "2 baseline · 1 introductions · 2 follow-ups · 5 total")
-        assert mixed.splitlines()[-1] == "Running total: 10"
+        mixed = hover(2, "2 previously studied · 1 introductions · 2 follow-ups · 5 total")
+        assert mixed.splitlines()[-1] == "Without new cards: 2 · Running total: 10"
         assert self.eval_web(web, """[...document.querySelectorAll(".tooltip")]
             .every(tooltip => getComputedStyle(tooltip).display === "none")""")
-        hover(3, "2 baseline · 0 introductions · 3 follow-ups · 5 total")
-        first_tail = hover(31, "3 baseline · 0 introductions · 3 follow-ups · 6 total")
+        hover(3, "2 previously studied · 0 introductions · 3 follow-ups · 5 total")
+        first_tail = hover(31, "3 previously studied · 0 introductions · 3 follow-ups · 6 total")
         assert first_tail.splitlines()[0] != today.splitlines()[0]
 
         assert self.eval_web(web, """(() => {
@@ -1306,7 +1309,7 @@ class DesktopCheck:
         assert ranges["3 months"].isChecked() and not ranges["1 month"].isChecked()
         assert long["bars"][31]["total"] == long["bars"][89]["total"] == 6
         assert long["documentStart"] == initial["documentStart"]
-        long_tail = hover(90, "3 baseline · 0 introductions · 3 follow-ups · 6 total")
+        long_tail = hover(90, "3 previously studied · 0 introductions · 3 follow-ups · 6 total")
         assert long_tail.splitlines()[0] != first_tail.splitlines()[0]
         width = web.width()
         dialog.resize(dialog.width() + 100, dialog.height() + 100)
@@ -1317,10 +1320,10 @@ class DesktopCheck:
         assert resized["legendVisible"] and resized["lastTickVisible"]
 
         for label, horizon, bucket_width, first_counts, last_counts, group_totals in (
-            ("6 months", 180, 2, "2.5 baseline · 1.5 introductions · 1 follow-ups · 5 total",
-             "2.5 baseline · 0 introductions · 3 follow-ups · 5.5 total", (10, 11)),
-            ("9 months", 270, 5, "2.2 baseline · 0.6 introductions · 2.2 follow-ups · 5 total",
-             "2.2 baseline · 0 introductions · 3 follow-ups · 5.2 total", (25, 26)),
+            ("6 months", 180, 2, "2.5 previously studied · 1.5 introductions · 1 follow-ups · 5 total",
+             "2.5 previously studied · 0 introductions · 3 follow-ups · 5.5 total", (10, 11)),
+            ("9 months", 270, 5, "2.2 previously studied · 0.6 introductions · 2.2 follow-ups · 5 total",
+             "2.2 previously studied · 0 introductions · 3 follow-ups · 5.2 total", (25, 26)),
         ):
             start = time.monotonic()
             ranges[label].click()
@@ -1370,7 +1373,7 @@ class DesktopCheck:
                 held.forEach(release => release());
             };
         })()""")
-        hover(90, "3 baseline · 0 introductions · 0 follow-ups · 3 total")
+        hover(90, "3 previously studied · 0 introductions · 0 follow-ups · 3 total")
         ranges["6 months"].click()
         wait_until(lambda: self.eval_web(web, 'Boolean(window.forecastFetches.length)'),
                    "the held native graph fetch")
@@ -1389,7 +1392,7 @@ class DesktopCheck:
         assert short["documentStart"] == initial["documentStart"]
         assert short["bars"][-1]["total"] == 6
         assert short["bars"][-1]["width"] > resized["bars"][-1]["width"]
-        last_detail = hover(31, "3 baseline · 0 introductions · 3 follow-ups · 6 total")
+        last_detail = hover(31, "3 previously studied · 0 introductions · 3 follow-ups · 6 total")
         assert last_detail.splitlines()[0] == first_tail.splitlines()[0]
 
         def check_ordinary_stats():
@@ -1423,14 +1426,14 @@ class DesktopCheck:
         self.dialog.refresh_forecast()
         wait_until(lambda: all_top_level.isEnabled() and sources.currentText() == "None",
                    "a refreshed all-deck forecast after deleting its remembered source")
-        assert all_top_level.isChecked() and not sources.isEnabled()
+        assert all_top_level.isChecked() and sources.isEnabled()
         all_top_level.click()
         assert sources.isEnabled() and sources.currentText() == "None"
         rate.setValue(7)
         dialog.close()
         reopened = self.open_forecast()
         assert self.forecast_control(reopened, QSpinBox, "Introductions per day").value() == 0
-        assert not self.forecast_control(reopened, QCheckBox, "All top-level decks").isChecked()
+        assert not self.forecast_control(reopened, QCheckBox, "Include other decks at saved rates").isChecked()
         assert self.forecast_ranges(reopened)["1 month"].isChecked()
 
         original = self.mw.pm.name
@@ -1455,7 +1458,7 @@ class DesktopCheck:
         sparse = {0: (4, 0, 0), 8: (8, 0, 0), 15: (0, 5, 0),
                   29: (0, 0, 10), 30: (3, 0, 0)}
 
-        def project(_inputs, horizon, _source, rate, **_kwargs):
+        def bars(horizon, rate):
             if rate == 1:
                 return tuple(sparse.get(day, (0, 0, 0)) for day in range(horizon))
             if rate in (3, 4):
@@ -1466,6 +1469,15 @@ class DesktopCheck:
             if rate == 6:
                 return tuple((int(day == 0), 0, 0) for day in range(horizon))
             return tuple((8 if rate == 2 and day >= 15 else 0, 0, 0) for day in range(horizon))
+
+        def project(_inputs, horizon, _source, rate, **_kwargs):
+            days = bars(horizon, rate)
+            zero_new = tuple(day[0] for day in days)
+            if rate == 1:
+                # Same fit as the sparse baseline fixture, but on different
+                # days from the scenario's previously studied series.
+                zero_new = tuple({0: 3, 8: 8, 15: 2, 30: 2}.get(i, 0) for i in range(horizon))
+            return forecast_dialog.ForecastSeries(days, zero_new)
 
         with patch.object(forecast_dialog, "project_view", project):
             dialog = self.open_forecast()
@@ -1517,7 +1529,7 @@ class DesktopCheck:
                            for label in dialog.findChildren(QLabel))
             assert state["hidden"] and len(state["fits"]) == 1
             check_values(state["fits"][0], (0, 0), state["centered"])
-            assert "Baseline and total trend (0.0)" in state["legend"], state["legend"]
+            assert "No-new and total trend (0.0)" in state["legend"], state["legend"]
             assert "Cards/day" in state["legend"] and "cards/day per week" in state["legend"]
 
             rate.setValue(1)
@@ -1529,7 +1541,7 @@ class DesktopCheck:
             )
             check_values(fits["baseline"], (453 / 496, 27 / 496), state["centered"])
             check_values(fits["total"], (273 / 496, 687 / 496), state["centered"])
-            assert "Baseline trend (-0.2)" in state["legend"] and "Total trend (+0.2)" in state["legend"]
+            assert "No-new trend (-0.2)" in state["legend"] and "Scenario total trend (+0.2)" in state["legend"]
 
             rate.setValue(2)
             state = trends()
@@ -1537,12 +1549,12 @@ class DesktopCheck:
             first, last = state["centered"]
             crossing = first + (last - first) * (52 / 360)
             check_values(state["fits"][0], (0, 308 / 31), (crossing, last))
-            assert "Baseline and total trend (+2.7)" in state["legend"]
+            assert "No-new and total trend (+2.7)" in state["legend"]
 
             rate.setValue(5)
             state = trends()
             assert len(state["fits"]) == 2
-            assert "Baseline trend (+7.0)" in state["legend"] and "Total trend (+7.0)" in state["legend"]
+            assert "No-new trend (+7.0)" in state["legend"] and "Scenario total trend (+7.0)" in state["legend"]
 
             self.forecast_ranges(dialog)["9 months"].click()
             rate.setValue(3)
@@ -1555,10 +1567,10 @@ class DesktopCheck:
                 assert abs(fit["x"][0] - state["centered"][0]) < .01
                 assert abs(fit["y"][0] - 10_000 * numerator / (270 * 271)) < .001, fit
                 assert abs(fit["y"][1]) < .001, fit
-                assert f"Baseline and total trend ({slope})" in state["legend"], state["legend"]
+                assert f"No-new and total trend ({slope})" in state["legend"], state["legend"]
                 assert "Cards/day · 5-day averages" in state["legend"] and "cards/day per week" in state["legend"]
             rate.setValue(6)
-            assert "Baseline and total trend (0.0)" in trends(5)["legend"]
+            assert "No-new and total trend (0.0)" in trends(5)["legend"]
             dialog.close()
 
     def forecast_loading(self):
@@ -1753,7 +1765,7 @@ class DesktopCheck:
             wait_until(lambda: "Enable FSRS in Anki’s Deck Options" in status.text(),
                        "FSRS-disabled forecast explanation")
             assert not self.forecast_control(chart, QComboBox, "Introduce new cards from").isEnabled()
-            assert not self.forecast_control(chart, QCheckBox, "All top-level decks").isEnabled()
+            assert not self.forecast_control(chart, QCheckBox, "Include other decks at saved rates").isEnabled()
             assert not self.forecast_control(chart, QSpinBox, "Introductions per day").isEnabled()
             assert not self.forecast_presented(chart.findChild(StatsWebView))
             rates = self.open_rates()

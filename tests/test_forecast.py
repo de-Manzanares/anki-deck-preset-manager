@@ -94,6 +94,106 @@ class ForecastTest(unittest.TestCase):
             for day in result.by_deck[deck]
         ]
 
+    def test_review_backlog_stays_due_until_a_limited_answer(self):
+        root = self.col._backend.get_deck(self.first)
+        root.normal.review_limit = 1
+        root.common.last_day_studied = self.today
+        root.common.review_studied = 1
+        self.col._backend.update_deck(root)
+        first = self._card(self.child, queue=QUEUE_TYPE_REV, due=self.today - 2,
+                           memory=(4, 5), last=NOW - DAY)
+        second = self._card(self.first, queue=QUEUE_TYPE_REV, due=self.today - 1,
+                            memory=(4, 5), last=NOW - DAY)
+        snapshot = self._capture()
+        seen = []
+
+        def answer(_scheduler, card, clock, at, _rating):
+            seen.append((card.card_id, clock.day_index(at)))
+            return card, clock.start_at(3)
+
+        with patch("anki_deck_preset_manager.forecast.next_review", side_effect=answer):
+            result = simulate_forecast(snapshot, 3, {})
+        self.assertEqual(seen, [(first, 1), (second, 2)])
+        self.assertEqual([day.existing.cards for day in result.by_deck[self.child]], [0, 1, 0])
+
+    def test_interday_uses_the_review_ceiling_and_intraday_bypasses_it(self):
+        root = self.col._backend.get_deck(self.first)
+        root.normal.review_limit = 1
+        self.col._backend.update_deck(root)
+        review = self._card(self.first, queue=QUEUE_TYPE_REV, due=self.today,
+                            memory=(4, 5), last=NOW - DAY)
+        interday = self._card(self.child, queue=QUEUE_TYPE_DAY_LEARN_RELEARN, due=self.today,
+                              memory=(4, 5), last=NOW - DAY, remaining=1)
+        intraday = self._card(self.first, queue=QUEUE_TYPE_LRN, due=NOW + 60,
+                              memory=(4, 5), last=NOW - DAY, remaining=1)
+        unseen = self._card(self.first)
+        for ignore_review_limit in (False, True):
+            self.col.set_config("newCardsIgnoreReviewLimit", ignore_review_limit)
+            seen = {}
+
+            def answer(_scheduler, card, clock, at, _rating):
+                seen[card.card_id] = clock.day_index(at)
+                return card, clock.start_at(3)
+
+            with patch("anki_deck_preset_manager.forecast.next_review", side_effect=answer):
+                simulate_forecast(self._capture(), 3, {self.first: 1})
+            self.assertEqual(seen, {interday: 0, intraday: 0, review: 1,
+                                    unseen: 0 if ignore_review_limit else 2})
+
+    def test_root_gather_priority_and_owning_bury_setting_across_roots(self):
+        from anki.consts import QUEUE_TYPE_MANUALLY_BURIED
+
+        config = self.col.decks.get_config(self.shared)
+        config["newGatherPriority"] = 1  # Lowest position across the selected hierarchy.
+        self.col.decks.update_config(config)
+        child_config = self.col.decks.get_config(self.other)
+        child_config["new"]["bury"] = True
+        self.col.decks.update_config(child_config)
+        sibling_note = self.col.new_note(self.col.models.by_name("Basic (and reversed card)"))
+        sibling_note.fields = ["A note with siblings", "Answer"]
+        self.col.add_note(sibling_note, self.child)
+        first, sibling = sibling_note.cards()
+        first.due = 1
+        sibling.due = 1
+        sibling.did = self.second
+        self.col.update_cards([first, sibling])
+        direct = self._card(self.first, queue=QUEUE_TYPE_NEW, due=20)
+        unrelated = self._card(self.second, queue=QUEUE_TYPE_NEW, due=5)
+        buried = self._card(self.second, queue=QUEUE_TYPE_MANUALLY_BURIED, due=0)
+        self.col.set_config("lastUnburied", self.today)
+        seen = {}
+
+        def answer(_scheduler, card, clock, at, _rating):
+            seen[card.card_id] = clock.day_index(at)
+            return card, clock.start_at(3)
+
+        with patch("anki_deck_preset_manager.forecast.next_review", side_effect=answer):
+            simulate_forecast(self._capture(), 3, {self.first: 1, self.second: 2})
+        self.assertEqual(seen, {first.id: 0, unrelated: 0, direct: 1, buried: 1, sibling.id: 1})
+
+    def test_projected_interday_introduction_displaces_existing_study(self):
+        from anki_deck_preset_manager.forecast_view import ForecastInputs, project_view
+        from anki_deck_preset_manager.inventory import read_inventory
+
+        root = self.col._backend.get_deck(self.first)
+        root.normal.review_limit = 1
+        self.col._backend.update_deck(root)
+        self._card(self.first, queue=QUEUE_TYPE_REV, due=self.today + 1,
+                   memory=(4, 5), last=NOW - DAY)
+        unseen = self._card(self.first)
+        snapshot = self._capture()
+        inputs = ForecastInputs(read_inventory(self.col), snapshot)
+
+        def answer(_scheduler, card, clock, at, _rating):
+            if card.card_id == unseen and clock.day_index(at) == 0:
+                return card, clock.start_at(1)
+            return card, clock.start_at(3)
+
+        with patch("anki_deck_preset_manager.forecast.next_review", side_effect=answer):
+            series = project_view(inputs, 3, self.first, 1)
+        self.assertEqual(series.days, ((0, 1, 0), (0, 0, 1), (1, 0, 0)))
+        self.assertEqual(series.zero_new, (0, 1, 0))
+
     def test_first_answers_preserve_queue_and_due_time_with_hard_horizon(self):
         overdue = self._card(self.first, queue=QUEUE_TYPE_REV, due=self.today - 2, memory=(4, 5), last=NOW - DAY)
         timed = self._card(self.first, queue=QUEUE_TYPE_LRN, due=NOW + 123, remaining=1, memory=(2, 3), last=NOW - DAY)
@@ -271,9 +371,9 @@ class ForecastTest(unittest.TestCase):
         self.assertEqual(snapshot.decks[self.child].unseen_card_ids, (descendant,))
 
         baseline = simulate_forecast(snapshot, 12, {}, seed=1)
-        forecast = simulate_forecast(snapshot, 12, {self.first: 3}, seed=1, pooled_decks=(self.first, self.child))
-        short = simulate_forecast(snapshot, 7, {self.first: 3}, seed=1, pooled_decks=(self.first, self.child))
-        self.assertEqual(forecast, simulate_forecast(snapshot, 12, {self.first: 3}, seed=1, pooled_decks=(self.first, self.child)))
+        forecast = simulate_forecast(snapshot, 12, {self.first: 3}, seed=1)
+        short = simulate_forecast(snapshot, 7, {self.first: 3}, seed=1)
+        self.assertEqual(forecast, simulate_forecast(snapshot, 12, {self.first: 3}, seed=1))
         for deck_id, days in baseline.by_deck.items():
             self.assertEqual([day.existing for day in days], [day.existing for day in forecast.by_deck[deck_id]])
             self.assertEqual(short.by_deck[deck_id], forecast.by_deck[deck_id][:7])
@@ -284,7 +384,7 @@ class ForecastTest(unittest.TestCase):
         self.assertEqual(sum(day.introductions.cards for day in forecast.by_deck[self.second]), 0)
         self.assertEqual(sum(day.introductions.cards for day in forecast.by_deck[self.first]), 2)
 
-    def test_unseen_stock_excludes_filtered_suspended_buried_and_reset_cards(self):
+    def test_unseen_stock_defers_buried_and_excludes_filtered_suspended_reset_cards(self):
         borrowed = self._card(self.second, queue=QUEUE_TYPE_REV, due=self.today)
         self._log(borrowed, 1, kind=0)
         filtered = self.col.decks.new_deck_legacy(filtered=True)
@@ -294,7 +394,8 @@ class ForecastTest(unittest.TestCase):
         self.col.sched.rebuild_filtered_deck(filtered_id)
         self.assertEqual(self.col.get_card(borrowed).odid, self.second)
         self._card(self.first, queue=QUEUE_TYPE_SUSPENDED, due=0)
-        self._card(self.first, queue=QUEUE_TYPE_SIBLING_BURIED, due=0)
+        buried = self._card(self.first, queue=QUEUE_TYPE_SIBLING_BURIED, due=0)
+        self.col.set_config("lastUnburied", self.today)
         reset = self._card(self.first)
         self._log(reset, 1)
         self._log(reset, 0, ease=0, kind=4, factor=0)
@@ -308,7 +409,12 @@ class ForecastTest(unittest.TestCase):
         self.assertEqual(self._collection_state(), before)
         self.assertNotIn(filtered_id, snapshot.decks)
         self.assertEqual(snapshot.decks[self.second].scheduled_cards, ())
-        self.assertEqual(snapshot.decks[self.first].unseen_card_ids, (unseen,))
+        self.assertEqual(snapshot.decks[self.first].unseen_card_ids, (buried, unseen))
+        self.assertEqual(snapshot.buried_new, {buried})
+        result = simulate_forecast(snapshot, 2, {self.first: 2})
+        self.assertEqual([day.introductions.cards for day in result.by_deck[self.first]], [1, 1])
+        self.col.set_config("lastUnburied", self.today - 1)
+        self.assertFalse(self._capture().buried_new)
         self.assertEqual(snapshot.decks[self.first].scheduled_cards, ())
 
     def test_older_saved_weights_are_converted_and_latest_preset_model_takes_precedence(self):

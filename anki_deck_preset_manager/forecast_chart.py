@@ -14,9 +14,11 @@ from aqt.webview import StatsWebView
 from google.protobuf.message import Message
 
 
+from .forecast_view import ForecastSeries
+
+
 TITLE = "Predicted Daily Load"
 RENDER_TIMEOUT_MS = 8000
-ChartDays = tuple[tuple[int, int, int], ...]
 # Pinned Future Due uses D3 ticks over [0, horizon] with a target of
 # min(70, horizon) bins. Both long ranges are exact multiples of their bins.
 FORECAST_RANGES = {
@@ -29,7 +31,7 @@ FORECAST_RANGES = {
 
 @dataclass(frozen=True)
 class _ChartData:
-    days: ChartDays
+    series: ForecastSeries
     first_date: date
 
 
@@ -43,7 +45,7 @@ def _initialize_messages(message: Message) -> None:
             _initialize_messages(child)
 
 
-def _trend_endpoints(days: ChartDays) -> tuple[tuple[float, float], tuple[float, float]]:
+def _trend_endpoints(days: tuple[tuple[int, int, int], ...], zero_new: tuple[int, ...]) -> tuple[tuple[float, float], tuple[float, float]]:
     # Center day indices on the middle of the range. Doubling keeps the
     # covariance terms integral for both odd and even study-day counts.
     span = len(days) - 1
@@ -56,10 +58,10 @@ def _trend_endpoints(days: ChartDays) -> tuple[tuple[float, float], tuple[float,
         offset = span * covariance / variance if variance else 0
         return mean - offset, mean + offset
 
-    return fit(tuple(counts[0] for counts in days)), fit(tuple(map(sum, days)))
+    return fit(zero_new), fit(tuple(map(sum, days)))
 
 
-def _graph_response(days: ChartDays, scale_anchor: int) -> str:
+def _graph_response(days: tuple[tuple[int, int, int], ...], scale_anchor: int) -> str:
     response = GraphsResponse()
     _initialize_messages(response)
     response.future_due.future_due.update({day: sum(counts) for day, counts in enumerate(days)})
@@ -100,8 +102,8 @@ class ForecastChart(StatsWebView):
                 "delete document.documentElement.dataset.forecastPresented; window.clearForecastDetail?.();"
             )
 
-    def set_days(self, request: int, days: ChartDays, first_date: date) -> None:
-        self._request = (request, _ChartData(days, first_date))
+    def set_days(self, request: int, series: ForecastSeries, first_date: date) -> None:
+        self._request = (request, _ChartData(series, first_date))
         self._render_requested()
 
     def _render_requested(self) -> None:
@@ -119,14 +121,15 @@ class ForecastChart(StatsWebView):
         self._generation += 1
         self._rendering = (request, data)
         self._ready_timeout.start(RENDER_TIMEOUT_MS)
-        trends = _trend_endpoints(data.days)
-        _, bucket_width = FORECAST_RANGES[len(data.days)]
+        trends = _trend_endpoints(data.series.days, data.series.zero_new)
+        _, bucket_width = FORECAST_RANGES[len(data.series.days)]
         scale_anchor = max(1, ceil(max(map(max, trends)) * bucket_width))
         payload = {
             "generation": self._generation,
-            "days": data.days,
+            "days": data.series.days,
+            "zeroNew": data.series.zero_new,
             "firstDate": data.first_date.isoformat(),
-            "graphs": _graph_response(data.days, scale_anchor),
+            "graphs": _graph_response(data.series.days, scale_anchor),
             "trends": trends,
             "bucketWidth": bucket_width,
             "scaleAnchor": scale_anchor,

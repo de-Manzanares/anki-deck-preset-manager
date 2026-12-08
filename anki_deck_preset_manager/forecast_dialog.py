@@ -16,8 +16,8 @@ from aqt.qt import (
 )
 
 from .forecast import FSRS_REQUIRED
-from .forecast_chart import FORECAST_RANGES, TITLE, ChartDays, ForecastChart
-from .forecast_view import ForecastInputs, project_view, read_forecast_inputs, top_level_decks
+from .forecast_chart import FORECAST_RANGES, TITLE, ForecastChart
+from .forecast_view import ForecastInputs, ForecastSeries, project_view, read_forecast_inputs, top_level_decks
 
 if TYPE_CHECKING:
     from anki.collection import Collection
@@ -49,13 +49,21 @@ class ForecastDialog(QDialog):
         self._source = QComboBox()
         self._source.setAccessibleName("Introduce new cards from")
         self._source.addItem("None")
-        self._all_top_level = QCheckBox("All top-level decks")
+        self._all_top_level = QCheckBox("Include other decks at saved rates")
         self._all_top_level.setAccessibleName(self._all_top_level.text())
+        self._all_top_level.setToolTip(
+            "Use saved new-card limits in the other top-level decks and their subdecks. "
+            "With None selected, use saved limits in every top-level deck."
+        )
         source_options = QHBoxLayout()
         source_options.addWidget(self._source, 1)
         source_options.addWidget(self._all_top_level)
         self._rate = QSpinBox()
         self._rate.setAccessibleName("Introductions per day")
+        self._rate.setToolTip(
+            "Maximum new cards per study day in the selected deck and its subdecks. "
+            "Today’s study, daily limits, and sibling burying can reduce introductions."
+        )
         self._rate.setRange(0, 2_147_483_647)
         self._length = QButtonGroup(self)
         length_options = QHBoxLayout()
@@ -90,7 +98,7 @@ class ForecastDialog(QDialog):
         layout.addLayout(footer)
         self.finished.connect(self._finish)
         self._source.currentIndexChanged.connect(self._queue_projection)
-        self._all_top_level.toggled.connect(self._all_top_level_changed)
+        self._all_top_level.toggled.connect(self._queue_projection)
         self._rate.valueChanged.connect(self._queue_projection)
         self._length.idToggled.connect(self._length_changed)
         self.refresh()
@@ -128,10 +136,6 @@ class ForecastDialog(QDialog):
     def _length_changed(self, _days: int, checked: bool) -> None:
         if checked:
             self._queue_projection()
-
-    def _all_top_level_changed(self, checked: bool) -> None:
-        self._source.setEnabled(self._all_top_level.isEnabled() and not checked)
-        self._queue_projection()
 
     def _work(self) -> None:
         if self._capturing or self._projecting is not None or not self._active():
@@ -186,7 +190,7 @@ class ForecastDialog(QDialog):
             for deck in top_level_decks(inputs.inventory):
                 self._source.addItem(deck.path, deck.id)
             self._source.setCurrentIndex(max(0, self._source.findData(selected)))
-        self._source.setEnabled(not self._all_top_level.isChecked())
+        self._source.setEnabled(True)
 
     def _project(self, inputs: ForecastInputs) -> None:
         request = self._request
@@ -196,12 +200,12 @@ class ForecastDialog(QDialog):
         horizon = self._length.checkedId()
         cancelled = self._projecting = Event()
 
-        def calculate(_col: Collection | None) -> ChartDays:
+        def calculate(_col: Collection | None) -> ForecastSeries:
             return project_view(
                 inputs, horizon, source, rate, all_top_level=all_top_level, cancelled=cancelled.is_set,
             )
 
-        def finished(days: ChartDays | None, error: Exception | None = None) -> None:
+        def finished(days: ForecastSeries | None, error: Exception | None = None) -> None:
             if not self._active():
                 return
             self._projecting = None
