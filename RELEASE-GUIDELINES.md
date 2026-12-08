@@ -77,7 +77,7 @@ files = {
     for name in (
         "__init__.py", "config.json", "dialog.py", "inventory.py", "removal.py",
         "rename.py", "forecast.py", "forecast_chart.py", "forecast_chart.js",
-        "forecast_dialog.py", "forecast_view.py", "forecast_rates.py", "rate_dialog.py",
+        "forecast_dialog.py", "forecast_view.py",
         "forecast_fsrs.py", "preset_updates.py", "review_history.py", "LICENSE", "NOTICE",
         "_fsrs/__init__.py", "_fsrs/card.py", "_fsrs/rating.py", "_fsrs/review_log.py",
         "_fsrs/scheduler.py", "_fsrs/state.py", "_fsrs/LICENSE",

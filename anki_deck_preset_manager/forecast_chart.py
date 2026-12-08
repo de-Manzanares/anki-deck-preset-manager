@@ -8,7 +8,7 @@ from math import ceil
 from pathlib import Path
 
 from anki.stats_pb2 import GraphPreferences, GraphsResponse
-from aqt.qt import QTimer, QWidget, QWebEngineScript, pyqtSignal
+from aqt.qt import QLabel, QResizeEvent, QTimer, QWidget, QWebEngineScript, pyqtSignal
 from aqt.utils import tr
 from aqt.webview import StatsWebView
 from google.protobuf.message import Message
@@ -20,12 +20,13 @@ from .forecast_view import ForecastSeries
 TITLE = "Predicted Daily Load"
 RENDER_TIMEOUT_MS = 8000
 # Pinned Future Due uses D3 ticks over [0, horizon] with a target of
-# min(70, horizon) bins. Both long ranges are exact multiples of their bins.
+# min(70, horizon) bins. The long ranges are exact multiples of their bins.
 FORECAST_RANGES = {
     31: ("1 month", 1),
     90: ("3 months", 1),
     180: ("6 months", 2),
     270: ("9 months", 5),
+    365: ("12 months", 5),
 }
 
 
@@ -85,6 +86,9 @@ class ForecastChart(StatsWebView):
         self._script: QWebEngineScript | None = None
         self._generation = 0
         self._page_started = False
+        self._keep_previous = False
+        self._has_presentation = False
+        self._reload_preview: QLabel | None = None
         # The dialog request can advance while the page is still drawing an older payload.
         self._request: tuple[int, _ChartData] | None = None
         self._rendering: tuple[int, _ChartData] | None = None
@@ -94,13 +98,15 @@ class ForecastChart(StatsWebView):
         self._ready_timeout.timeout.connect(self._not_ready)
         self.set_bridge_command(self._chart_command, self)
 
-    def defer(self) -> None:
+    def defer(self, *, keep_previous: bool = False) -> None:
         self._request = None
-        if self._page_started:
+        self._keep_previous = keep_previous
+        if not keep_previous:
+            self._has_presentation = False
+            self._remove_reload_preview()
+        if self._script is not None:
             # Keep the webview active so the mounted chart can redraw.
-            self.page().runJavaScript(
-                "delete document.documentElement.dataset.forecastPresented; window.clearForecastDetail?.();"
-            )
+            self.page().runJavaScript(f"window.deferForecast?.({dumps(keep_previous)});")
 
     def set_days(self, request: int, series: ForecastSeries, first_date: date) -> None:
         self._request = (request, _ChartData(series, first_date))
@@ -111,11 +117,16 @@ class ForecastChart(StatsWebView):
             return
         request, data = self._request
         if data == self._rendered:
+            reload_preview = self._reload_preview is not None
+
+            def presented(shown: bool) -> None:
+                if shown and not reload_preview:
+                    self._presented(request)
+
             self.page().runJavaScript(
-                f"if (document.documentElement.dataset.forecastReady === '{self._generation}') "
-                "document.documentElement.dataset.forecastPresented = '';"
+                f"window.presentForecast?.({self._generation}, {request if reload_preview else 'null'});",
+                presented,
             )
-            self.ready.emit(request)
             return
 
         self._generation += 1
@@ -140,6 +151,16 @@ class ForecastChart(StatsWebView):
             self.page().runJavaScript("window.updateForecast(" + dumps(payload) + ");")
             return
 
+        if self._keep_previous and self._has_presentation and self._reload_preview is None:
+            # A timed-out renderer needs a fresh document. Preserve the already
+            # frozen web preview through navigation and the next native render.
+            pixmap = self.grab()
+            self._reload_preview = QLabel(self)
+            self._reload_preview.setPixmap(pixmap)
+            self._reload_preview.setScaledContents(True)
+            self._reload_preview.setGeometry(self.rect())
+            self._reload_preview.show()
+            self._reload_preview.raise_()
         self._page_started = True
         prefs = GraphPreferences(browser_links_supported=False, future_due_show_backlog=False)
         payload["nativeTitle"] = tr.statistics_future_due_title()
@@ -169,6 +190,25 @@ class ForecastChart(StatsWebView):
             self._rendering = None
             self._render_requested()
             return
+        if self._request is not None and command == f"forecast-presented:{self._request[0]}":
+            self._presented(self._request[0])
+
+    def _presented(self, request: int) -> None:
+        if self._request is not None and self._request[0] == request:
+            self._has_presentation = True
+            self._remove_reload_preview()
+            self.ready.emit(request)
+
+    def _remove_reload_preview(self) -> None:
+        if self._reload_preview is not None:
+            self._reload_preview.hide()
+            self._reload_preview.deleteLater()
+            self._reload_preview = None
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if self._reload_preview is not None:
+            self._reload_preview.setGeometry(self.rect())
 
     def _not_ready(self) -> None:
         if self._rendering is None:
@@ -186,6 +226,7 @@ class ForecastChart(StatsWebView):
             self._render_requested()
 
     def cleanup(self) -> None:
+        self._remove_reload_preview()
         self._request = None
         self._rendering = None
         self._ready_timeout.stop()

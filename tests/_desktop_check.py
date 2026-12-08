@@ -1,6 +1,7 @@
 """Exercise the installed add-on in isolated Anki Desktop profiles."""
 
 from dataclasses import replace
+from datetime import datetime
 from math import ceil
 from pathlib import Path
 import shutil
@@ -1051,15 +1052,6 @@ class DesktopCheck:
             None,
         ), "Predicted Daily Load")
 
-    def open_rates(self):
-        self.open_inventory(count=len(self.mw.col.decks.all_config()))
-        tools = self.dialog.findChild(QMenuBar).actions()[1].menu()
-        next(action for action in tools.actions() if action.text() == "Edit New-Card Rates…").trigger()
-        return wait_until(lambda: next(
-            (window for window in self.mw.app.topLevelWidgets()
-             if window.isVisible() and window.windowTitle() == "Edit New-Card Rates"), None,
-        ), "the separate new-card rates editor")
-
     @staticmethod
     def forecast_ranges(dialog):
         return {button.text(): button for button in dialog.findChildren(QRadioButton)}
@@ -1075,6 +1067,7 @@ class DesktopCheck:
         })()""")
 
     def forecast_chart(self):
+        from anki_deck_preset_manager.forecast import read_study_day_clock
         from anki.cards_pb2 import FsrsMemoryState
         from anki.consts import CARD_TYPE_REV
 
@@ -1141,7 +1134,7 @@ class DesktopCheck:
         web = dialog.findChild(StatsWebView)
         assert web is not None, "The forecast should use the installed Stats webview."
         ranges = self.forecast_ranges(dialog)
-        assert list(ranges) == ["1 month", "3 months", "6 months", "9 months"]
+        assert list(ranges) == ["1 month", "3 months", "6 months", "9 months", "12 months"]
         assert len({button.y() for button in ranges.values()}) == 1
         assert ranges["1 month"].isChecked() and not ranges["3 months"].isChecked()
         assert not any(widget.accessibleName() == "Forecast study day"
@@ -1151,7 +1144,7 @@ class DesktopCheck:
         rate = self.forecast_control(dialog, QSpinBox, "Introductions per day")
         status = self.forecast_control(dialog, QLabel, "Predicted Daily Load status")
 
-        def hover(day, expected):
+        def hover(day, expected=None):
             self.eval_web(web, f"""(() => {{
                 const columns = document.querySelectorAll("[data-forecast-chart] g.hover-columns rect");
                 const column = [...columns].find(rect => rect.__data__[0].x0 === {day - 1});
@@ -1162,7 +1155,7 @@ class DesktopCheck:
                 }}));
             }})()""")
             detail = self.forecast_detail(web)
-            assert detail and detail.splitlines()[1] == expected, (day, detail)
+            assert detail and (expected is None or detail.splitlines()[1] == expected), (day, detail)
             return detail
 
         def graph():
@@ -1173,6 +1166,8 @@ class DesktopCheck:
                     path: location.pathname,
                     title: document.querySelector('[data-forecast-chart] h1').textContent.trim(),
                     documentStart: performance.timeOrigin,
+                    legend: [...document.querySelector(".forecast-legend").children]
+                        .filter(entry => entry.getClientRects().length).map(entry => entry.textContent),
                     legendVisible: document.querySelector(".forecast-legend")
                         .getBoundingClientRect().bottom <= window.innerHeight,
                     lastTickVisible: [...svg.querySelectorAll(".x-ticks .tick text")]
@@ -1241,6 +1236,7 @@ class DesktopCheck:
         assert "Filtered forecast source" not in choices
         assert all("::" not in choice for choice in choices)
         assert initial["legendVisible"] and initial["lastTickVisible"]
+        assert not any("cards/day" in entry.lower() or "-day averages" in entry for entry in initial["legend"])
         assert initial["bars"][30]["total"] == 3 and not any(bar["stops"] for bar in initial["bars"])
         today = hover(1, "3 previously studied · 0 introductions · 0 follow-ups · 3 total")
         assert today.startswith("Today · ") and "\n" in today
@@ -1335,6 +1331,9 @@ class DesktopCheck:
             assert grouped["bars"][0]["total"] == group_totals[0]
             assert grouped["bars"][-1]["total"] == group_totals[1]
             assert grouped["legendVisible"] and grouped["lastTickVisible"]
+            assert f"{bucket_width}-day averages" in grouped["legend"] and not any(
+                "cards/day" in entry.lower() for entry in grouped["legend"]
+            ), grouped["legend"]
             first_group = hover(1, f"{first_counts} per study day")
             last_group = hover(horizon - bucket_width + 1, f"{last_counts} per study day")
             assert first_group.startswith("Today · ") and "–" in last_group.splitlines()[0]
@@ -1345,11 +1344,33 @@ class DesktopCheck:
             assert previous and previous not in (last_group, first_group)
             assert keypress("ArrowRight") == last_group
 
+        ranges["12 months"].click()
+        year = native_days(365, bucket_width=5)
+        assert len(year["bars"]) == 73 and "5-day averages" in year["legend"]
+        assert not any("cards/day" in entry.lower() for entry in year["legend"])
+        study_start = datetime.fromtimestamp(read_study_day_clock(col).start_at(0)).date().isoformat()
+        first_dates, last_dates = self.eval_web(web, f"""(() => {{
+            const date = day => {{
+                const value = new Date("{study_start}T00:00:00Z");
+                value.setUTCDate(value.getUTCDate() + day);
+                return value;
+            }};
+            const format = new Intl.DateTimeFormat(undefined, {{
+                weekday: "short", month: "short", day: "numeric", timeZone: "UTC",
+            }});
+            return [[0, 4], [360, 364]].map(([first, last]) => format.formatRange(date(first), date(last)));
+        }})()""")
+        assert hover(1).splitlines()[0] == f"Today · {first_dates}"
+        year_end = hover(361)
+        assert year_end == keypress("End") and year_end.splitlines()[0] == last_dates
+        assert year_end.splitlines()[1].endswith("total per study day")
+        assert year_end.splitlines()[0] != last_group.splitlines()[0]
+
         width = web.width()
         dialog.resize(dialog.width() - 80, dialog.height() - 25)
         wait_until(lambda: web.width() < width, "grouped forecast resized")
         resized_grouped = native_days(
-            270, lambda bars: bars[0]["screenWidth"] < grouped["bars"][0]["screenWidth"] - .1,
+            365, lambda bars: bars[0]["screenWidth"] < year["bars"][0]["screenWidth"] - .1,
             bucket_width=5, resizing=True,
         )
         assert resized_grouped["legendVisible"] and resized_grouped["lastTickVisible"]
@@ -1530,7 +1551,10 @@ class DesktopCheck:
             assert state["hidden"] and len(state["fits"]) == 1
             check_values(state["fits"][0], (0, 0), state["centered"])
             assert "No-new and total trend (0.0)" in state["legend"], state["legend"]
-            assert "Cards/day" in state["legend"] and "cards/day per week" in state["legend"]
+            assert not any("cards/day" in entry.lower() for entry in state["legend"])
+            assert "cards per day per week" in self.eval_web(web, """
+                document.querySelector("[data-forecast-chart] svg").getAttribute("aria-label")
+            """)
 
             rate.setValue(1)
             state = trends()
@@ -1568,7 +1592,8 @@ class DesktopCheck:
                 assert abs(fit["y"][0] - 10_000 * numerator / (270 * 271)) < .001, fit
                 assert abs(fit["y"][1]) < .001, fit
                 assert f"No-new and total trend ({slope})" in state["legend"], state["legend"]
-                assert "Cards/day · 5-day averages" in state["legend"] and "cards/day per week" in state["legend"]
+                assert "5-day averages" in state["legend"]
+                assert not any("cards/day" in entry.lower() for entry in state["legend"])
             rate.setValue(6)
             assert "No-new and total trend (0.0)" in trends(5)["legend"]
             dialog.close()
@@ -1586,10 +1611,13 @@ class DesktopCheck:
         deliver_command = ForecastChart._chart_command
         acks = []
         failure = Event()
+        read_failure = Event()
 
         def hold_read(col):
             read_started.set()
             assert release_read.wait(8), "release the collection read"
+            if read_failure.is_set():
+                raise RuntimeError("test capture failure")
             return read_inputs(col)
 
         def hold_projection(*args, **kwargs):
@@ -1598,6 +1626,10 @@ class DesktopCheck:
             assert release_project.wait(8), "release the projection"
             if should_fail:
                 raise RuntimeError("test projection failure")
+            _, horizon, _, rate = args
+            if rate >= 3:
+                days = ((1, rate, 0),) * rate + ((1, 0, 0),) * (horizon - rate)
+                return forecast_dialog.ForecastSeries(days, (1,) * horizon)
             return project_view(*args, **kwargs)
 
         def hold_ack(chart, command):
@@ -1622,6 +1654,20 @@ class DesktopCheck:
                 def loading():
                     assert status.isVisible() and status.text().startswith("Loading")
                     assert not self.forecast_detail(web)
+
+                def pixels():
+                    bounds = web.geometry()
+                    return dialog.screen().grabWindow(
+                        int(dialog.winId()), bounds.x(), bounds.y(), bounds.width(), bounds.height(),
+                    ).toImage()
+
+                def inspect():
+                    self.eval_web(web, """(() => {
+                        const svg = document.querySelector("[data-forecast-chart] svg");
+                        svg.dispatchEvent(new KeyboardEvent("keydown", {key: "Home", bubbles: true}));
+                        svg.querySelector("g.hover-columns rect")
+                            .dispatchEvent(new PointerEvent("pointermove", {bubbles: true}));
+                    })()""")
 
                 loading()
                 wait_until(read_started.is_set, "the held collection read")
@@ -1648,6 +1694,80 @@ class DesktopCheck:
                 loading()
                 wait_until(present, "identical results")
                 assert not acks
+
+                rate.setValue(3)
+                chart, ack = wait_until(lambda: acks and acks.pop(0), "the initial rate fixture")
+                deliver_command(chart, ack)
+                wait_until(present, "the complete initial rate fixture")
+                QTest.qWait(150)
+                old_pixels = pixels()
+                inspect()
+                assert "3 introductions" in self.forecast_detail(web)
+                wait_until(lambda: pixels() != old_pixels, "the painted old tooltip")
+
+                project_started.clear()
+                release_project.clear()
+                rate.setValue(4)
+                wait_until(project_started.is_set, "the held rate-only projection")
+                loading()
+                inspect()
+                loading()
+                assert pixels() == old_pixels, "The old chart should still be painted during projection."
+                release_project.set()
+                chart, superseded_ack = wait_until(lambda: acks and acks.pop(0), "the superseded rate ACK")
+                loading()
+                assert pixels() == old_pixels, "A drawn result must wait for its current acknowledgment."
+
+                rate.setFocus()
+                rate.lineEdit().selectAll()
+                QTest.keyClicks(rate.lineEdit(), "5")
+                deliver_command(chart, superseded_ack)
+                QTest.qWait(250)
+                loading()
+                assert not acks and pixels() == old_pixels, "Typing must keep the old chart while the rate settles."
+                chart, ack = wait_until(lambda: acks and acks.pop(0), "the final rate ACK")
+                loading()
+                assert pixels() == old_pixels, "The superseded ACK must leave the complete preview in place."
+                deliver_command(chart, ack)
+                wait_until(present, "only the final rate should be presented")
+                wait_until(lambda: pixels() != old_pixels, "the final rate's painted chart")
+                final_pixels = pixels()
+                inspect()
+                assert "5 introductions" in self.forecast_detail(web)
+
+                rate.setValue(6)
+                chart, expired_ack = wait_until(lambda: acks and acks.pop(0), "the superseded render to expire")
+                rate.setValue(7)
+                chart._not_ready()
+                deliver_command(chart, expired_ack)
+                chart, ack = wait_until(lambda: acks and acks.pop(0), "the latest rate ACK after reload")
+                loading()
+                assert pixels() == final_pixels, "A renderer restart must keep the complete preview."
+                deliver_command(chart, ack)
+                wait_until(present, "the latest rate after renderer reload")
+                wait_until(lambda: pixels() != final_pixels, "the repainted chart after reload")
+                final_pixels = pixels()
+                inspect()
+                assert "7 introductions" in self.forecast_detail(web)
+
+                rate.setValue(8)
+                chart, interrupted_ack = wait_until(lambda: acks and acks.pop(0), "the interrupted rate ACK")
+                assert pixels() == final_pixels
+                ranges["1 month"].click()
+                deliver_command(chart, interrupted_ack)
+                chart, ack = wait_until(lambda: acks and acks.pop(0), "the changed range ACK")
+                loading()
+                assert not self.forecast_presented(web)
+                wait_until(lambda: pixels() != final_pixels, "a changed range must clear the rate-only preview")
+                deliver_command(chart, ack)
+                wait_until(present, "the changed range and final rate")
+                inspect()
+                assert "8 introductions" in self.forecast_detail(web)
+
+                ranges["3 months"].click()
+                chart, ack = wait_until(lambda: acks and acks.pop(0), "the restored test range ACK")
+                deliver_command(chart, ack)
+                wait_until(present, "the restored test range")
 
                 ranges["1 month"].click()
                 chart, expired_ack = wait_until(lambda: acks and acks.pop(0), "a render to expire")
@@ -1695,12 +1815,19 @@ class DesktopCheck:
                 chart, old_ack = wait_until(lambda: acks and acks.pop(0), "an ACK to deliver after close")
                 dialog.close()
                 deliver_command(chart, old_ack)
+                read_failure.set()
                 reopened = self.open_forecast()
-                chart, ack = wait_until(lambda: acks and acks.pop(0), "the reopened native ACK")
                 reopened_status = self.forecast_control(reopened, QLabel, "Predicted Daily Load status")
+                reopened_web = reopened.findChild(StatsWebView)
+                wait_until(lambda: "test capture failure" in reopened_status.text(), "the current capture error")
+                assert not self.forecast_presented(reopened_web)
+                read_failure.clear()
+                self.dialog.refresh_forecast()
+                chart, ack = wait_until(lambda: acks and acks.pop(0), "the reopened native ACK")
                 assert reopened_status.text().startswith("Loading")
                 deliver_command(chart, ack)
-                assert not reopened_status.text()
+                wait_until(lambda: not reopened_status.text() and self.forecast_presented(reopened_web),
+                           "the reopened forecast to present")
                 reopened.close()
         finally:
             release_read.set()
@@ -1712,6 +1839,16 @@ class DesktopCheck:
         self.mw.col.set_config("fsrs", True)
 
         col = self.mw.col
+        preset = col.decks.add_config("Forecast Refresh Test")
+        preset["new"]["perDay"] = 1
+        col.decks.update_config(preset)
+        deck_name = "Forecast Refresh"
+        did = add_deck(col, deck_name, preset["id"])
+        for index in range(4):
+            note = col.new_note(col.models.by_name("Basic"))
+            note["Front"] = f"Refresh fixture {index}"
+            col.add_note(note, did)
+
         prefs = col.get_preferences()
         original_rollover = prefs.scheduling.rollover
         reads = []
@@ -1726,35 +1863,139 @@ class DesktopCheck:
             dialog = self.open_forecast()
             status = self.forecast_control(dialog, QLabel, "Predicted Daily Load status")
             web = dialog.findChild(StatsWebView)
+            tools = self.dialog.findChild(QMenuBar).actions()[1].menu()
+            assert all(action.text() != "Edit New-Card Rates…" for action in tools.actions())
             wait_until(lambda: not status.text() and self.forecast_presented(web), "the first forecast")
             assert len(reads) == 1
-            rates = self.open_rates()
-            draft = self.forecast_control(rates, QComboBox, "Rate preview mode")
-            wait_until(draft.isEnabled, "rate controls")
-            draft.setCurrentText("Set This deck override")
-            decks = self.forecast_control(rates, QListWidget, "Rate preview decks")
-            decks.findItems("Languages::French", Qt.MatchFlag.MatchExactly)[0].setSelected(True)
-            review_button = next(button for button in rates.findChildren(QPushButton)
-                                 if button.text() == "Review rate change…")
-            wait_until(review_button.isEnabled, "rate review action")
-            review_button.click()
-            review_closed = []
-            review = next(child for child in rates.findChildren(QDialog) if child.isVisible())
-            review.finished.connect(review_closed.append)
+            saved_rates = self.forecast_control(dialog, QCheckBox, "Include other decks at saved rates")
+            saved_rates.click()
+            wait_until(lambda: not status.text() and self.forecast_presented(web), "the saved-rate forecast")
 
+            def first_day_introductions():
+                self.eval_web(web, """(() => {
+                    const first = document.querySelector("[data-forecast-chart] g.hover-columns rect");
+                    first.dispatchEvent(new PointerEvent("pointerleave", {bubbles: true}));
+                    first.dispatchEvent(new PointerEvent("pointermove", {bubbles: true}));
+                })()""")
+                return int(self.forecast_detail(web).splitlines()[1].split(" · ")[1].split()[0])
+
+            old_introductions = first_day_introductions()
+            data = col.decks.get_deck_configs_for_update(did)
+            config = next(entry.config for entry in data.all_config if entry.config.id == preset["id"])
+            config.config.new_per_day = 3
+            request = UpdateDeckConfigs(
+                target_deck_id=did, configs=[config], limits=data.current_deck.limits,
+                fsrs=data.fsrs, fsrs_health_check=data.fsrs_health_check,
+                card_state_customizer=data.card_state_customizer,
+                new_cards_ignore_review_limit=data.new_cards_ignore_review_limit,
+                apply_all_parent_limits=data.apply_all_parent_limits,
+            )
+            update_deck_configs(parent=self.mw, input=request).run_in_background()
+            wait_until(lambda: len(reads) > 1 and not status.text() and self.forecast_presented(web),
+                       "the forecast after a native new-card rate edit")
+            assert saved_rates.isChecked() and first_day_introductions() == old_introductions + 2
+
+            previous_reads = len(reads)
             prefs.scheduling.rollover = (original_rollover + 1) % 24
             set_preferences(parent=self.mw, preferences=prefs).run_in_background()
-            wait_until(lambda: len(reads) > 1 and draft.isEnabled() and not status.text() and self.forecast_presented(web),
-                       "the forecast and rates after the study cutoff changes")
+            wait_until(lambda: len(reads) > previous_reads and not status.text() and self.forecast_presented(web),
+                       "the forecast after the study cutoff changes")
             assert reads[-1] != reads[0] and reads[-1] == col.sched.day_cutoff, reads
-            assert review_closed, "A rate preview must be invalidated at the changed cutoff."
             self.dialog.close()
-            assert not rates.isVisible() and not dialog.isVisible()
+            assert not dialog.isVisible()
 
         prefs.scheduling.rollover = original_rollover
         restored = []
         set_preferences(parent=self.mw, preferences=prefs).success(restored.append).run_in_background()
         wait_until(lambda: restored, "restored study-day preferences")
+
+    def forecast_rate_input(self):
+        from anki_deck_preset_manager import forecast_dialog
+
+        self.mw.col.set_config("fsrs", True)
+        col = self.mw.col
+        preset = col.decks.add_config("Forecast Keyboard Test")
+        did = add_deck(col, "Forecast Keyboard", preset["id"])
+        for index in range(20):
+            note = col.new_note(col.models.by_name("Basic"))
+            note["Front"] = f"Keyboard fixture {index}"
+            col.add_note(note, did)
+
+        dialog = self.open_forecast()
+        web = dialog.findChild(StatsWebView)
+        status = self.forecast_control(dialog, QLabel, "Predicted Daily Load status")
+        rate = self.forecast_control(dialog, QSpinBox, "Introductions per day")
+        sources = self.forecast_control(dialog, QComboBox, "Introduce new cards from")
+        wait_until(sources.isEnabled, "the keyboard fixture's introduction sources")
+        sources.setCurrentText("Forecast Keyboard")
+        wait_until(lambda: not status.text() and self.forecast_presented(web), "the zero-rate result")
+        finished = []
+        dialog.finished.connect(finished.append)
+
+        rate.setFocus()
+        editor = rate.lineEdit()
+        starts = []
+        project_view = forecast_dialog.project_view
+
+        def record_rate(inputs, horizon, source, value, **kwargs):
+            starts.append((time.monotonic(), value))
+            return project_view(inputs, horizon, source, value, **kwargs)
+
+        def check_projected_introductions(number):
+            wait_until(lambda: not status.text() and self.forecast_presented(web), "the typed rate result")
+            self.eval_web(web, """
+                document.querySelector("[data-forecast-chart] g.hover-columns rect")
+                    .dispatchEvent(new PointerEvent("pointermove", {bubbles: true}))
+            """)
+            assert f"{number} introductions" in self.forecast_detail(web)
+
+        with patch.object(forecast_dialog, "project_view", record_rate):
+            editor.selectAll()
+            QTest.keyClick(editor, Qt.Key.Key_Backspace)
+            QTest.qWait(1100)
+            assert not starts and status.text() == "Enter a valid number of introductions."
+            QTest.keyClicks(editor, "1")
+            assert status.isVisible() and status.text().startswith("Loading")
+            QTest.qWait(650)
+            assert not starts and dialog.focusWidget() in (rate, editor), (starts, dialog.focusWidget())
+            QTest.keyClicks(editor, "5")
+            last_edit = time.monotonic()
+            QTest.qWait(600)
+            assert not starts and dialog.focusWidget() in (rate, editor), (starts, dialog.focusWidget())
+            assert status.isVisible() and status.text().startswith("Loading")
+            wait_until(lambda: starts, "a rate projection after the last keystroke")
+            assert len(starts) == 1 and starts[0][1] == 15 and starts[0][0] >= last_edit + 0.95, starts
+            check_projected_introductions(15)
+
+            for key, number in ((Qt.Key.Key_Return, 2), (Qt.Key.Key_Enter, 4)):
+                starts.clear()
+                editor.selectAll()
+                QTest.keyClicks(editor, str(number))
+                QTest.qWait(120)
+                assert not starts
+                pressed = time.monotonic()
+                QTest.keyClick(editor, key)
+                assert not finished and dialog.isVisible(), "Enter must keep the forecast open."
+                assert status.text().startswith("Loading") and rate.value() == number
+                wait_until(lambda: starts, "an immediate rate projection after Enter")
+                assert starts[0][1] == number and starts[0][0] < pressed + .8, starts
+                check_projected_introductions(number)
+                QTest.qWait(1050)
+                assert len(starts) == 1, "Enter must consume the pending typed edit."
+
+            starts.clear()
+            QTest.keyClick(editor, Qt.Key.Key_Up)
+            wait_until(lambda: starts, "a projection from the spin increment")
+            check_projected_introductions(5)
+
+        QTest.keyClick(editor, Qt.Key.Key_Escape)
+        assert finished
+        reopened = self.open_forecast()
+        assert self.forecast_control(reopened, QSpinBox, "Introductions per day").value() == 0
+        close = reopened.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Close)
+        close.click()
+        assert not reopened.isVisible()
+        self.dialog.close()
 
     def forecast_fsrs_disabled(self):
         col = self.mw.col
@@ -1768,138 +2009,10 @@ class DesktopCheck:
             assert not self.forecast_control(chart, QCheckBox, "Include other decks at saved rates").isEnabled()
             assert not self.forecast_control(chart, QSpinBox, "Introductions per day").isEnabled()
             assert not self.forecast_presented(chart.findChild(StatsWebView))
-            rates = self.open_rates()
-            mode = self.forecast_control(rates, QComboBox, "Rate preview mode")
-            wait_until(mode.isEnabled, "rate editor while FSRS is disabled")
-            mode.setCurrentText("Set This deck override")
-            decks = self.forecast_control(rates, QListWidget, "Rate preview decks")
-            decks.findItems("Languages::French", Qt.MatchFlag.MatchExactly)[0].setSelected(True)
-            review = next(button for button in rates.findChildren(QPushButton)
-                          if button.text() == "Review rate change…")
-            wait_until(review.isEnabled, "rate preview while FSRS is disabled")
-            review.click()
-            preview = next(child for child in rates.findChildren(QDialog) if child.isVisible())
-            assert preview.findChild(QTableWidget).rowCount() == 1
-            preview.reject()
-            rates.close()
             chart.close()
+            self.dialog.close()
         finally:
             col.set_config("fsrs", True)
-
-    def forecast_rates(self):
-        col = self.mw.col
-        shared = col.decks.add_config("Forecast Rate Test")
-        shared["new"]["perDay"] = 2
-        col.decks.update_config(shared)
-        french = "Forecast Rates"
-        vocabulary = "Forecast Rates::Vocabulary"
-        french_id = add_deck(col, french, shared["id"], newLimit=3,
-                             newLimitToday={"limit": 1, "today": col.sched.today})
-        vocabulary_id = add_deck(col, vocabulary, shared["id"])
-        for index in range(3):
-            note = col.new_note(col.models.by_name("Basic"))
-            note["Front"] = f"Rate fixture {index}"
-            col.add_note(note, vocabulary_id)
-
-        dialog = self.open_rates()
-        assert dialog.findChild(StatsWebView) is None
-        mode = self.forecast_control(dialog, QComboBox, "Rate preview mode")
-        rate = self.forecast_control(dialog, QSpinBox, "Proposed new cards per day")
-        review_button = next(button for button in dialog.findChildren(QPushButton)
-                             if button.text() == "Review rate change…")
-
-        def select(name, values):
-            listing = self.forecast_control(dialog, QListWidget, name)
-            for value in values:
-                listing.findItems(value, Qt.MatchFlag.MatchExactly)[0].setSelected(True)
-
-        def review(previous=None):
-            if previous is None:
-                wait_until(review_button.isEnabled, "the review-rate button")
-                review_button.click()
-            window = wait_until(
-                lambda: next((child for child in dialog.findChildren(QDialog)
-                              if child is not previous and child.isVisible()
-                              and child.windowTitle() == "Review New-Card Rates"), None),
-                "rate confirmation",
-            )
-            table = self.forecast_control(window, QTableWidget, "Affected deck rates")
-            rows = {
-                table.item(row, 0).text(): tuple(table.item(row, column).text() for column in range(1, 5))
-                for row in range(table.rowCount())
-            }
-            buttons = window.findChild(QDialogButtonBox)
-            cancel = buttons.button(QDialogButtonBox.StandardButton.Cancel)
-            apply = next(button for button in buttons.buttons() if button.text() == "Apply Rates")
-            return window, rows, cancel, apply
-
-        def shared_rate():
-            return col.decks.get_config(shared["id"])["new"]["perDay"]
-
-        def deck_rate(did):
-            return col.decks.get_legacy(did).get("newLimit")
-
-        wait_until(mode.isEnabled, "loaded forecast rate controls")
-        mode.setCurrentText("Edit shared preset rate")
-        select("Rate preview preset", ["Forecast Rate Test"])
-        assert rate.value() == 2
-        rate.setValue(1)
-        _, rows, cancel, _ = review()
-        assert rows == {
-            french: ("1 · Today only", "1 · Today only", "3 · This deck", "3 · This deck"),
-            vocabulary: ("2", "1", "2 · Preset", "1 · Preset"),
-        }
-        cancel.click()
-        assert shared_rate() == 2
-        _, _, _, apply = review()
-        apply.click()
-        wait_until(lambda: shared_rate() == 1 and mode.currentText() == "Choose a rate change"
-                   and mode.isEnabled(), "saved shared rate")
-        assert deck_rate(french_id) == 3 and deck_rate(vocabulary_id) is None
-        undo(parent=self.mw)
-        wait_until(lambda: shared_rate() == 2, "undone shared rate")
-
-        mode.setCurrentText("Set This deck override")
-        select("Rate preview decks", [vocabulary])
-        rate.setValue(4)
-        _, rows, _, apply = review()
-        assert set(rows) == {vocabulary}
-        apply.click()
-        wait_until(lambda: deck_rate(vocabulary_id) == 4 and mode.isEnabled(), "saved single override")
-        assert deck_rate(french_id) == 3
-        undo(parent=self.mw)
-        wait_until(lambda: deck_rate(vocabulary_id) is None and mode.isEnabled(), "undone single override")
-        self.forecast_control(dialog, QListWidget, "Rate preview decks").clearSelection()
-
-        mode.setCurrentText("Set This deck override")
-        select("Rate preview decks", [french, vocabulary])
-        rate.setValue(0)
-        _, rows, _, apply = review()
-        assert rows[vocabulary] == ("2", "0", "2 · Preset", "0 · This deck")
-        assert rows[french] == ("1 · Today only", "1 · Today only", "3 · This deck", "0 · This deck")
-        apply.click()
-        wait_until(lambda: deck_rate(french_id) == deck_rate(vocabulary_id) == 0
-                   and mode.currentText() == "Choose a rate change" and mode.isEnabled(), "saved zero overrides")
-
-        mode.setCurrentText("Clear This deck overrides")
-        select("Rate preview decks", [french, vocabulary])
-        preview, _, _, apply = review()
-        # Simulate an intervening native assignment before the editor receives a hook.
-        deck = col._backend.get_deck(vocabulary_id)
-        deck.normal.config_id = DEFAULT_DECK_CONF_ID
-        col._backend.update_deck(deck)
-        apply.click()
-        _, rows, _, apply = review(previous=preview)
-        assert deck_rate(french_id) == deck_rate(vocabulary_id) == 0
-        assert rows[vocabulary][-1] == "20 · Preset"
-        apply.click()
-        wait_until(lambda: deck_rate(french_id) is deck_rate(vocabulary_id) is None
-                   and mode.currentText() == "Choose a rate change" and mode.isEnabled(), "cleared overrides")
-        assert col.decks.get_legacy(french_id)["newLimitToday"]["limit"] == 1
-        assert col.decks.get_legacy(vocabulary_id)["conf"] == DEFAULT_DECK_CONF_ID
-        undo(parent=self.mw)
-        wait_until(lambda: deck_rate(french_id) == deck_rate(vocabulary_id) == 0, "one-step undo")
-        self.dialog.close()
 
     def profile(self):
         from anki_deck_preset_manager import dialog
@@ -2259,7 +2372,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
                 "default_layout", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "rollover", "rollover_timer", "deck_layout",
                 "external_operations", "operation_bursts", "forecast_chart", "forecast_trends",
-                "forecast_loading", "forecast_refresh", "forecast_fsrs_disabled", "forecast_rates",
+                "forecast_loading", "forecast_refresh", "forecast_rate_input", "forecast_fsrs_disabled",
                 "profile", "layout_persistence",
             ]:
                 getattr(desktop, name)()

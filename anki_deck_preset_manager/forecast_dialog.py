@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING
 from aqt.operations import QueryOp
 from aqt.qt import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
-    QLabel, QRadioButton, QSignalBlocker, QSpinBox, QTimer, Qt, QVBoxLayout, QWidget,
+    QKeyEvent, QLabel, QRadioButton, QSignalBlocker, QSpinBox, QTimer, Qt, QVBoxLayout, QWidget,
+    pyqtSignal,
 )
 
 from .forecast import FSRS_REQUIRED
@@ -22,6 +23,22 @@ from .forecast_view import ForecastInputs, ForecastSeries, project_view, read_fo
 if TYPE_CHECKING:
     from anki.collection import Collection
     from aqt.main import AnkiQt
+
+
+class _RateSpinBox(QSpinBox):
+    commit_requested = pyqtSignal()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        super().keyPressEvent(event)
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            # The spin box commits the text before allowing the dialog's Close
+            # button to handle the same key.
+            event.accept()
+            self.commit_requested.emit()
+
+    def stepBy(self, steps: int) -> None:
+        super().stepBy(steps)
+        self.commit_requested.emit()
 
 
 class ForecastDialog(QDialog):
@@ -38,6 +55,11 @@ class ForecastDialog(QDialog):
         self._capture_version = 0
         self._request = 0
         self._projecting: Event | None = None
+        self._rate_pending = False
+        self._rate_timer = QTimer(self)
+        self._rate_timer.setSingleShot(True)
+        self._rate_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._rate_timer.timeout.connect(self._apply_typed_rate)
         self._work_timer = QTimer(self)
         self._work_timer.setSingleShot(True)
         self._work_timer.timeout.connect(self._work)
@@ -58,13 +80,14 @@ class ForecastDialog(QDialog):
         source_options = QHBoxLayout()
         source_options.addWidget(self._source, 1)
         source_options.addWidget(self._all_top_level)
-        self._rate = QSpinBox()
+        self._rate = _RateSpinBox()
         self._rate.setAccessibleName("Introductions per day")
         self._rate.setToolTip(
             "Maximum new cards per study day in the selected deck and its subdecks. "
             "Today’s study, daily limits, and sibling burying can reduce introductions."
         )
         self._rate.setRange(0, 2_147_483_647)
+        self._rate.setKeyboardTracking(False)
         self._length = QButtonGroup(self)
         length_options = QHBoxLayout()
         for days, (label, _) in FORECAST_RANGES.items():
@@ -99,7 +122,10 @@ class ForecastDialog(QDialog):
         self.finished.connect(self._finish)
         self._source.currentIndexChanged.connect(self._queue_projection)
         self._all_top_level.toggled.connect(self._queue_projection)
-        self._rate.valueChanged.connect(self._queue_projection)
+        self._rate.lineEdit().textEdited.connect(self._rate_text_edited)
+        self._rate.editingFinished.connect(self._rate_editing_finished)
+        self._rate.commit_requested.connect(self._apply_typed_rate)
+        self._rate.valueChanged.connect(self._rate_changed)
         self._length.idToggled.connect(self._length_changed)
         self.refresh()
 
@@ -108,6 +134,7 @@ class ForecastDialog(QDialog):
 
     def _finish(self) -> None:
         self._closed.set()
+        self._rate_timer.stop()
         self._work_timer.stop()
         self._rollover.stop()
         self._chart.cleanup()
@@ -123,22 +150,60 @@ class ForecastDialog(QDialog):
         self._all_top_level.setEnabled(False)
         self._queue_projection()
 
-    def _queue_projection(self) -> None:
+    def _queue_projection(self, *, keep_previous: bool = False) -> None:
         if not self._active():
             return
+        if self._rate_pending and not keep_previous:
+            self._commit_typed_rate()
+        self._defer_projection(keep_previous)
+        self._work_timer.start(80)
+
+    def _defer_projection(self, keep_previous: bool) -> None:
         self._request += 1
         if self._projecting is not None:
             self._projecting.set()
-        self._chart.defer()
+        self._chart.defer(keep_previous=keep_previous)
         self._status.setText(f"Loading {TITLE}…")
-        self._work_timer.start(80)
+
+    def _rate_changed(self, _rate: int) -> None:
+        if not self._rate_pending:
+            self._queue_projection(keep_previous=True)
+
+    def _rate_text_edited(self, _text: str) -> None:
+        if not self._active():
+            return
+        if not self._rate_pending:
+            self._rate_pending = True
+            self._work_timer.stop()
+            self._defer_projection(keep_previous=True)
+        if self._rate.hasAcceptableInput():
+            self._status.setText(f"Loading {TITLE}…")
+            self._rate_timer.start(1000)
+        else:
+            self._status.setText("Enter a valid number of introductions.")
+            self._rate_timer.stop()
+
+    def _rate_editing_finished(self) -> None:
+        if not self._rate_timer.isActive():
+            self._apply_typed_rate()
+
+    def _commit_typed_rate(self) -> None:
+        self._rate_timer.stop()
+        self._rate.interpretText()
+        self._rate_pending = False
+
+    def _apply_typed_rate(self) -> None:
+        if self._rate_pending and self._active():
+            self._commit_typed_rate()
+            self._status.setText(f"Loading {TITLE}…")
+            self._work_timer.start(0)
 
     def _length_changed(self, _days: int, checked: bool) -> None:
         if checked:
             self._queue_projection()
 
     def _work(self) -> None:
-        if self._capturing or self._projecting is not None or not self._active():
+        if self._rate_pending or self._capturing or self._projecting is not None or not self._active():
             return
         if self._inputs is None:
             self._capture()

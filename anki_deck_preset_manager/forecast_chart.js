@@ -92,7 +92,12 @@
         const style = document.createElement("style");
         style.textContent = `
             body { margin: 0; overflow: hidden; }
-            .graphs-container { display: block !important; width: 100% !important; margin: 0 !important; }
+            .graphs-container {
+                display: block !important;
+                position: relative;
+                width: 100% !important;
+                margin: 0 !important;
+            }
             [hidden] { display: none !important; }
             [data-forecast-chart] {
                 display: flex !important;
@@ -101,6 +106,12 @@
                 max-width: none !important;
                 height: 100vh;
                 position: relative;
+            }
+            [data-forecast-preview] {
+                position: absolute;
+                inset: 0;
+                visibility: visible;
+                pointer-events: none;
             }
             [data-forecast-chart] .graph {
                 min-height: 0;
@@ -181,13 +192,11 @@
         }
         const baselineTrend = trendKey("baseline");
         const totalTrend = trendKey("total");
-        const trendUnits = document.createElement("span");
-        trendUnits.textContent = "cards/day per week";
-        const units = document.createElement("span");
-        legend.append(trendUnits, units);
+        const grouping = document.createElement("span");
+        legend.append(grouping);
         card.append(legend);
         card.dataset.forecastChart = "";
-        return [legend, baselineTrend, totalTrend, units];
+        return [legend, baselineTrend, totalTrend, grouping];
     }
 
     function setup() {
@@ -204,7 +213,7 @@
 
         mountObserver.disconnect();
         heading.textContent = title;
-        const [legend, baselineTrend, totalTrend, units] = onlyShowFutureDue(card, card.parentElement);
+        const [legend, baselineTrend, totalTrend, grouping] = onlyShowFutureDue(card, card.parentElement);
         const defs = document.createElementNS(svgNamespace, "defs");
         svg.prepend(defs);
         const trends = document.createElementNS(svgNamespace, "g");
@@ -249,7 +258,10 @@
             totalTrend.lastChild.textContent = `Scenario total trend (${weeklySlope(total)})`;
             baselineTrend.classList.toggle("forecast-trend-combined", coincide);
             totalTrend.hidden = coincide;
-            units.textContent = bucketWidth === 1 ? "Cards/day" : `Cards/day · ${bucketWidth}-day averages`;
+            grouping.hidden = bucketWidth === 1;
+            grouping.textContent = grouping.hidden ? "" : `${bucketWidth}-day averages`;
+            svg.setAttribute("aria-label", "Predicted Daily Load in cards per study day. "
+                + "Trend slopes are in cards per day per week. Use Left and Right arrow keys to inspect bars.");
         }
 
         function drawTrends(anchor, firstBar) {
@@ -417,7 +429,6 @@
             showDetail(day / bucketWidth);
         });
         svg.setAttribute("tabindex", "0");
-        svg.setAttribute("aria-label", "Predicted Daily Load. Use Left and Right arrow keys to inspect bars.");
         svg.addEventListener("focus", () => showDetail(pointedDay ?? 0));
         svg.addEventListener("blur", clearDetail);
         svg.addEventListener("keydown", event => {
@@ -427,7 +438,44 @@
             event.preventDefault();
             showDetail(Math.max(0, Math.min(current + offsets[event.key], buckets.length - 1)));
         });
-        window.clearForecastDetail = clearDetail;
+        let preview;
+        const page = document.documentElement.dataset;
+        window.deferForecast = keepPrevious => {
+            clearDetail();
+            if (keepPrevious && Object.hasOwn(page, "forecastPresented")) {
+                // Capture the settled DOM, including legend and gradients, so the
+                // native histogram can render independently behind the preview.
+                preview = card.cloneNode(true);
+                preview.dataset.forecastPreview = "";
+                preview.inert = true;
+                const copy = preview.querySelector("svg");
+                const { width, height } = svg.getBoundingClientRect();
+                if (!copy.hasAttribute("viewBox")) copy.setAttribute("viewBox", `0 0 ${width} ${height}`);
+                for (const gradient of copy.querySelectorAll("defs linearGradient[id]")) {
+                    gradient.id = `preview-${gradient.id}`;
+                }
+                for (const bar of copy.querySelectorAll("rect[data-forecast-gradient]")) {
+                    bar.style.fill = `url(#preview-${bar.dataset.forecastGradient})`;
+                }
+                card.after(preview);
+            } else if (!keepPrevious) {
+                preview?.remove();
+                preview = undefined;
+            }
+            delete page.forecastPresented;
+        };
+        window.presentForecast = (requestGeneration, confirmRequest) => {
+            if (Number(page.forecastReady) !== requestGeneration) return false;
+            preview?.remove();
+            preview = undefined;
+            page.forecastPresented = "";
+            if (confirmRequest !== null) {
+                // The Qt copy covers a full page reload. Let the new page
+                // paint before removing that copy.
+                requestAnimationFrame(() => requestAnimationFrame(() => bridge(`forecast-presented:${confirmRequest}`)));
+            }
+            return true;
+        };
         window.updateForecast = payload => {
             previousAnchor = hoverColumns.lastElementChild?.__data__?.[0];
             ({ days, zeroNew, firstDate, generation, graphs, trends: fits, bucketWidth, scaleAnchor } = payload);

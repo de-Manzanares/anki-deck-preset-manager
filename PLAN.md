@@ -121,20 +121,21 @@ The Desktop acceptance checks cover the following behavior.
    descendant limits, review capacity, and sibling burying. A zero rate
    prevents introductions in the selected root. Use the no-new baseline
    when neither the selected scenario nor the other decks introduce
-   cards. Verify the separate **Edit New-Card Rates…** workflow saves
-   preset rates and deck overrides, and the forecast leaves all settings
-   and review history intact.
+   cards. Check that a typed rate applies one second after the last edit,
+   or immediately with Enter while the forecast remains open. Verify that
+   changing a saved rate through Anki updates the forecast and that running
+   a forecast leaves settings and review history intact.
 
 3. **Forecast horizons.** Offer inline **1 month**, **3 months**,
-   **6 months**, and **9 months** radio choices for 31, 90, 180, and 270
-   study days. Default to **1 month**. Each range starts today according
-   to Anki's study-day boundary. Show one bar per day at 1 and 3 months,
+   **6 months**, **9 months**, and **12 months** radio choices for 31, 90,
+   180, 270, and 365 study days. Default to **1 month**. Each range starts
+   today according to Anki's study-day boundary. Show one bar per day at 1 and 3 months,
    two-day average bars at 6 months, and five-day average bars at
-   9 months. Hover or use the arrow keys to inspect each bar's dates and
-   workload. Use Anki's Future Due title to locate the native section
+   9 and 12 months. Hover or use the arrow keys to inspect each bar's dates
+   and workload. Use Anki's Future Due title to locate the native section
    and set the forecast heading independently.
 
-   Verify the first and last dates at all four horizons, including
+   Verify the first and last dates at all five horizons, including
    around rollover. Check that the average counts in grouped bars agree
    with the left axis and detail. Confirm the **Predicted Daily Load**
    heading after the first render and after changing the horizon. Open
@@ -149,7 +150,9 @@ The Desktop acceptance checks cover the following behavior.
    current request.
 
    Verify by delaying computation and then delaying the native chart
-   acknowledgement. The indicator stays visible through both waits.
+   acknowledgement. The indicator stays visible during typing and through
+   both waits. Keep the previous complete chart visible for a rate-only
+   edit and suspend its pointer and keyboard readouts.
    Complete requests out of order after changing the controls or switching
    profiles and verify that only the current request can update the chart
    or clear its loading state. Exercise repeat data, computation failure,
@@ -160,17 +163,18 @@ The Desktop acceptance checks cover the following behavior.
    introductions and follow-ups. Fit the
    original daily counts over the selected horizon, including zero days
    and days shown in grouped bars. Use the left cards-per-day axis. In the
-   legend, show each signed weekly slope to one decimal place in cards/day
-   per week. Show one line and slope when the fits coincide. Keep the native
-   cumulative plot and its right axis out of the forecast.
+   legend, show each signed weekly slope to one decimal place. The slope is
+   measured in cards per study day per week. Show one line and slope when
+   the fits coincide. Keep the native cumulative plot and its right axis out
+   of the forecast.
 
    Verify sparse, coinciding, and zero-count fits, and check that equal slopes
    with distinct intercepts still have two labels. Check that the lines
    follow the day's position on the horizontal axis, stay visible above the
    tallest bar when the fit extends higher, and clip at zero. Verify that
    slope values use the original fits when drawing clips a line or groups
-   the bars. Hold the current chart acknowledgement and confirm the previous
-   fit stays hidden while loading and after a render error.
+   the bars. Hold the current chart acknowledgement and confirm the
+   previous fit stays visible during a rate-only update.
 
 ### Planned follow-ups
 
@@ -181,8 +185,8 @@ The Desktop acceptance checks cover the following behavior.
    that is possible today, on later days, or both. Only the shared preset
    new-card rates are written. Deck overrides, Today-only limits, review
    rates, and deck assignments stay in place, so this action can leave
-   some decks able to introduce new cards. Reuse the guarded rate-save and
-   preset-update paths. If relevant presets, deck assignments, or limits
+   some decks able to introduce new cards. Reuse the shared preset-update
+   path. If relevant presets, deck assignments, or limits
    change or the study day rolls over after the preview, show a fresh
    preview and require confirmation again. Group a successful batch in
    one native Undo step. After saving, invalidate the affected cache entries

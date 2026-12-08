@@ -203,21 +203,3 @@ class ForecastViewTest(TestCase):
             self.col.add_note(note, deck)
         inputs = read_forecast_inputs(self.col)
         self.assertEqual(project_view(inputs, 1, None, 20, all_top_level=True).days, ((0, 6, 0),))
-
-    def test_rate_preview_preserves_effective_today_and_ongoing_rates(self):
-        from anki_deck_preset_manager.forecast_view import RateEdit, preview_rates
-        from anki_deck_preset_manager.inventory import read_inventory
-
-        inventory = read_inventory(self.col)
-        edit = RateEdit("preset", frozenset({self.shared}), 1)
-        preview = preview_rates(inventory, edit)
-        self.assertEqual([row.deck.id for row in preview.rows], [self.parent, self.sibling])
-        self.assertEqual(
-            [(row.proposed.preset, row.current.today, row.proposed.today, row.proposed.this_deck)
-             for row in preview.rows],
-            [(1, None, None, None), (1, 1, 1, 0)],
-        )
-        clear = preview_rates(inventory, RateEdit("clear", frozenset({self.sibling})))
-        self.assertIsNone(clear.rows[0].proposed.this_deck)
-        zero = preview_rates(inventory, RateEdit("deck", frozenset({self.parent}), 0))
-        self.assertEqual(zero.rows[0].proposed.this_deck, 0)

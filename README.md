@@ -146,10 +146,10 @@ assignments.
 ## Predicted Daily Load
 
 The development checkout includes **Tools → Predicted Daily Load…** in the
-manager. Use the **1 month**, **3 months**, **6 months**, and **9 months**
-radio buttons to show 31, 90, 180, or 270 study days, including today.
-The chart defaults to **1 month**. Enable FSRS in Anki’s Deck Options to use the chart. You can
-edit new-card rates with either scheduler.
+manager. Use the **1 month**, **3 months**, **6 months**, **9 months**, or
+**12 months** radio button to show 31, 90, 180, 270, or 365 study days,
+including today. The chart defaults to **1 month**. Enable FSRS in Anki’s
+Deck Options to use the chart.
 [Copy the add-on folder](#copy-the-add-on-folder)
 
 The chart uses Anki’s Future Due bars to show distinct cards per day
@@ -157,16 +157,16 @@ across ordinary decks. Each bar shows previously studied cards, first
 introductions, and follow-ups studied under the selected scenario. Due
 cards that exceed a daily limit or are buried wait for another study
 day. Bars represent one study day at 1 and 3 months, two at 6 months,
-and five at 9 months. Grouped bars show daily averages. Hover over a bar
-for dates and counts, or focus the chart and use the arrow keys.
+and five at 9 and 12 months. Grouped bars show daily averages. Hover over a
+bar for dates and counts, or focus the chart and use the arrow keys.
 
 The **No-new trend** fits a separate projection with zero introductions.
 The **Scenario total trend** fits the total height of the bars. Both use
-every study day, including zero-count days. The legend shows slopes in
-cards/day per week. The tooltip also shows the projected workload
-without new cards for that date or group of dates. The no-new projection
-can differ from the previously studied segment when introductions and
-their follow-ups change which cards fit in the scenario.
+every study day, including zero-count days. Each slope in the legend measures
+the weekly change in cards per study day. The tooltip also shows the
+projected workload without new cards for that date or group of dates. The
+no-new projection can differ from the previously studied segment when
+introductions and their follow-ups change which cards fit in the scenario.
 
 Choose a top-level deck under **Introduce new cards from** and set
 **Introductions per day** to give that deck and its ordinary subdecks a
@@ -177,7 +177,11 @@ from the other top-level decks and their subdecks at their saved rates.
 With **None** selected, the checkbox includes every ordinary top-level
 deck at its saved rates. The chart still projects scheduled study across
 all ordinary decks when the box is off. The box starts unchecked and the
-rate starts at zero each time the chart opens.
+rate starts at zero each time the chart opens. A typed rate applies one
+second after the last edit, or immediately when you press Enter. During a
+rate-only update, the previous chart stays visible with a loading message
+until the new chart is ready. Use Anki’s Deck Options to change saved
+new-card rates.
 
 The forecast assumes one study session per top-level deck per day in
 Anki’s deck order and uses Py-FSRS with
@@ -187,20 +191,6 @@ uses projected intervals without Anki’s fuzz or load balancing and can
 vary with study order, timing, and recall. Cards without usable memory data
 contribute their first eligible answer only. Forecasting leaves saved
 rates, card scheduling, and review history intact.
-
-## Edit new-card rates
-
-In the manager, choose **Tools → Edit New-Card Rates…** to change a shared
-preset rate, set a **This deck** override for one or more decks, or clear
-overrides so those decks inherit their presets. **Review rate change…**
-shows each affected deck’s current and proposed rates, including any active
-**Today only** setting. Select **Apply Rates** to save. If the rates or
-assignments changed, check the latest preview before confirming again.
-
-Each successful save is one step in Anki’s **Undo**. Canceling a review leaves
-your saved rates alone. If an unexpected native write error interrupts a
-batch, the rates roll back. Anki may show an inert step for the failed
-attempt or clear earlier **Undo** and **Redo** history.
 
 ## Development
 
