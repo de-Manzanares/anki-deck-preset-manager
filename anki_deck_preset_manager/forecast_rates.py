@@ -3,6 +3,7 @@
 from anki.collection import Collection, OpChanges
 from anki.decks import DeckConfigId
 
+from .forecast import read_study_day_clock
 from .forecast_view import RatePreview, preview_rates
 from .inventory import read_inventory
 from .preset_updates import preset_for_update, save_presets
@@ -16,7 +17,8 @@ class StaleRatePreview(Exception):
 def save_rates(col: Collection, confirmed: RatePreview) -> OpChanges:
     edit = confirmed.edit
     try:
-        current = preview_rates(read_inventory(col), edit)
+        clock = read_study_day_clock(col)
+        current = preview_rates(read_inventory(col, timing=(clock.today, clock.next_rollover)), edit)
     except ValueError as error:
         raise StaleRatePreview(None) from error
     if current != confirmed:

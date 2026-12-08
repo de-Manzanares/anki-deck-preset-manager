@@ -116,9 +116,10 @@ def _configured_timezone(col: Collection, key: str) -> timezone | None:
     return None
 
 
-def _read_clock(col: Collection, now: int) -> StudyDayClock:
+def read_study_day_clock(col: Collection, *, now: int | None = None) -> StudyDayClock:
     # The native scheduler timing call may initialize rollover or write the
     # local offset. Read its inputs instead, following Anki 26.09.5 timing.rs.
+    now = int(time()) if now is None else now
     local_now = datetime.fromtimestamp(now).astimezone()
     if col.server:
         local_now = local_now.astimezone(_configured_timezone(col, "localOffset") or timezone.utc)
@@ -147,7 +148,7 @@ def capture_forecast_snapshot(col: Collection, *, now: int | None = None) -> For
     Call as one serialized collection operation. When reopening a historical
     backup for a backtest, pass the Unix timestamp of its actual cutoff as now.
     """
-    clock = _read_clock(col, int(time()) if now is None else now)
+    clock = read_study_day_clock(col, now=now)
     assignments = {
         DeckId(deck["id"]): DeckConfigId(deck["conf"])
         for deck in col.decks.all() if not deck["dyn"]

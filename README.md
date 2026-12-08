@@ -159,7 +159,7 @@ value from 1 to 60 days.
   **No new cards** for the baseline. The chart counts introductions and
   follow-ups from source decks in the workload selection.
 
-Each bar counts distinct cards that day. The bottom segment shows the
+Anki’s Future Due chart shows distinct cards per study day. The bottom segment shows the
 projected workload from previously studied cards. The top segments show
 new introductions and the later follow-ups from those cards. Hover over
 a bar or use the **Study day** field to see the date, counts, and total.
@@ -173,6 +173,9 @@ Change **New-card rates for this forecast** to preview a shared preset rate,
 set a **This deck** override for chosen decks, or clear overrides to inherit
 the preset. **Review rate change…** shows current and proposed daily rates
 for each affected deck, including any active **Today only** setting.
+**Apply Rates** saves the chosen preset or deck overrides and refreshes the
+chart. If the rates or assignments changed, check the latest preview before
+confirming again. Each confirmed save is one step in Anki’s **Undo**.
 
 ## Development
 

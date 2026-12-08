@@ -144,8 +144,9 @@ changes in memory.
   override for selected decks, or clearing overrides. Use an active Today only
   value on the first forecast day and the ongoing rate on later days.
 
-Use the projected workload with zero introductions as the base of each day's
-bar. Build that baseline by simulating forward from the current due dates.
+Use Anki Desktop's bundled Future Due renderer inside the forecast window
+with the day's total distinct cards as the native bar height. Use the
+projected workload with zero introductions in the native bar color. Build that baseline by simulating forward from the current due dates.
 Stack colored tips for workload from the selected introductions and show
 first introductions and follow-ups separately in the day detail. Use the
 same simulated workload for previously studied cards in the base and the

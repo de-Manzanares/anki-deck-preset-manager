@@ -119,6 +119,20 @@ class ForecastRateTest(TestCase):
         self.assertEqual(self.col._backend.get_deck_config(self.example.language).config.new_per_day, 23)
         self.assertEqual(self.col.undo_status(), undo)
 
+    def test_stale_recheck_does_not_initialize_collection_timing(self):
+        from anki_deck_preset_manager.forecast_rates import StaleRatePreview, save_rates
+
+        preview = self.preview("deck", {self.example.french}, 0)
+        self.col.decks.rename(self.example.french, "Renamed")
+        self.col.remove_config("rollover")
+        self.col.remove_config("localOffset")
+        self.col.close()
+        self.col.reopen()
+        settings = self.col.all_config()
+        with self.assertRaises(StaleRatePreview):
+            save_rates(self.col, preview)
+        self.assertEqual(self.col.all_config(), settings)
+
     def test_second_native_deck_failure_rolls_back_first_update(self):
         from anki_deck_preset_manager.forecast_rates import save_rates
 

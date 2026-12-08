@@ -9,21 +9,23 @@ from threading import Event
 from time import time
 from typing import TYPE_CHECKING
 
-from aqt.operations import QueryOp
+from aqt.operations import CollectionOp, QueryOp
 from aqt.qt import (
-    QAbstractItemView, QBrush, QColor, QComboBox, QDialog, QDialogButtonBox,
+    QAbstractItemView, QComboBox, QDialog, QDialogButtonBox,
     QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QListWidget, QListWidgetItem,
-    QPainter, QPalette, QPointF, QPushButton, QRectF, QSignalBlocker, QSizePolicy, QSpinBox, QTableWidget, QTableWidgetItem,
+    QPushButton, QSignalBlocker, QSizePolicy, QSpinBox, QTableWidget, QTableWidgetItem,
     QTimer, Qt, QVBoxLayout, QWidget, pyqtSignal,
 )
 
+from .forecast_chart import ForecastChart
+from .forecast_rates import StaleRatePreview, save_rates
 from .forecast_view import (
     ForecastInputs, RateEdit, RatePreview, Scope, ongoing_rate, preview_rates,
     project_view, read_forecast_inputs,
 )
 
 if TYPE_CHECKING:
-    from anki.collection import Collection
+    from anki.collection import Collection, OpChanges
     from aqt.main import AnkiQt
     from .inventory import Inventory, Limit
 
@@ -157,6 +159,10 @@ class _DraftRates(QGroupBox):
         _refill(self._presets, presets)
         _refill(self._decks, decks)
 
+    def reset(self) -> None:
+        with QSignalBlocker(self):
+            self._mode.setCurrentIndex(0)
+
     def edit(self) -> RateEdit | None:
         kind = self._mode.currentData()
         if kind is None:
@@ -179,6 +185,7 @@ def _ongoing_text(limit: Limit) -> str:
 class RateReview(QDialog):
     def __init__(self, parent: QWidget, preview: RatePreview, notice: str = "") -> None:
         super().__init__(parent)
+        self.preview = preview
         self.setWindowTitle("Review New-Card Rates")
         self.resize(810, 330)
         layout = QVBoxLayout(self)
@@ -212,84 +219,13 @@ class RateReview(QDialog):
         layout.addWidget(table, 1)
         if not preview.rows:
             layout.addWidget(QLabel("No ordinary decks use this preset."))
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        apply = buttons.addButton("Apply Rates", QDialogButtonBox.ButtonRole.AcceptRole)
+        apply.setEnabled(preview.changes_rates)
+        apply.setAutoDefault(False)
+        buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-
-
-class _WorkloadChart(QWidget):
-    day_pointed = pyqtSignal(int)
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.setAccessibleName("Stacked forecast of distinct cards by study day")
-        self.setMouseTracking(True)
-        self.setMinimumHeight(235)
-        self.days: tuple[tuple[int, int, int], ...] = ()
-        self.day = 1
-
-    def _plot(self) -> QRectF:
-        metrics = self.fontMetrics()
-        largest = max((sum(day) for day in self.days), default=0)
-        margin = metrics.horizontalAdvance(str(largest)) + 16
-        return QRectF(margin, 27, max(1, self.width() - margin - 12), self.height() - 54)
-
-    def paintEvent(self, event) -> None:
-        with QPainter(self) as painter:
-            palette = self.palette()
-            ink = palette.color(QPalette.ColorRole.WindowText)
-            painter.setPen(ink)
-            painter.drawText(0, 16, "Distinct cards")
-            if not self.days:
-                return
-            plot = self._plot()
-            maximum = max(1, max(map(sum, self.days)))
-            tick = max(1, ceil(maximum / 4))
-            top = tick * ceil(maximum / tick)
-            width = plot.width() / len(self.days)
-            scale = plot.height() / top
-            painter.fillRect(
-                QRectF(plot.left() + (self.day - 1) * width, plot.top(), width, plot.height()),
-                palette.color(QPalette.ColorRole.AlternateBase),
-            )
-            for value in range(0, top + 1, tick):
-                y = plot.bottom() - value * scale
-                painter.setPen(palette.color(QPalette.ColorRole.Mid))
-                painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y))
-                painter.setPen(ink)
-                painter.drawText(QRectF(0, y - 10, plot.left() - 6, 20),
-                                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                                 str(value))
-            dark = palette.color(QPalette.ColorRole.Window).lightness() < 128
-            colors = ("#8d99a6", "#63b8fb", "#f4a64f") if dark else ("#697582", "#2875b9", "#b85b13")
-            brushes = (
-                QBrush(QColor(colors[0])),
-                QBrush(QColor(colors[1]), Qt.BrushStyle.Dense1Pattern),
-                QBrush(QColor(colors[2]), Qt.BrushStyle.Dense3Pattern),
-            )
-            label_every = max(1, ceil(38 / width))
-            for index, counts in enumerate(self.days):
-                x = plot.left() + index * width
-                y = plot.bottom()
-                for count, brush in zip(counts, brushes):
-                    if count:
-                        height = count * scale
-                        y -= height
-                        painter.fillRect(QRectF(x + width * .12, y, width * .76, height), brush)
-                if index % label_every == 0:
-                    painter.drawText(QRectF(x + width / 2 - 18, plot.bottom(), 36, 23),
-                                     Qt.AlignmentFlag.AlignCenter, str(index + 1))
-            x = 120
-            for name, brush in zip(("Baseline", "Introductions", "Follow-ups"), brushes):
-                painter.fillRect(QRectF(x, 6, 13, 10), brush)
-                painter.drawText(x + 18, 16, name)
-                x += 36 + self.fontMetrics().horizontalAdvance(name)
-
-    def mouseMoveEvent(self, event) -> None:
-        plot = self._plot()
-        if self.days and plot.contains(event.position()):
-            day = int((event.position().x() - plot.left()) * len(self.days) / plot.width()) + 1
-            self.day_pointed.emit(min(day, len(self.days)))
 
 
 class ForecastDialog(QDialog):
@@ -307,6 +243,8 @@ class ForecastDialog(QDialog):
         self._projecting: Event | None = None
         self._preview: RatePreview | None = None
         self._review: RateReview | None = None
+        self._saving = False
+        self._days: tuple[tuple[int, int, int], ...] = ()
         self._work_timer = QTimer(self)
         self._work_timer.setSingleShot(True)
         self._work_timer.timeout.connect(self._work)
@@ -327,10 +265,16 @@ class ForecastDialog(QDialog):
         self._status = QLabel()
         self._status.setTextFormat(Qt.TextFormat.PlainText)
         self._status.setWordWrap(True)
+        self._rate_feedback = QLabel()
+        self._rate_feedback.setAccessibleName("Forecast save status")
+        self._rate_feedback.setTextFormat(Qt.TextFormat.PlainText)
+        self._rate_feedback.setWordWrap(True)
         self._review_button = QPushButton("Review rate change…")
         self._review_button.clicked.connect(self._show_review)
 
-        self._chart = _WorkloadChart()
+        self._chart = ForecastChart(self)
+        self._chart.close_requested.connect(self.reject)
+        self._chart.failed.connect(self._show_chart_error)
         self._day = QSpinBox()
         self._day.setAccessibleName("Forecast study day")
         self._day.setRange(1, 1)
@@ -361,6 +305,7 @@ class ForecastDialog(QDialog):
         layout.addLayout(length)
         layout.addWidget(self._chart, 1)
         layout.addLayout(detail)
+        layout.addWidget(self._rate_feedback)
         layout.addLayout(footer)
         self.finished.connect(self._finish)
         self._view.changed.connect(self._queue_projection)
@@ -376,6 +321,7 @@ class ForecastDialog(QDialog):
         self._closed.set()
         self._work_timer.stop()
         self._rollover.stop()
+        self._chart.cleanup()
         if self._projecting is not None:
             self._projecting.set()
         if self._review is not None:
@@ -386,6 +332,7 @@ class ForecastDialog(QDialog):
             return
         if self._review is not None:
             self._review.reject()
+            self._rate_feedback.setText("The collection changed. Review the rates again.")
         self._capture_version += 1
         self._inputs = None
         self._controls_enabled(False)
@@ -406,7 +353,7 @@ class ForecastDialog(QDialog):
         self._work_timer.start(80)
 
     def _work(self) -> None:
-        if self._capturing or self._projecting is not None or not self._active():
+        if self._capturing or self._projecting is not None or self._saving or not self._active():
             return
         if self._inputs is None:
             self._capture()
@@ -438,7 +385,7 @@ class ForecastDialog(QDialog):
             self._view.populate(presets, decks)
             self._source.populate(presets, decks)
             self._draft.populate(inputs.inventory, presets, decks)
-            self._controls_enabled(True)
+            self._controls_enabled(not self._saving)
             self._rollover.start(max(100, ceil((inputs.inventory.day_cutoff - time()) * 1000)))
             self._work_timer.start(0)
 
@@ -468,7 +415,8 @@ class ForecastDialog(QDialog):
             if days is None:
                 self._show_error(error)
                 return
-            self._chart.days = days
+            self._days = days
+            self._chart.set_days(days)
             self._day.setEnabled(True)
             self._day.setMaximum(horizon)
             self._show_day(self._day.value())
@@ -484,35 +432,82 @@ class ForecastDialog(QDialog):
         ).run_in_background()
 
     def _show_day(self, day: int) -> None:
-        self._chart.day = day
-        self._chart.update()
-        if self._inputs is None or day > len(self._chart.days):
+        if self._inputs is None or day > len(self._days):
             return
         start = datetime.fromtimestamp(self._inputs.snapshot.clock.start_at(0)).date()
         date = (start + timedelta(days=day - 1)).strftime("%a %b %d")
         if day == 1:
             date = f"Today · {date}"
-        existing, introductions, follow_ups = self._chart.days[day - 1]
+        existing, introductions, follow_ups = self._days[day - 1]
         self._counts.setText(
             f"{date}   ·   {existing} baseline · {introductions} introductions · {follow_ups} follow-ups"
             f" · {existing + introductions + follow_ups} total"
         )
 
     def _show_error(self, error: Exception | None) -> None:
-        self._chart.days = ()
-        self._chart.update()
+        self._chart.set_days(())
+        self._days = ()
         self._day.setEnabled(False)
         self._counts.clear()
         self._status.setText(f"Unable to load the forecast. {error}")
 
+    def _show_chart_error(self) -> None:
+        self._status.setText("Unable to draw Anki’s Future Due chart.")
+
     def _show_review(self) -> None:
-        if self._preview is None or self._review is not None:
+        if self._preview is not None:
+            self._open_review(self._preview)
+
+    def _open_review(self, preview: RatePreview, notice: str = "") -> None:
+        if self._review is not None or self._saving or not self._active():
             return
-        review = RateReview(self, self._preview)
+        review = RateReview(self, preview, notice)
         review.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self._review = review
-        review.finished.connect(self._review_closed)
+        review.finished.connect(lambda result: self._finish_review(review, result))
         review.open()
 
-    def _review_closed(self) -> None:
+    def _finish_review(self, review: RateReview, result: int) -> None:
         self._review = None
+        if (result != QDialog.DialogCode.Accepted or not self._active()
+                or not review.preview.changes_rates):
+            return
+        col = self._col
+        confirmed = review.preview
+        self._saving = True
+        self._controls_enabled(False)
+        self._review_button.setEnabled(False)
+        self._rate_feedback.setText("Saving new-card rates…")
+        self._work_timer.stop()
+        if self._projecting is not None:
+            self._projecting.set()
+
+        def perform(active_col: Collection | None) -> OpChanges:
+            if self._closed.is_set() or active_col is not col or col.db is None:
+                raise RuntimeError("The collection is unavailable.")
+            return save_rates(col, confirmed)
+
+        def saved(_changes: OpChanges) -> None:
+            if not self._active():
+                return
+            self._saving = False
+            self._draft.reset()
+            self._rate_feedback.setText("New-card rates saved.")
+            self.refresh()
+
+        def failed(error: Exception) -> None:
+            if not self._active():
+                return
+            self._saving = False
+            self.refresh()
+            if isinstance(error, StaleRatePreview):
+                notice = "The collection changed. Review the current rates and confirm again."
+                self._rate_feedback.setText(notice)
+                if error.current is not None:
+                    self._open_review(error.current, notice)
+            else:
+                self._rate_feedback.setText(f"Unable to save new-card rates. {error}")
+
+        CollectionOp(parent=self, op=perform).success(saved).failure(failed).run_in_background(
+            initiator=self,
+        )
