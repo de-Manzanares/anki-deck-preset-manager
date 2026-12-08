@@ -216,6 +216,42 @@ class ZeroNewCardRatesTest(unittest.TestCase):
         self.assertFalse(col.op_made_changes(changes))
         self.assertEqual(col.undo_status(), undo)
 
+    def test_rollover_during_batch_rolls_back_and_requires_fresh_confirmation(self):
+        col = self.col
+        tomorrow = col._backend.get_deck(self.example.vocabulary)
+        old_timing = col._backend.sched_timing_today()
+        tomorrow.normal.new_limit_today.today = old_timing.days_elapsed + 1
+        tomorrow.normal.new_limit_today.limit = 17
+        col._backend.update_deck(tomorrow)
+        new_timing = type(old_timing)(
+            days_elapsed=old_timing.days_elapsed + 1,
+            next_day_at=old_timing.next_day_at + 86_400,
+        )
+        timing = old_timing
+        preview = self.rates.read_zero_preview(col)
+        before = self.state()
+        undo = col.undo_status()
+        save_presets = self.rates.save_presets
+
+        def save_across_rollover(col, configs):
+            nonlocal timing
+            changes = save_presets(col, configs)
+            timing = new_timing
+            return changes
+
+        with (patch.object(col._backend, "sched_timing_today", side_effect=lambda: timing),
+              patch.object(self.rates, "save_presets", side_effect=save_across_rollover)):
+            with self.assertRaises(self.rates.StaleZeroPreview) as raised:
+                self.rates.zero_new_card_rates(col, preview)
+            fresh = self.rates.read_zero_preview(col)
+            self.assertEqual(raised.exception.preview, fresh)
+            rates = {row.id: row.limit for row in fresh.decks}
+            self.assertIsNone(rates[self.example.french].today)
+            self.assertEqual(rates[self.example.vocabulary].today, 17)
+            self.assertEqual(self.state(), before)
+            self.assertEqual(col.undo_status().undo, undo.undo)
+            self.assertFalse(col.undo_status().redo)
+
     def test_mid_batch_failure_cannot_be_redone(self):
         col = self.col
         preview = self.rates.read_zero_preview(col)

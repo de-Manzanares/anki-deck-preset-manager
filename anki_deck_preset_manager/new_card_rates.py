@@ -98,8 +98,12 @@ class StaleZeroPreview(Exception):
         self.preview = preview
 
 
+class _ZeroCrossedStudyDay(Exception):
+    pass
+
+
 def read_zero_preview(col: Collection) -> ZeroPreview:
-    study_day, cutoff = col.sched.today, col.sched.day_cutoff
+    timing = col._backend.sched_timing_today()
     presets = {
         DeckConfigId(config["id"]): PresetRate(
             DeckConfigId(config["id"]), config["name"], config["new"]["perDay"],
@@ -116,10 +120,10 @@ def read_zero_preview(col: Collection) -> ZeroPreview:
             raise RuntimeError(f"“{deck['name']}” is assigned to a missing preset. Check its Deck Options.")
         decks.append(DeckRate(
             DeckId(deck["id"]), deck["name"], preset_id,
-            deck_limit(deck, "newLimit", preset.rate, study_day),
+            deck_limit(deck, "newLimit", preset.rate, timing.days_elapsed),
         ))
     return ZeroPreview(
-        cutoff,
+        timing.next_day_at,
         tuple(sorted(presets.values(), key=lambda preset: (preset.name.casefold(), preset.id))),
         tuple(sorted(decks, key=lambda deck: (deck.path.casefold(), deck.id))),
     )
@@ -165,10 +169,12 @@ def zero_new_card_rates(col: Collection, expected: ZeroPreview) -> OpChanges:
         for deck in decks:
             col._backend.update_deck(deck)
             changes = col.merge_undo_entries(target)
+        if col.sched.day_cutoff != preview.day_cutoff:
+            raise _ZeroCrossedStudyDay
 
     try:
         col.db.transact(apply)
-    except BaseException:
+    except BaseException as error:
         # The SQL rollback restores the settings, but Anki's in-memory Undo
         # entries can outlive it. If a native error did not already discard
         # them, undo our partial step and clear its Redo with a no-op update.
@@ -177,5 +183,8 @@ def zero_new_card_rates(col: Collection, expected: ZeroPreview) -> OpChanges:
             col.undo()
             unchanged = col._backend.get_deck(preview.decks[0].id)
             col._backend.update_deck(unchanged)
+        if isinstance(error, _ZeroCrossedStudyDay):
+            # The new preview must reflect the restored settings and the new day.
+            raise StaleZeroPreview(read_zero_preview(col)) from None
         raise
     return changes
