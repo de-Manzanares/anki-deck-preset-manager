@@ -1136,6 +1136,16 @@ class DesktopCheck:
         assert weights.isVisible() and weights.toPlainText() == original_weights
         assert decks() == original_decks and presets() == original_presets
 
+        deck_name.setText("::".join(["Study", *(f"Level {index}" for index in range(1, 13))]))
+        save.click()
+        wait_until(
+            lambda: any("at most 11 new deck levels" in label.text()
+                        for label in picker.findChildren(QLabel)),
+            "the deck nesting limit to be reported",
+        )
+        assert weights.isVisible() and weights.toPlainText() == original_weights
+        assert decks() == original_decks and presets() == original_presets
+
         deck_name.setText("Study::New parent::Physics")
         save.click()
         save.click()

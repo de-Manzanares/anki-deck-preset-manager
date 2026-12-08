@@ -15,6 +15,7 @@ from .inventory import SourceDeck, source_decks_for
 
 
 DeckScope = tuple[tuple[DeckId, str], ...]
+MAX_NEW_DECK_LEVELS = 11
 
 
 def source_scope(
@@ -123,11 +124,14 @@ def _new_deck_path(col: Collection, name: str) -> str:
         raise ValueError("Enter a valid deck path with nonempty names separated by ::.")
 
     path = ""
+    missing_levels = 0
     for index, part in enumerate(parts):
         path = f"{path}::{part}" if path else part
         deck_id = col.decks.id_for_name(path)
         if deck_id is None:
+            missing_levels += 1
             continue
+        missing_levels = 0
         if index == len(parts) - 1:
             raise ValueError(f"A deck named “{path}” already exists.")
         existing = col.decks.get_legacy(deck_id)
@@ -138,6 +142,10 @@ def _new_deck_path(col: Collection, name: str) -> str:
                 f"Anki cannot create a child deck under the filtered deck “{existing['name']}”."
             )
         path = existing["name"]
+
+    # Anki limits how many levels one Add Deck call may create below the last existing parent.
+    if missing_levels > MAX_NEW_DECK_LEVELS:
+        raise ValueError(f"Anki can create at most {MAX_NEW_DECK_LEVELS} new deck levels at once.")
     return path
 
 

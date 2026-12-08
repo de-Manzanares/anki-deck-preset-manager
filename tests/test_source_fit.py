@@ -447,6 +447,44 @@ class SourceFitTest(unittest.TestCase):
             save_source_fit(col, draft, "Stale fit", new_deck_name="New::Class")
         self.assertEqual(self.creation_content(), changed)
 
+    def test_new_deck_path_checks_anki_limit_on_missing_levels_before_writing(self):
+        col = self.col
+        _, selection, shown = self.small_source()
+        draft = fit_sources(col, selection, shown)
+        parent = add_deck(col, "Existing ancestor", DEFAULT_DECK_CONF_ID)
+        parts = ["Existing ancestor", *(f"Level {index}" for index in range(1, 13))]
+        col.set_config("sourceFitPriorUndo", True, undoable=True)
+        prior = col.undo_status().undo
+        before = self.creation_content()
+        with self.assertRaisesRegex(ValueError, "at most 11 new deck levels"):
+            save_source_fit(col, draft, "Excess nesting", new_deck_name="::".join(parts))
+        self.assertEqual(self.creation_content(), before)
+        self.assertEqual(col.undo_status().undo, prior)
+        col.undo()
+        self.assertIsNone(col.get_config("sourceFitPriorUndo"))
+        col.redo()
+        self.assertEqual(self.creation_content(), before)
+
+        # Twelve components are supported here because the ancestor already exists.
+        path = "::".join(parts[:-1])
+        before_ids = {deck["id"] for deck in col.decks.all()}
+        before_presets = self.preset_ids()
+        save_source_fit(col, draft, "Maximum permitted nesting", new_deck_name=path)
+        leaf = col.decks.id_for_name(path)
+        self.assertIsNotNone(leaf)
+        created = {deck["id"]: deck for deck in col.decks.all() if deck["id"] not in before_ids}
+        self.assertEqual(len(created), 11)
+        new_preset, = self.preset_ids() - before_presets
+        self.assertEqual(col.decks.get_legacy(parent)["conf"], DEFAULT_DECK_CONF_ID)
+        self.assertEqual(created[leaf]["conf"], new_preset)
+        self.assertEqual({deck["conf"] for did, deck in created.items() if did != leaf},
+                         {DEFAULT_DECK_CONF_ID})
+        after = self.creation_content()
+        col.undo()
+        self.assertEqual(self.creation_content(), before)
+        col.redo()
+        self.assertEqual(self.creation_content(), after)
+
     def test_failed_new_deck_save_keeps_prior_undo_without_an_abandoned_redo(self):
         col = self.col
         _, selection, shown = self.small_source()
