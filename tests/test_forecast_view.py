@@ -2,10 +2,11 @@ from pathlib import Path
 from time import time
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 from anki.collection import Collection
-from anki.consts import CARD_TYPE_REV, QUEUE_TYPE_REV
-from anki.decks import DEFAULT_DECK_CONF_ID
+from anki.consts import CARD_TYPE_REV, QUEUE_TYPE_REV, QUEUE_TYPE_SUSPENDED
+from anki.decks import DEFAULT_DECK_CONF_ID, DEFAULT_DECK_ID
 
 from anki_deck_preset_manager._fsrs import Scheduler
 from tests.fixtures import add_deck
@@ -107,6 +108,67 @@ class ForecastViewTest(TestCase):
         self.assertEqual(bars[5][2], 1)
         self.assertGreaterEqual(bars[7][2], 1)
         self.assertEqual(project_view(inputs, 1, empty, 3), ((0, 1, 0),))
+
+    def test_all_roots_share_one_rate_and_take_turns_across_study_days(self):
+        from anki_deck_preset_manager.forecast_fsrs import next_review
+        from anki_deck_preset_manager.forecast_view import project_view, read_forecast_inputs
+
+        def add_card(deck):
+            note = self.col.new_note(self.col.models.by_name("Basic"))
+            note["Front"] = str(self.col.note_count())
+            self.col.add_note(note, deck)
+            return note.cards()[0]
+
+        add_card(DEFAULT_DECK_ID)
+        add_deck(self.col, "A Empty", DEFAULT_DECK_CONF_ID)
+        filtered = self.col.decks.new_filtered("A Filtered")
+        filtered_card = add_card(self.child)
+        filtered_card.did = filtered
+        filtered_card.odid = self.child
+        self.col.update_card(filtered_card)
+        suspended = add_card(self.sibling)
+        suspended.queue = QUEUE_TYPE_SUSPENDED
+        self.col.update_card(suspended)
+        for deck, interval in ((self.parent, 20), (self.child, 21), (self.deep, 22)):
+            self._initial_interval(self.col.decks.get_legacy(deck)["conf"], interval)
+
+        def contents():
+            return (self.col.db.all("SELECT * FROM cards ORDER BY id"),
+                    self.col.db.all("SELECT * FROM revlog ORDER BY id"),
+                    {deck["id"]: deck for deck in self.col.decks.all()},
+                    {preset["id"]: preset for preset in self.col.decks.all_config()},
+                    self.col.undo_status())
+
+        before = contents()
+        inputs = read_forecast_inputs(self.col)
+        baseline = project_view(inputs, 9, None, 2)
+        self.assertEqual(project_view(inputs, 9, self.parent, 0, all_top_level=True), baseline)
+        self.assertEqual(project_view(inputs, 9, self.parent, 1), (
+            (0, 1, 0), (0, 1, 0), (0, 1, 0), *((0, 0, 0),) * 6,
+        ))
+        # Observe first answers while still using each card's actual Py-FSRS scheduler.
+        first_answers = {}
+
+        def record_first_answer(scheduler, card, clock, at, rating):
+            if card.last_review is None:
+                self.assertNotIn(card.card_id, first_answers)
+                first_answers[card.card_id] = (clock.day_index(at), scheduler.parameters[0])
+            return next_review(scheduler, card, clock, at, rating)
+
+        with patch("anki_deck_preset_manager.forecast.next_review", side_effect=record_first_answer):
+            bars = project_view(inputs, 9, self.parent, 1, all_top_level=True)
+        decks = inputs.snapshot.decks
+        ordered_decks = (DEFAULT_DECK_ID, self.parent, self.sibling, self.child,
+                         self.sibling, self.deep, self.sibling)
+        stocks = {deck: iter(decks[deck].unseen_card_ids) for deck in set(ordered_decks)}
+        self.assertEqual(first_answers, {
+            next(stocks[deck]): (day, decks[deck].settings.parameters[0])
+            for day, deck in enumerate(ordered_decks)
+        })
+        self.assertEqual([intro for _, intro, _ in bars], [1, 1, 1, 1, 1, 1, 1, 0, 0])
+        shared = project_view(inputs, 4, None, 4, all_top_level=True)
+        self.assertEqual([intro for _, intro, _ in shared], [4, 3, 0, 0])
+        self.assertEqual(contents(), before)
 
     def test_rate_preview_preserves_effective_today_and_ongoing_rates(self):
         from anki_deck_preset_manager.forecast_view import RateEdit, preview_rates

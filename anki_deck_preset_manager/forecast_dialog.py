@@ -11,13 +11,13 @@ from typing import TYPE_CHECKING
 
 from aqt.operations import QueryOp
 from aqt.qt import (
-    QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
+    QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
     QLabel, QRadioButton, QSignalBlocker, QSpinBox, QTimer, Qt, QVBoxLayout, QWidget,
 )
 
 from .forecast import FSRS_REQUIRED
 from .forecast_chart import FORECAST_RANGES, TITLE, ChartDays, ForecastChart
-from .forecast_view import ForecastInputs, project_view, read_forecast_inputs
+from .forecast_view import ForecastInputs, project_view, read_forecast_inputs, top_level_decks
 
 if TYPE_CHECKING:
     from anki.collection import Collection
@@ -49,6 +49,11 @@ class ForecastDialog(QDialog):
         self._source = QComboBox()
         self._source.setAccessibleName("Introduce new cards from")
         self._source.addItem("None")
+        self._all_top_level = QCheckBox("All top-level decks")
+        self._all_top_level.setAccessibleName(self._all_top_level.text())
+        source_options = QHBoxLayout()
+        source_options.addWidget(self._source, 1)
+        source_options.addWidget(self._all_top_level)
         self._rate = QSpinBox()
         self._rate.setAccessibleName("Introductions per day")
         self._rate.setRange(0, 2_147_483_647)
@@ -72,7 +77,7 @@ class ForecastDialog(QDialog):
 
         controls = QFormLayout()
         controls.addRow("Forecast length", length_options)
-        controls.addRow("Introduce new cards from", self._source)
+        controls.addRow("Introduce new cards from", source_options)
         controls.addRow("Introductions per day", self._rate)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
@@ -85,6 +90,7 @@ class ForecastDialog(QDialog):
         layout.addLayout(footer)
         self.finished.connect(self._finish)
         self._source.currentIndexChanged.connect(self._queue_projection)
+        self._all_top_level.toggled.connect(self._all_top_level_changed)
         self._rate.valueChanged.connect(self._queue_projection)
         self._length.idToggled.connect(self._length_changed)
         self.refresh()
@@ -106,6 +112,7 @@ class ForecastDialog(QDialog):
         self._capture_version += 1
         self._inputs = None
         self._source.setEnabled(False)
+        self._all_top_level.setEnabled(False)
         self._queue_projection()
 
     def _queue_projection(self) -> None:
@@ -121,6 +128,10 @@ class ForecastDialog(QDialog):
     def _length_changed(self, _days: int, checked: bool) -> None:
         if checked:
             self._queue_projection()
+
+    def _all_top_level_changed(self, checked: bool) -> None:
+        self._source.setEnabled(self._all_top_level.isEnabled() and not checked)
+        self._queue_projection()
 
     def _work(self) -> None:
         if self._capturing or self._projecting is not None or not self._active():
@@ -154,6 +165,7 @@ class ForecastDialog(QDialog):
                 return
             self._inputs = inputs
             enabled = inputs.snapshot.fsrs_enabled
+            self._all_top_level.setEnabled(enabled)
             self._rate.setEnabled(enabled)
             for button in self._length.buttons():
                 button.setEnabled(enabled)
@@ -168,27 +180,26 @@ class ForecastDialog(QDialog):
 
     def _populate_sources(self, inputs: ForecastInputs) -> None:
         selected = self._source.currentData()
-        decks = sorted(
-            (deck for preset in inputs.inventory.presets for deck in preset.decks if "::" not in deck.path),
-            key=lambda deck: (deck.path.casefold(), deck.id),
-        )
         with QSignalBlocker(self._source):
             self._source.clear()
             self._source.addItem("None")
-            for deck in decks:
+            for deck in top_level_decks(inputs.inventory):
                 self._source.addItem(deck.path, deck.id)
             self._source.setCurrentIndex(max(0, self._source.findData(selected)))
-        self._source.setEnabled(True)
+        self._source.setEnabled(not self._all_top_level.isChecked())
 
     def _project(self, inputs: ForecastInputs) -> None:
         request = self._request
         source = self._source.currentData()
+        all_top_level = self._all_top_level.isChecked()
         rate = self._rate.value()
         horizon = self._length.checkedId()
         cancelled = self._projecting = Event()
 
         def calculate(_col: Collection | None) -> ChartDays:
-            return project_view(inputs, horizon, source, rate, cancelled=cancelled.is_set)
+            return project_view(
+                inputs, horizon, source, rate, all_top_level=all_top_level, cancelled=cancelled.is_set,
+            )
 
         def finished(days: ChartDays | None, error: Exception | None = None) -> None:
             if not self._active():

@@ -1,5 +1,6 @@
 """Project collection workload and describe proposed new-card limits."""
 
+from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Literal
@@ -55,17 +56,34 @@ def read_forecast_inputs(col: Collection) -> ForecastInputs:
     return ForecastInputs(read_inventory(col, timing=(clock.today, clock.next_rollover)), snapshot)
 
 
+def _ordered_decks(inventory: Inventory) -> list[AssignedDeck]:
+    return sorted((deck for preset in inventory.presets for deck in preset.decks),
+                  key=lambda deck: (deck.path.casefold(), deck.id))
+
+
+def top_level_decks(inventory: Inventory) -> tuple[AssignedDeck, ...]:
+    return tuple(deck for deck in _ordered_decks(inventory) if "::" not in deck.path)
+
+
 def _pool_decks(inventory: Inventory, source: DeckId) -> tuple[DeckId, ...]:
-    decks = [deck for preset in inventory.presets for deck in preset.decks]
+    decks = _ordered_decks(inventory)
     root = next((deck for deck in decks if deck.id == source), None)
     if root is None:
         raise ValueError(f"Unknown introduction deck {source}")
     prefix = f"{root.path.casefold()}::"
-    descendants = sorted(
-        (deck for deck in decks if deck.path.casefold().startswith(prefix)),
-        key=lambda deck: (deck.path.casefold(), deck.id),
-    )
-    return (source, *(deck.id for deck in descendants))
+    return (source, *(deck.id for deck in decks if deck.path.casefold().startswith(prefix)))
+
+
+def _all_root_pools(inventory: Inventory) -> tuple[tuple[DeckId, ...], ...]:
+    descendants = defaultdict(list)
+    roots = []
+    for deck in _ordered_decks(inventory):
+        root_path, separator, _ = deck.path.casefold().partition("::")
+        if separator:
+            descendants[root_path].append(deck.id)
+        else:
+            roots.append((root_path, deck.id))
+    return tuple((deck_id, *descendants[path]) for path, deck_id in roots)
 
 
 def preview_rates(inventory: Inventory, edit: RateEdit) -> RatePreview:
@@ -108,12 +126,18 @@ def project_view(
     source: DeckId | None,
     rate: int,
     *,
+    all_top_level: bool = False,
     cancelled: Callable[[], bool] | None = None,
 ) -> tuple[tuple[int, int, int], ...]:
     # The hypothetical rate is independent of saved preset and deck limits.
-    rates = {source: rate} if source is not None and rate else {}
-    pool = _pool_decks(inputs.inventory, source) if source is not None and rate else ()
-    result = simulate_forecast(inputs.snapshot, horizon, rates, pooled_decks=pool, cancelled=cancelled)
+    pools = ()
+    if rate:
+        if all_top_level:
+            pools = _all_root_pools(inputs.inventory)
+        elif source is not None:
+            pools = (_pool_decks(inputs.inventory, source),)
+    rates = {pools[0][0]: rate} if pools else {}
+    result = simulate_forecast(inputs.snapshot, horizon, rates, round_robin_pools=pools, cancelled=cancelled)
     days = [[0, 0, 0] for _ in range(horizon)]
     for workloads in result.by_deck.values():
         for totals, workload in zip(days, workloads):

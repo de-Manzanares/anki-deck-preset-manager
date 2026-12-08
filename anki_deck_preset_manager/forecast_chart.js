@@ -181,9 +181,10 @@
         }
         const baselineTrend = trendKey("baseline");
         const totalTrend = trendKey("total");
-        totalTrend.lastChild.textContent = "Total trend";
+        const trendUnits = document.createElement("span");
+        trendUnits.textContent = "cards/day per week";
         const units = document.createElement("span");
-        legend.append(units);
+        legend.append(trendUnits, units);
         card.append(legend);
         card.dataset.forecastChart = "";
         return [legend, baselineTrend, totalTrend, units];
@@ -212,6 +213,9 @@
         svg.append(trends);
         const ticks = svg.querySelector("g.y-ticks");
         const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
+        const slopeFormat = new Intl.NumberFormat(undefined, {
+            minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: "exceptZero",
+        });
         let pending = false;
         let ready = false;
         let previousAnchor;
@@ -237,7 +241,10 @@
         function updateLegend() {
             const [baseline, total] = fits;
             const coincide = baseline.every((value, index) => value === total[index]);
-            baselineTrend.lastChild.textContent = coincide ? "Baseline and total trend" : "Baseline trend";
+            const weeklySlope = ([first, last]) => slopeFormat.format((last - first) * 7 / (days.length - 1));
+            const baselineLabel = coincide ? "Baseline and total trend" : "Baseline trend";
+            baselineTrend.lastChild.textContent = `${baselineLabel} (${weeklySlope(baseline)})`;
+            totalTrend.lastChild.textContent = `Total trend (${weeklySlope(total)})`;
             baselineTrend.classList.toggle("forecast-trend-combined", coincide);
             totalTrend.hidden = coincide;
             units.textContent = bucketWidth === 1 ? "Cards/day" : `Cards/day · ${bucketWidth}-day averages`;

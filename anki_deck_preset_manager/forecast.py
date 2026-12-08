@@ -1,7 +1,7 @@
 """Capture and simulate a read-only projection of Anki study workload."""
 
-from collections import Counter, defaultdict
-from collections.abc import Callable, Mapping
+from collections import Counter, defaultdict, deque
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import CancelledError
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -345,6 +345,21 @@ def capture_forecast_snapshot(col: Collection, *, now: int | None = None) -> For
     return ForecastSnapshot(clock, MappingProxyType(decks), True)
 
 
+def _round_robin_stock(
+    snapshot: ForecastSnapshot, pools: tuple[tuple[DeckId, ...], ...],
+) -> Iterator[tuple[DeckId, CardId]]:
+    stocks = deque(
+        ((deck_id, card_id) for deck_id in pool for card_id in snapshot.decks[deck_id].unseen_card_ids)
+        for pool in pools
+    )
+    # The deque persists between daily draws. Drop exhausted pools as they are reached.
+    while stocks:
+        stock = stocks.popleft()
+        if (card := next(stock, None)) is not None:
+            stocks.append(stock)
+            yield card
+
+
 def simulate_forecast(
     snapshot: ForecastSnapshot,
     horizon: int,
@@ -353,11 +368,13 @@ def simulate_forecast(
     seed: int = 0,
     first_day_rates: Mapping[DeckId, int] | None = None,
     pooled_decks: tuple[DeckId, ...] = (),
+    round_robin_pools: tuple[tuple[DeckId, ...], ...] = (),
     cancelled: Callable[[], bool] | None = None,
 ) -> ForecastResult:
     """Project one seeded realization for horizon study days, starting today.
 
     An ordered pool uses a single daily rate keyed by its first deck ID.
+    Round-robin pools share a single daily rate keyed by the first deck of the first pool.
     """
     if not snapshot.fsrs_enabled:
         raise ValueError(FSRS_REQUIRED)
@@ -370,12 +387,14 @@ def simulate_forecast(
         if type(rate) is not int or rate < 0:
             raise ValueError(f"Introduction rate for deck {deck_id} must be a non-negative integer")
 
-    if pooled_decks and (
-        daily_introductions.keys() != {pooled_decks[0]} or today_rates
-        or len(set(pooled_decks)) != len(pooled_decks)
-        or any(deck_id not in snapshot.decks for deck_id in pooled_decks)
-    ):
-        raise ValueError("An introduction pool requires distinct known decks and one daily rate.")
+    pools = (pooled_decks,) if pooled_decks else round_robin_pools
+    if pools:
+        members = tuple(deck_id for pool in pools for deck_id in pool)
+        if ((pooled_decks and round_robin_pools) or not all(pools) or today_rates
+                or daily_introductions.keys() != {members[0]}
+                or len(set(members)) != len(members)
+                or any(deck_id not in snapshot.decks for deck_id in members)):
+            raise ValueError("Introduction pools require distinct known decks and one daily rate.")
 
     clock = snapshot.clock
     existing_rng = Random(seed)
@@ -393,11 +412,7 @@ def simulate_forecast(
                 due.append(_DueAnswer(at, card.card_id, deck_id, card.model_card(at)))
     heapify(due)
     stocks = {
-        source: (
-            (deck_id, card_id)
-            for deck_id in pooled_decks or (source,)
-            for card_id in snapshot.decks[deck_id].unseen_card_ids
-        )
+        source: _round_robin_stock(snapshot, pools or ((source,),))
         for source in daily_introductions.keys() | today_rates.keys()
         if daily_introductions.get(source) or today_rates.get(source)
     }

@@ -163,17 +163,25 @@ focus the chart and use the left and right arrow keys to move between bars.
 
 Straight trend lines fit the baseline and total cards per day across the
 selected range. The fits use every study day, including days with zero cards.
-One line represents both trends when they coincide.
+The legend shows each slope in cards/day per week. For example, +2.0 means
+the fitted daily load increases by two cards each week. One line and slope
+represent both trends when they coincide.
 
 For a what-if scenario, choose a top-level deck under **Introduce new cards
 from** and set **Introductions per day**. That daily rate applies to the
 combined pool of unseen cards from the deck and its ordinary subdecks.
+Check **All top-level decks** to share that daily rate across the collection.
+Top-level decks with eligible cards take turns in the source list’s order,
+continuing over study days and skipping decks that run out. Each deck’s turn
+can draw from the deck or its ordinary subdecks. Uncheck the box to restore
+the individual source.
 Each card uses its own preset parameters and learning steps, plus its deck’s
 desired-retention override if set. The forecast draws **Good** with
 probability equal to that retention target and **Again** otherwise.
-**None** or a rate of zero shows the same baseline. Each time you open the
-chart, the scenario rate starts at zero. Changing it leaves saved rates,
-card scheduling, and review history intact.
+With the box unchecked, **None** shows the baseline. A rate of zero shows
+the baseline in either mode. Each time you open the chart, the box starts
+unchecked and the scenario rate starts at zero. Changing the scenario leaves
+saved rates, card scheduling, and review history intact.
 
 The chart is an estimate. Py-FSRS projects intervals without Anki’s native
 fuzz, load balancing, or daily limits. Cards whose memory state cannot be

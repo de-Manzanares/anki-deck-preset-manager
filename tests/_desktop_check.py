@@ -1147,6 +1147,7 @@ class DesktopCheck:
         assert not any(widget.accessibleName() == "Forecast study day"
                        for widget in dialog.findChildren(QSpinBox))
         sources = self.forecast_control(dialog, QComboBox, "Introduce new cards from")
+        all_top_level = self.forecast_control(dialog, QCheckBox, "All top-level decks")
         rate = self.forecast_control(dialog, QSpinBox, "Introductions per day")
         status = self.forecast_control(dialog, QLabel, "Predicted Daily Load status")
 
@@ -1234,6 +1235,7 @@ class DesktopCheck:
 
         initial = native_days(31)
         assert (sources.currentText(), rate.value()) == ("None", 0)
+        assert all_top_level.isEnabled() and not all_top_level.isChecked()
         choices = [sources.itemText(i) for i in range(sources.count())]
         assert french in choices and unrelated in choices and empty in choices
         assert "Filtered forecast source" not in choices
@@ -1250,6 +1252,19 @@ class DesktopCheck:
         native_days(31, lambda bars: bars[0]["total"] == 4)
         hover(1, "3 baseline · 1 introductions · 0 follow-ups · 4 total")
         hover(2, "2 baseline · 0 introductions · 0 follow-ups · 2 total")
+
+        all_top_level.click()
+        assert not sources.isEnabled() and rate.isEnabled() and sources.currentText() == empty
+        native_days(31, lambda bars: bars[0]["total"] == 5)
+        hover(1, "3 baseline · 2 introductions · 0 follow-ups · 5 total")
+        rate.setValue(0)
+        native_days(31, lambda bars: all(not bar["stops"] for bar in bars))
+        self.dialog.refresh_forecast()
+        native_days(31, lambda bars: all(not bar["stops"] for bar in bars))
+        assert all_top_level.isChecked() and not sources.isEnabled() and sources.currentText() == empty
+        all_top_level.click()
+        assert sources.isEnabled() and sources.currentText() == empty
+        rate.setValue(2)
 
         sources.setCurrentText(french)
         projected = native_days(31, lambda bars: bars[0]["total"] == 5)
@@ -1359,8 +1374,10 @@ class DesktopCheck:
         ranges["6 months"].click()
         wait_until(lambda: self.eval_web(web, 'Boolean(window.forecastFetches.length)'),
                    "the held native graph fetch")
+        all_top_level.click()
         ranges["9 months"].click()
         rate.setValue(1)
+        all_top_level.click()
         ranges["1 month"].click()
         QTest.qWait(350)
         assert not self.eval_web(
@@ -1400,10 +1417,20 @@ class DesktopCheck:
         assert {cfg["id"]: cfg for cfg in col.decks.all_config()} == before_configs
         assert col.decks.get_legacy(decks[french]) == before_limits
         assert col.undo_status() == before_undo
+        sources.setCurrentText(empty)
+        all_top_level.click()
+        col.decks.remove([decks[empty]])
+        self.dialog.refresh_forecast()
+        wait_until(lambda: all_top_level.isEnabled() and sources.currentText() == "None",
+                   "a refreshed all-deck forecast after deleting its remembered source")
+        assert all_top_level.isChecked() and not sources.isEnabled()
+        all_top_level.click()
+        assert sources.isEnabled() and sources.currentText() == "None"
         rate.setValue(7)
         dialog.close()
         reopened = self.open_forecast()
         assert self.forecast_control(reopened, QSpinBox, "Introductions per day").value() == 0
+        assert not self.forecast_control(reopened, QCheckBox, "All top-level decks").isChecked()
         assert self.forecast_ranges(reopened)["1 month"].isChecked()
 
         original = self.mw.pm.name
@@ -1433,7 +1460,11 @@ class DesktopCheck:
                 return tuple(sparse.get(day, (0, 0, 0)) for day in range(horizon))
             if rate in (3, 4):
                 # Both spikes fall within the same five-day bucket.
-                return tuple((100 if day == 4 * (rate - 3) else 0, 0, 0) for day in range(horizon))
+                return tuple((10_000 if day == 4 * (rate - 3) else 0, 0, 0) for day in range(horizon))
+            if rate == 5:
+                return tuple((day, 10, 0) for day in range(horizon))
+            if rate == 6:
+                return tuple((int(day == 0), 0, 0) for day in range(horizon))
             return tuple((8 if rate == 2 and day >= 15 else 0, 0, 0) for day in range(horizon))
 
         with patch.object(forecast_dialog, "project_view", project):
@@ -1470,7 +1501,8 @@ class DesktopCheck:
                         centered: [x(rect), lastCenter],
                         barHeight: Number(rect.getAttribute("height")),
                         highest: ticks.at(-1).__data__,
-                        legend: document.querySelector(".forecast-legend").textContent,
+                        legend: [...document.querySelector(".forecast-legend").children]
+                            .filter(entry => entry.getClientRects().length).map(entry => entry.textContent),
                         hidden: ["path.cumulative-overlay", ".y2-ticks"].every(selector =>
                             !svg.querySelector(selector)?.getClientRects().length),
                     };
@@ -1485,7 +1517,8 @@ class DesktopCheck:
                            for label in dialog.findChildren(QLabel))
             assert state["hidden"] and len(state["fits"]) == 1
             check_values(state["fits"][0], (0, 0), state["centered"])
-            assert "Baseline and total trend" in state["legend"]
+            assert "Baseline and total trend (0.0)" in state["legend"], state["legend"]
+            assert "Cards/day" in state["legend"] and "cards/day per week" in state["legend"]
 
             rate.setValue(1)
             state = trends()
@@ -1496,6 +1529,7 @@ class DesktopCheck:
             )
             check_values(fits["baseline"], (453 / 496, 27 / 496), state["centered"])
             check_values(fits["total"], (273 / 496, 687 / 496), state["centered"])
+            assert "Baseline trend (-0.2)" in state["legend"] and "Total trend (+0.2)" in state["legend"]
 
             rate.setValue(2)
             state = trends()
@@ -1503,6 +1537,12 @@ class DesktopCheck:
             first, last = state["centered"]
             crossing = first + (last - first) * (52 / 360)
             check_values(state["fits"][0], (0, 308 / 31), (crossing, last))
+            assert "Baseline and total trend (+2.7)" in state["legend"]
+
+            rate.setValue(5)
+            state = trends()
+            assert len(state["fits"]) == 2
+            assert "Baseline trend (+7.0)" in state["legend"] and "Total trend (+7.0)" in state["legend"]
 
             self.forecast_ranges(dialog)["9 months"].click()
             rate.setValue(3)
@@ -1510,11 +1550,15 @@ class DesktopCheck:
             rate.setValue(4)
             fifth_day = trends(5)
             assert first_day["barHeight"] == fifth_day["barHeight"] > 0
-            for state, numerator in ((first_day, 1078), (fifth_day, 1054)):
+            for state, numerator, slope in ((first_day, 1078, "-5.7"), (fifth_day, 1054, "-5.6")):
                 fit, = state["fits"]
                 assert abs(fit["x"][0] - state["centered"][0]) < .01
-                assert abs(fit["y"][0] - 100 * numerator / (270 * 271)) < .001, fit
+                assert abs(fit["y"][0] - 10_000 * numerator / (270 * 271)) < .001, fit
                 assert abs(fit["y"][1]) < .001, fit
+                assert f"Baseline and total trend ({slope})" in state["legend"], state["legend"]
+                assert "Cards/day · 5-day averages" in state["legend"] and "cards/day per week" in state["legend"]
+            rate.setValue(6)
+            assert "Baseline and total trend (0.0)" in trends(5)["legend"]
             dialog.close()
 
     def forecast_loading(self):
@@ -1709,6 +1753,7 @@ class DesktopCheck:
             wait_until(lambda: "Enable FSRS in Anki’s Deck Options" in status.text(),
                        "FSRS-disabled forecast explanation")
             assert not self.forecast_control(chart, QComboBox, "Introduce new cards from").isEnabled()
+            assert not self.forecast_control(chart, QCheckBox, "All top-level decks").isEnabled()
             assert not self.forecast_control(chart, QSpinBox, "Introductions per day").isEnabled()
             assert not self.forecast_presented(chart.findChild(StatsWebView))
             rates = self.open_rates()
