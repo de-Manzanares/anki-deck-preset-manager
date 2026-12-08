@@ -1,3 +1,4 @@
+from datetime import datetime
 from fractions import Fraction
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -48,9 +49,9 @@ class ReviewHistoryTest(unittest.TestCase):
         third = self._add_card(self.second)
         outsider = self._add_card(self.other_deck)
         self._add_card(self.second)
-        self._add_log(first, 1000, 4)
-        self._add_log(second, 2000, 4)
-        self._add_log(third, 3000, 8)
+        self._add_log(first, 1000, 1)
+        self._add_log(second, 2000, 1)
+        self._add_log(third, 3000, 2)
         self._add_log(outsider, 4000, 99)
 
         history = read_interval_distributions(self.col, self.shared)
@@ -58,8 +59,8 @@ class ReviewHistoryTest(unittest.TestCase):
         self.assertEqual(set(history), {1})
         self.assertEqual(history[1].sample_size, 3)
         self.assertEqual(self._buckets(history[1]), {
-            (4, "days"): (2, Fraction(2, 3)),
-            (8, "days"): (1, Fraction(1, 3)),
+            (1, "days"): (2, Fraction(2, 3)),
+            (2, "days"): (1, Fraction(1, 3)),
         })
         self.assertIsNone(history.get(2))
 
@@ -113,6 +114,11 @@ class ReviewHistoryTest(unittest.TestCase):
         self.assertEqual(self._buckets(during_study[1]), {(4, "days"): (1, Fraction(1))})
 
     def test_matches_ordered_intervals_shown_in_card_info(self):
+        # Keep Again's learning step on the current study day and in the queue.
+        preferences = self.col.get_preferences()
+        preferences.scheduling.rollover = (datetime.now().hour + 12) % 24
+        preferences.scheduling.learn_ahead_secs = 20 * 60
+        self.col.set_preferences(preferences)
         card_id = self._add_card(self.first).id
         self.col.decks.set_current(self.first)
         for rating in (CardAnswer.AGAIN, CardAnswer.EASY):
