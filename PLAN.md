@@ -205,6 +205,15 @@ on pinned Anki. [Developer verification](DEVELOPMENT.md#verify)
    Exercise the chosen same-day expiry around a day-zero event, and check
    that cache growth stays bounded as inputs change.
 
+### Unprioritized ideas
+
+- **Make the forecast more prominent.** Explore side-by-side columns in the
+  preset browser window as one possible layout.
+- **Edit new cards per day by deck.** Let users change the rate for individual
+  decks in the preset browser and see the forecast chart update. Leave open
+  whether these edits are what-if values, saved per-deck overrides, or both,
+  and when the changes apply.
+
 ## FSRS forecast validation
 
 Predicted Daily Load uses Py-FSRS 6.3.4 for both previously studied cards
