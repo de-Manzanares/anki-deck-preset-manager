@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING
 
 from anki.errors import Interrupted
 from aqt.operations import CollectionOp, QueryOp
 
 from aqt.qt import (
-    QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QPlainTextEdit, QPushButton, QSignalBlocker, Qt, QVBoxLayout, QWidget,
 )
 
 from .inventory import Inventory, Preset
-from .source_fit import DeckScope, SourceFit, SourceSelection, StaleSourceScope, fit_sources, save_source_fit
+from .source_fit import (
+    TARGET_CHANGED, DeckScope, SourceFit, SourceSelection, StaleSourceScope,
+    StaleTargetDeck, available_targets, fit_sources, save_source_fit,
+)
 
 if TYPE_CHECKING:
     from anki.collection import Collection, OpChanges
@@ -24,6 +27,7 @@ if TYPE_CHECKING:
 
 SOURCE_PREVIEW_TITLE = "Preview Preset Sources"
 SOURCE_ID = Qt.ItemDataRole.UserRole
+LEAVE_UNASSIGNED = "Leave unassigned"
 
 
 def _preset_choices(presets: tuple[Preset, ...]) -> list[tuple[int, str]]:
@@ -57,15 +61,18 @@ def _preset_choices(presets: tuple[Preset, ...]) -> list[tuple[int, str]]:
 class SourcePreview(QDialog):
     def __init__(
         self, parent: QDialog, inventory: Inventory, mw: AnkiQt, col: Collection,
+        refresh_inventory: Callable[[], None],
     ) -> None:
         super().__init__(parent)
         self._mw = mw
+        self._refresh_inventory = refresh_inventory
         self._col: Collection | None = col
         self._scope: DeckScope = ()
         self._draft: SourceFit | None = None
         self._fitting = False
         self._fit_cancelled = False
         self._saving = False
+        self._target_refresh_pending = False
         self.finished.connect(self._on_finished)
         self.setWindowTitle(SOURCE_PREVIEW_TITLE)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -98,6 +105,21 @@ class SourcePreview(QDialog):
         self._weights.setAccessibleName("FSRS parameters")
         weights_label = QLabel("FSRS parameters")
         weights_label.setBuddy(self._weights)
+        self._target = QComboBox()
+        self._target.setAccessibleName("Target deck")
+        self._target.setPlaceholderText("Choose a target again")
+        self._target.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self._target.setMinimumContentsLength(24)
+        target_label = QLabel("&Target deck")
+        target_label.setBuddy(self._target)
+        target_row = QHBoxLayout()
+        target_row.addWidget(target_label)
+        target_row.addWidget(self._target, 1)
+        self._target_notice = QLabel(TARGET_CHANGED)
+        self._target_notice.setWordWrap(True)
+
         self._name = QLineEdit()
         self._name.setAccessibleName("Preset name")
         name_label = QLabel("Preset &name")
@@ -115,6 +137,8 @@ class SourcePreview(QDialog):
         result_layout.setContentsMargins(0, 0, 0, 0)
         result_layout.addWidget(weights_label)
         result_layout.addWidget(self._weights)
+        result_layout.addLayout(target_row)
+        result_layout.addWidget(self._target_notice)
         result_layout.addLayout(name_row)
         self._result.hide()
         layout.addWidget(self._result)
@@ -136,6 +160,7 @@ class SourcePreview(QDialog):
         self._presets.itemChanged.connect(self._update_contributions)
         self._descendants.toggled.connect(self._update_contributions)
         self._name.textChanged.connect(self._update_controls)
+        self._target.currentIndexChanged.connect(self._update_controls)
         self.set_inventory(inventory)
 
     @staticmethod
@@ -148,6 +173,7 @@ class SourcePreview(QDialog):
 
     def set_inventory(self, inventory: Inventory) -> None:
         self._inventory = inventory
+        self._target_refresh_pending = False
         self._fill(self._decks, ((deck.id, deck.path) for deck in inventory.source_decks))
         self._fill(self._presets, _preset_choices(inventory.presets))
         self._update_contributions()
@@ -188,7 +214,27 @@ class SourcePreview(QDialog):
         if self._draft is not None and not self._matches(self._draft):
             self._discard_result()
             self._status.setText("The source decks changed. Review the current scope and fit it again.")
+        if self._draft is not None:
+            self._set_target_choices()
         self._update_controls()
+
+    def _set_target_choices(self, *, reset: bool = False) -> None:
+        previous = self._target.currentData()
+        targets = available_targets(self._inventory.source_decks, self._scope)
+        if reset or self._target.currentIndex() == 0:
+            index = 0
+        else:
+            index = next((row for row, deck in enumerate(targets, 1) if deck == previous), -1)
+        # A deck can have the same name as the no-target option.
+        prefix = "Deck — " if any(
+            deck.path.casefold() == LEAVE_UNASSIGNED.casefold() for deck in targets
+        ) else ""
+        with QSignalBlocker(self._target):
+            self._target.clear()
+            self._target.addItem(LEAVE_UNASSIGNED)
+            for deck in targets:
+                self._target.addItem(prefix + deck.path, deck)
+            self._target.setCurrentIndex(index)
 
     def _matches(self, draft: SourceFit) -> bool:
         return draft.scope == self._scope and draft.selection == self._selection()
@@ -207,8 +253,12 @@ class SourcePreview(QDialog):
         self._cancel_button.setEnabled(not self._fit_cancelled)
         self._close_button.setEnabled(not self._saving)
         self._name.setEnabled(not self._saving)
+        self._target.setEnabled(not busy and not self._target_refresh_pending)
+        target_chosen = self._target.currentIndex() >= 0
+        self._target_notice.setVisible(self._draft is not None and not target_chosen)
         self._save_button.setEnabled(
             not busy and self._draft is not None and bool(self._name.text().strip())
+            and target_chosen and not self._target_refresh_pending
         )
 
     def _on_finished(self) -> None:
@@ -261,12 +311,16 @@ class SourcePreview(QDialog):
             return
         self._draft = draft
         self._weights.setPlainText(", ".join(f"{value:.9g}" for value in draft.parameters))
+        self._set_target_choices(reset=True)
         self._result.show()
+        self._show_fit_status(draft)
+        self._update_controls()
+
+    def _show_fit_status(self, draft: SourceFit) -> None:
         self._status.setText(
             "Anki retained its default FSRS parameters." if draft.retained_defaults
             else "Anki fitted FSRS parameters for the contributing decks."
         )
-        self._update_controls()
 
     def _report_fit_error(self, error: Exception) -> None:
         if self._finish_fit():
@@ -277,6 +331,7 @@ class SourcePreview(QDialog):
         if col is None or draft is None or not self._is_open() or not self._save_button.isEnabled():
             return
         name = self._name.text()
+        target = self._target.currentData()
         self._saving = True
         self._status.setText("Saving preset…")
         self._update_controls()
@@ -284,22 +339,31 @@ class SourcePreview(QDialog):
         def run(active_col: Collection | None) -> OpChanges:
             if active_col is not col or self._col is not col or col.db is None:
                 raise RuntimeError("The collection is unavailable.")
-            return save_source_fit(col, draft, name)
+            return save_source_fit(col, draft, name, target=target)
 
         def saved(_changes: OpChanges) -> None:
             if self._is_open():
                 self._saving = False
                 self._discard_result()
                 self._name.clear()
-                self._status.setText(f"Created preset “{name.strip()}”.")
+                message = f"Created preset “{name.strip()}”"
+                if target is not None:
+                    message += f" and assigned it to “{target.path}”"
+                self._status.setText(message + ".")
                 self._update_controls()
 
         def failed(error: Exception) -> None:
             if self._is_open():
                 self._saving = False
-                if isinstance(error, StaleSourceScope):
-                    self._discard_result()
-                self._status.setText(str(error))
+                if isinstance(error, StaleTargetDeck):
+                    self._target_refresh_pending = True
+                    self._target.setCurrentIndex(-1)
+                    self._show_fit_status(draft)
+                    self._refresh_inventory()
+                else:
+                    if isinstance(error, StaleSourceScope):
+                        self._discard_result()
+                    self._status.setText(str(error))
                 self._update_controls()
 
         CollectionOp(parent=self, op=run).success(saved).failure(failed).run_in_background(

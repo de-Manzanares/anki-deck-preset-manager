@@ -667,7 +667,7 @@ class PresetDialog(QDialog):
             return
         if self._inventory is None:
             return
-        preview = SourcePreview(self, self._inventory, self._mw, col)
+        preview = SourcePreview(self, self._inventory, self._mw, col, self.request_refresh)
         self._source_preview = preview
         preview.finished.connect(self._close_source_preview)
         self._update_tool_actions()

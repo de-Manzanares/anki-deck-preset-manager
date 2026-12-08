@@ -1,14 +1,16 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import time
 import unittest
 from unittest.mock import patch
 
 from anki.cards_pb2 import FsrsMemoryState
 from anki.collection import Collection
+from anki.consts import CARD_TYPE_LRN, QUEUE_TYPE_LRN
 from anki.decks import DEFAULT_DECK_CONF_ID
 from anki.errors import Interrupted
 
-from anki_deck_preset_manager.inventory import read_inventory
+from anki_deck_preset_manager.inventory import SourceDeck, read_inventory
 from anki_deck_preset_manager.source_fit import SourceSelection, fit_sources, save_source_fit
 from tests.fixtures import add_deck
 from tests.fsrs_fixture import add_review_history, fit_fsrs
@@ -191,6 +193,131 @@ class SourceFitTest(unittest.TestCase):
             save_source_fit(col, draft, "Invalid assignment")
         self.assertEqual(self.preset_ids(), before)
         self.assertEqual(col.decks.get_legacy(other)["conf"], 99_999_999)
+
+    def test_assigns_only_the_target_and_preserves_its_overrides_and_review_due(self):
+        col = self.col
+        col.crt -= 4 * 86_400
+        col.close()
+        col.reopen()
+        today = col.sched.today
+        self.assertGreater(today, 1)
+        source, selection, shown = self.small_source()
+        draft = fit_sources(col, selection, shown)
+        col.set_config("fsrs", True)
+
+        old = col.decks.add_config("Prior target settings")
+        defaults = col.decks.get_deck_configs_for_update(source).defaults.config
+        old["fsrsParams6"] = list(defaults.fsrs_params_6)
+        old["fsrsParams6"][0] += 0.3
+        col.decks.update_config(old)
+        target = add_deck(
+            col, "Course::Class", old["id"],
+            newLimit=0, reviewLimit=47, desiredRetention=0.79,
+            newLimitToday={"limit": 0, "today": today},
+            reviewLimitToday={"limit": 13, "today": today - 1},
+        )
+        child = add_deck(col, "Course::Class::Archive", old["id"])
+        unrelated = add_deck(col, "Other::Class", old["id"])
+        add_review_history(col, target, long_interval_recall=0.55, cards=3, reviews=2)
+        add_review_history(col, child, long_interval_recall=0.65, cards=1, reviews=2)
+        add_review_history(col, unrelated, long_interval_recall=0.85, cards=1, reviews=2)
+        review, learning, new = col.find_cards(f"did:{target}")
+        col.sched.set_due_date([review], "11")
+        card = col.get_card(review)
+        card.memory_state = FsrsMemoryState(stability=33, difficulty=6)
+        col.update_card(card)
+        card = col.get_card(learning)
+        card.type = CARD_TYPE_LRN
+        card.queue = QUEUE_TYPE_LRN
+        card.due = int(time()) + 600
+        card.left = 1001
+        col.update_card(card)
+        due = {cid: col.get_card(cid).due for cid in (review, learning, new)}
+        unaffected = {
+            cid: col.get_card(cid)._to_backend_card()
+            for cid in col.find_cards(f"did:{source},{child},{unrelated}")
+        }
+
+        before = self.collection_content()
+        before_normal = col._backend.get_deck(target).normal
+        with patch.object(col._backend, "compute_fsrs_params") as native:
+            changes = save_source_fit(col, draft, "Combined reviews", target=self.target(target))
+        native.assert_not_called()
+        self.assertTrue(changes.deck and changes.deck_config)
+        after = self.collection_content()
+
+        preset_id, = after[0].keys() - before[0].keys()
+        self.assertEqual(after[0][preset_id].name, "Combined reviews")
+        self.assertEqual(tuple(after[0][preset_id].config.fsrs_params_6), draft.parameters)
+        self.assertEqual(after[0][preset_id].config.param_search, "")
+        self.assertEqual({key: after[0][key] for key in before[0]}, before[0])
+        self.assertEqual(
+            {deck["id"]: deck["conf"] for deck in col.decks.all() if deck["id"] in {source, child, unrelated}},
+            {source: DEFAULT_DECK_CONF_ID, child: old["id"], unrelated: old["id"]},
+        )
+
+        before_normal.config_id = preset_id
+        self.assertEqual(col._backend.get_deck(target).normal, before_normal)
+        limits = col.decks.get_deck_configs_for_update(target).current_deck.limits
+        self.assertTrue(limits.new_today_active)
+        self.assertFalse(limits.review_today_active)
+        self.assertEqual(limits.new_today, 0)
+        self.assertEqual(limits.review_today, 13)
+        self.assertEqual({cid: col.get_card(cid).due for cid in due}, due)
+        self.assertNotEqual(col.get_card(review).memory_state, FsrsMemoryState(stability=33, difficulty=6))
+        self.assertEqual(
+            {cid: col.get_card(cid)._to_backend_card() for cid in unaffected}, unaffected,
+        )
+
+        col.undo()
+        self.assertEqual(self.collection_content(), before)
+        col.redo()
+        self.assertEqual(self.collection_content(), after)
+
+    def test_refuses_targets_that_are_stale_filtered_or_part_of_the_fit(self):
+        col = self.col
+        source, selection, shown = self.small_source()
+        draft = fit_sources(col, selection, shown)
+        chosen = add_deck(col, "Target", DEFAULT_DECK_CONF_ID)
+        snapshot = self.target(chosen)
+        other_preset = col.decks.add_config_returning_id("Another preset")
+        filtered = col.decks.new_deck_legacy(filtered=True)
+        filtered["name"] = "Filtered"
+        filtered_id = col.decks.add_deck_legacy(filtered).id
+        before = self.preset_ids()
+
+        for invalid in (
+            self.target(source),
+            SourceDeck(filtered_id, "Filtered", DEFAULT_DECK_CONF_ID),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "target deck changed"):
+                save_source_fit(col, draft, "Invalid target", target=invalid)
+            self.assertEqual(self.preset_ids(), before)
+
+        col.decks.rename(chosen, "Renamed")
+        with self.assertRaisesRegex(ValueError, "target deck changed"):
+            save_source_fit(col, draft, "Renamed target", target=snapshot)
+        renamed = self.target(chosen)
+        col.decks.set_config_id_for_deck_dict(col.decks.get_legacy(chosen), other_preset)
+        with self.assertRaisesRegex(ValueError, "target deck changed"):
+            save_source_fit(col, draft, "Reassigned target", target=renamed)
+        self.assertEqual(col.decks.get_legacy(chosen)["conf"], other_preset)
+
+        reassigned = self.target(chosen)
+        col.decks.remove([chosen])
+        with self.assertRaisesRegex(ValueError, "target deck changed"):
+            save_source_fit(col, draft, "Deleted target", target=reassigned)
+        self.assertEqual(self.preset_ids(), before)
+
+        added = add_deck(col, "Another target", DEFAULT_DECK_CONF_ID)
+        added_target = self.target(added)
+        col.decks.rename(added, "Small class::Another target")
+        with self.assertRaisesRegex(ValueError, "source decks changed"):
+            save_source_fit(col, draft, "Target became a source", target=added_target)
+        self.assertEqual(self.preset_ids(), before)
+
+    def target(self, deck_id):
+        return next(deck for deck in read_inventory(self.col).source_decks if deck.id == deck_id)
 
     def small_source(self):
         deck = add_deck(self.col, "Small class", DEFAULT_DECK_CONF_ID)

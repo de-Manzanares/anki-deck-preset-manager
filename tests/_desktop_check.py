@@ -805,7 +805,13 @@ class DesktopCheck:
         self.switch_profile(profile)
         col = self.mw.col
         biology = add_deck(col, "Biology", DEFAULT_DECK_CONF_ID)
-        chemistry = add_deck(col, "Chemistry", DEFAULT_DECK_CONF_ID)
+        chemistry_preset = col.decks.add_config_returning_id("Chemistry source")
+        chemistry = add_deck(col, "Chemistry", chemistry_preset)
+        biology_child = add_deck(col, "Biology::Spring", DEFAULT_DECK_CONF_ID)
+        chemistry_child = add_deck(col, "Chemistry::Spring", DEFAULT_DECK_CONF_ID)
+        filtered = col.decks.new_deck_legacy(filtered=True)
+        filtered["name"] = "Filtered"
+        col.decks.add_deck_legacy(filtered)
         add_review_history(col, biology, long_interval_recall=0.30)
         add_review_history(col, chemistry, long_interval_recall=0.35)
         defaults = col.decks.get_deck_configs_for_update(biology).defaults.config
@@ -814,7 +820,11 @@ class DesktopCheck:
         def preset_ids():
             return {config["id"] for config in col.decks.all_config()}
 
+        def assignments():
+            return {deck["id"]: deck["conf"] for deck in col.decks.all() if not deck["dyn"]}
+
         before = preset_ids()
+        old_assignments = assignments()
         self.open_inventory(count=len(before))
         picker = self.open_source_picker()
         buttons = {button.text(): button for button in picker.findChildren(QPushButton)}
@@ -823,14 +833,25 @@ class DesktopCheck:
         save = buttons["Save Preset"]
         name = picker.findChild(QLineEdit)
         params = picker.findChild(QPlainTextEdit)
+        targets = next(
+            (combo for combo in picker.findChildren(QComboBox) if combo.accessibleName() == "Target deck"),
+            None,
+        )
+        assert targets is not None, "A fitted preset needs an optional target deck picker"
         assert not fit.isEnabled() and not save.isVisible()
         deck_list = next(
             view for view in picker.findChildren(QListWidget) if view.accessibleName() == "Source decks"
         )
         for row in range(deck_list.count()):
             item = deck_list.item(row)
-            if item.text() in {"Biology", "Chemistry"}:
+            if item.text() == "Biology":
                 item.setCheckState(Qt.CheckState.Checked)
+        presets = next(
+            view for view in picker.findChildren(QListWidget)
+            if view.accessibleName() == "Source presets"
+        )
+        next(presets.item(row) for row in range(presets.count())
+             if presets.item(row).text() == "Chemistry source").setCheckState(Qt.CheckState.Checked)
         assert fit.isEnabled()
         scope = next(
             view for view in picker.findChildren(QListWidget)
@@ -859,9 +880,19 @@ class DesktopCheck:
 
         fit.click()
         wait_until(params.isVisible, "fit result to display")
-        assert params.toPlainText() == ", ".join(f"{weight:.9g}" for weight in expected)
+        weights_text = ", ".join(f"{weight:.9g}" for weight in expected)
+        assert params.toPlainText() == weights_text
         assert preset_ids() == before
         assert not save.isEnabled()
+        assert targets.currentText() == "Leave unassigned"
+        assert [targets.itemText(row) for row in range(targets.count())] == [
+            "Leave unassigned", "Biology::Spring", "Chemistry::Spring", "Default",
+        ]
+        name.setText("Name retained while choosing")
+        for label in ("Biology::Spring", "Chemistry::Spring", "Leave unassigned"):
+            targets.setCurrentText(label)
+            assert targets.currentText() == label
+            assert params.toPlainText() == weights_text and name.text() == "Name retained while choosing"
         name.setText("Default")
         save.click()
         wait_until(save.isEnabled, "rejected duplicate name to allow editing")
@@ -876,22 +907,62 @@ class DesktopCheck:
         preset = col._backend.get_deck_config(new_id)
         assert preset.name == "Science classes"
         assert preset.config.fsrs_params_6 == expected and preset.config.param_search == ""
-        assert all(deck["conf"] == DEFAULT_DECK_CONF_ID for deck in col.decks.all() if not deck["dyn"])
+        assert assignments() == old_assignments
         assert not col.decks.get_deck_configs_for_update(biology).fsrs
 
         fit.click()
-        wait_until(params.isVisible, "second fit result before profile closes")
+        wait_until(params.isVisible, "second fit result")
+        assert targets.currentText() == "Leave unassigned"
+        name.setText("Spring term")
+        targets.setCurrentText("Biology::Spring")
+        # Edit without a UI refresh to exercise the queued save's own stale check.
+        col.decks.rename(biology_child, "Biology::Updated Spring")
+        save.click()
+        wait_until(
+            lambda: targets.currentIndex() == -1 and targets.isEnabled()
+            and targets.findText("Biology::Updated Spring") >= 0,
+            "the stale target to clear and refresh",
+        )
+        assert params.isVisible() and params.toPlainText() == weights_text
+        assert name.text() == "Spring term" and not save.isEnabled()
+        assert any(label.isVisible() and "Choose a target again" in label.text()
+                   for label in picker.findChildren(QLabel))
+        assert preset_ids() == before | {new_id}
+        targets.setCurrentText("Biology::Updated Spring")
+        save.click()
+        assigned_id, = wait_until(
+            lambda: preset_ids() - before - {new_id}, "the refreshed target to be assigned",
+        )
+        wait_until(fit.isEnabled, "targeted save to finish")
+        assert assignments() == {**old_assignments, biology_child: assigned_id}
+        assert self.mw.col.decks.get_legacy(chemistry_child)["conf"] == DEFAULT_DECK_CONF_ID
+        assert col._backend.get_deck_config(assigned_id).config.param_search == ""
+
+        fit.click()
+        wait_until(params.isVisible, "fit result before profile closes")
+        name.setText("Another spring term")
+        targets.setCurrentText("Chemistry::Spring")
+        rename_deck(
+            parent=self.mw, deck_id=chemistry_child, new_name="Chemistry::Summer",
+        ).run_in_background()
+        wait_until(
+            lambda: targets.currentIndex() == -1 and targets.findText("Chemistry::Summer") >= 0,
+            "the selected target invalidated by a live rename",
+        )
+        assert params.isVisible() and not save.isEnabled()
+        assert name.text() == "Another spring term"
         finished = []
         picker.finished.connect(finished.append)
         self.switch_profile("Other Profile")
         assert finished
         self.switch_profile(profile)
         col = self.mw.col
-        assert preset_ids() == before | {new_id}
+        assert preset_ids() == before | {new_id, assigned_id}
 
         small = add_deck(col, "Small class", DEFAULT_DECK_CONF_ID)
+        add_deck(col, "Leave unassigned", DEFAULT_DECK_CONF_ID)
         add_review_history(col, small, long_interval_recall=0.20, cards=1, reviews=2)
-        self.open_inventory(count=len(before) + 1)
+        self.open_inventory(count=len(before) + 2)
         picker = self.open_source_picker()
         deck_list = next(
             view for view in picker.findChildren(QListWidget) if view.accessibleName() == "Source decks"
@@ -905,7 +976,12 @@ class DesktopCheck:
                         for label in picker.findChildren(QLabel)),
             "the retained-default disclosure",
         )
-        assert preset_ids() == before | {new_id}
+        assert preset_ids() == before | {new_id, assigned_id}
+        targets = next(
+            combo for combo in picker.findChildren(QComboBox) if combo.accessibleName() == "Target deck"
+        )
+        assert targets.currentText() == "Leave unassigned"
+        assert targets.findText("Deck — Leave unassigned") > 0
         picker.close()
         self.dialog.close()
         self.switch_profile("Inventory Test")
