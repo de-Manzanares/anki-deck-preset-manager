@@ -402,6 +402,34 @@ new-card state with an empty review history.
    study day in the workload chart, including on its introduction day.
    [Anki manual on learning and relearning steps](https://docs.ankiweb.net/manual/deck-options#learning-and-relearning-steps)
 
+### Feasibility on Anki 26.09.5
+
+A Linux test process with its own controlled clock ran native Good and Again
+transitions on disposable copies of a fixture collection. It reproduced the
+native due values, queues, memory state, and review-log classifications for
+new, learning, review, and relearning cards. The probe crossed study-day
+rollover, compared configured and empty steps, and observed a change in the
+interval when the deck's desired retention overrode the preset's. A stored
+memory state and one reconstructed from the fixture's review history produced
+the same results across a lapse, a repeat, and graduation. Review-log entries,
+deck counters, sibling burying, and leech suspension stayed in the copies.
+The closed source database's checksum was unchanged.
+
+The same future Good answer gave an 11-day interval with the test clock and a
+3-day interval with only the answer timestamp supplied. The scheduler also
+reads the backend clock for elapsed time, rollover, and timestamp-based due
+values. The pinned Python interface has no event-time input for obtaining
+scheduling states. Load balancing depends on the scheduler's built queues,
+which the isolated per-card probe did not exercise.
+
+This checkpoint establishes that native transitions work with a controlled
+clock. Standard Anki installations remain the compatibility target. Predicted
+Daily Load continues using its current projection until Anki exposes a native
+scheduler interface that accepts simulated time. The Linux clock shim is a
+test tool.
+[Pinned native answer transition](https://github.com/ankitects/anki/blob/26.09.5/rslib/src/scheduler/answering/mod.rs#L217-L248) ·
+[Pinned scheduler timing](https://github.com/ankitects/anki/blob/26.09.5/rslib/src/scheduler/mod.rs#L30-L47)
+
 ### Implementation and validation
 
 1. First, verify that the pinned Anki scheduler can make per-answer
