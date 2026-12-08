@@ -410,8 +410,9 @@ new-card state with an empty review history.
    collection for simulation. The aggregate FSRS simulation request has no
    field for a per-event grade stream. Confirm which native calls may write
    and verify isolation of all scheduling, review-log, and statistics changes
-   from the active profile. Record a blocker if neither route can meet the
-   isolation and scheduling requirements.
+   from the active profile. Check how sibling burying, leech suspension, and
+   load balancing affect the shared baseline. Record a blocker if neither
+   route can meet the isolation and scheduling requirements.
    [Pinned scheduler request and response definitions](https://github.com/ankitects/anki/blob/26.09.5/proto/anki/scheduler.proto#L398-L425)
 2. Compare fixed grade sequences and event times against native scheduling in
    a disposable collection on the pinned release. Check the resulting
@@ -420,8 +421,16 @@ new-card state with an empty review history.
    learning, relearning and review cards, early and overdue reviews, and a
    new card's first answer. Exercise **Good** and **Again**, a deck override,
    configured and empty learning and relearning steps, and repeats on both
-   sides of the study-day boundary.
-3. Verify that identical snapshots and seeds reproduce the same event
+   sides of the study-day boundary. Check that equivalent stored and
+   reconstructed starting states give the same results across several grades
+   without replaying the last real answer twice.
+3. Run the forecast from a snapshot containing a future timestamp-based
+   learning card, a future study-day review card, and an overdue card.
+   Verify the original queues, the time or study day of each first answer,
+   and that the overdue card starts once on day zero. Simulate different
+   grade sequences from the same snapshot and verify that a branch's
+   simulated grades and states never enter another branch.
+4. Verify that identical snapshots and seeds reproduce the same event
    sequences and daily counts. Reuse one previously studied workload across
    scenarios so a change in source or rate affects only introductions and
    their follow-ups. Test a root and descendants with different presets,
@@ -429,13 +438,13 @@ new-card state with an empty review history.
    31- and 90-day chart totals and averages against distinct daily cards.
    Use controlled draws to verify the Good and Again probabilities in every
    phase, including the effect of a deck override.
-4. Backtest both horizons on held-out snapshots. Fit or choose any phase
+5. Backtest both horizons on held-out snapshots. Fit or choose any phase
    assumptions using only data available before the validation cutoffs. Use
    later real answers only to score workload and observed grades by phase.
    Compare distinct daily cards and answer totals with the current forecast,
    and note differences in actual introductions or study timing when
    interpreting errors.
-5. Before switching the model, decide how the forecast handles FSRS being
+6. Before switching the model, decide how the forecast handles FSRS being
    disabled or native state being unrecoverable from available history.
    Exercise both cases on a disposable profile, including imported and
    partial histories and cards moved between presets.
