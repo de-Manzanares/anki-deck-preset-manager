@@ -19,7 +19,7 @@ from anki.utils import point_version
 import aqt
 from aqt import gui_hooks
 from aqt.deckoptions import DeckOptionsDialog
-from aqt.operations.collection import redo, undo
+from aqt.operations.collection import redo, set_preferences, undo
 from aqt.operations.deck import rename_deck, update_deck_configs
 from aqt.profiles import ProfileManager
 from aqt.qt import (
@@ -1039,32 +1039,31 @@ class DesktopCheck:
         sources = self.forecast_control(dialog, QComboBox, "Introduce new cards from")
 
         def check_counts(expected):
-            wait_until(lambda: counts.text() == expected, expected)
+            wait_until(lambda: counts.text().endswith(expected), expected)
 
-        check_counts("1 existing · 2 introductions · 0 follow-ups · 3 total")
+        check_counts("1 baseline · 2 introductions · 0 follow-ups · 3 total")
         assert (duration.value(), duration.minimum(), duration.maximum(), day.maximum()) == (14, 1, 60, 14)
-        day.setFocus()
-        QTest.keyClick(day, Qt.Key.Key_Up)
-        check_counts("1 existing · 0 introductions · 2 follow-ups · 3 total")
+        day.stepUp()
+        check_counts("1 baseline · 0 introductions · 2 follow-ups · 3 total")
         day.setValue(1)
         view.setCurrentText("Selected decks")
         view_decks = self.forecast_control(dialog, QListWidget, "Workload decks")
         assert "Filtered" not in [view_decks.item(i).text() for i in range(view_decks.count())]
         view_decks.findItems(french, Qt.MatchFlag.MatchExactly)[0].setSelected(True)
-        check_counts("1 existing · 1 introductions · 0 follow-ups · 2 total")
+        check_counts("1 baseline · 1 introductions · 0 follow-ups · 2 total")
         view.setCurrentText("Selected presets")
         view_presets = self.forecast_control(dialog, QListWidget, "Workload presets")
         view_presets.findItems("Language Review", Qt.MatchFlag.MatchExactly)[0].setSelected(True)
-        check_counts("1 existing · 2 introductions · 0 follow-ups · 3 total")
+        check_counts("1 baseline · 2 introductions · 0 follow-ups · 3 total")
         sources.setCurrentText("Selected decks")
         source_decks = self.forecast_control(dialog, QListWidget, "Introduction decks")
         source_decks.findItems(vocabulary, Qt.MatchFlag.MatchExactly)[0].setSelected(True)
         view.setCurrentText("Collection")
-        check_counts("1 existing · 1 introductions · 0 follow-ups · 2 total")
+        check_counts("1 baseline · 1 introductions · 0 follow-ups · 2 total")
         day.setValue(2)
-        check_counts("1 existing · 0 introductions · 1 follow-ups · 2 total")
+        check_counts("1 baseline · 0 introductions · 1 follow-ups · 2 total")
         sources.setCurrentText("No new cards")
-        check_counts("1 existing · 0 introductions · 0 follow-ups · 1 total")
+        check_counts("1 baseline · 0 introductions · 0 follow-ups · 1 total")
         duration.setValue(1)
         wait_until(lambda: day.maximum() == 1 and day.value() == 1, "the one-day chart")
         assert col.db.all("select * from cards order by id") == before_cards
@@ -1082,6 +1081,48 @@ class DesktopCheck:
         assert [other_decks.item(i).text() for i in range(other_decks.count())] == ["Other Profile Deck"]
         self.dialog.close()
         self.switch_profile(original)
+
+    def forecast_refresh(self):
+        from anki_deck_preset_manager import forecast_dialog
+
+        col = self.mw.col
+        prefs = col.get_preferences()
+        original_rollover = prefs.scheduling.rollover
+        reads = []
+        read_inputs = forecast_dialog.read_forecast_inputs
+
+        def record_inputs(collection):
+            inputs = read_inputs(collection)
+            reads.append(inputs.inventory.day_cutoff)
+            return inputs
+
+        with patch.object(forecast_dialog, "read_forecast_inputs", record_inputs):
+            dialog = self.open_forecast()
+            draft = self.forecast_control(dialog, QComboBox, "Rate preview mode")
+            wait_until(draft.isEnabled, "forecast controls")
+            assert len(reads) == 1
+            draft.setCurrentText("Set This deck override")
+            decks = self.forecast_control(dialog, QListWidget, "Rate preview decks")
+            decks.findItems("Languages::French", Qt.MatchFlag.MatchExactly)[0].setSelected(True)
+            review_button = next(button for button in dialog.findChildren(QPushButton)
+                                 if button.text() == "Review rate change…")
+            wait_until(review_button.isEnabled, "rate review action")
+            review_button.click()
+            review_closed = []
+            review = next(child for child in dialog.findChildren(QDialog) if child.isVisible())
+            review.finished.connect(review_closed.append)
+
+            prefs.scheduling.rollover = (original_rollover + 1) % 24
+            set_preferences(parent=self.mw, preferences=prefs).run_in_background()
+            wait_until(lambda: len(reads) > 1 and draft.isEnabled(), "changed study cutoff in forecast")
+            assert reads[-1] != reads[0] and reads[-1] == col.sched.day_cutoff, reads
+            assert review_closed, "An open review must be invalidated when the forecast refreshes."
+            self.dialog.close()
+
+        prefs.scheduling.rollover = original_rollover
+        restored = []
+        set_preferences(parent=self.mw, preferences=prefs).success(restored.append).run_in_background()
+        wait_until(lambda: restored, "restored study-day preferences")
 
     def profile(self):
         from anki_deck_preset_manager import dialog
@@ -1440,7 +1481,8 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
                 "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename",
                 "default_layout", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "rollover", "rollover_timer", "deck_layout",
-                "external_operations", "operation_bursts", "forecast_chart", "profile", "layout_persistence",
+                "external_operations", "operation_bursts", "forecast_chart", "forecast_refresh",
+                "profile", "layout_persistence",
             ]:
                 getattr(desktop, name)()
                 print(f"Anki {aqt.appVersion} {name} check passed", flush=True)

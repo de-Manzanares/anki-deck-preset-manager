@@ -317,7 +317,7 @@ class PresetManager:
         if self._profile_active and self._dialog is not None:
             if changes.deck or changes.deck_config:
                 self._dialog.collection_changed(initiator)
-            if changes.deck or changes.deck_config or changes.card:
+            if changes.deck or changes.deck_config or changes.card or changes.config:
                 self._dialog.refresh_forecast()
 
     def _open(self) -> None:

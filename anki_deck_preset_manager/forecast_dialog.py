@@ -13,7 +13,7 @@ from aqt.operations import QueryOp
 from aqt.qt import (
     QAbstractItemView, QBrush, QColor, QComboBox, QDialog, QDialogButtonBox,
     QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QListWidget, QListWidgetItem,
-    QPainter, QPalette, QPointF, QPushButton, QRectF, QSignalBlocker, QSpinBox, QTableWidget, QTableWidgetItem,
+    QPainter, QPalette, QPointF, QPushButton, QRectF, QSignalBlocker, QSizePolicy, QSpinBox, QTableWidget, QTableWidgetItem,
     QTimer, Qt, QVBoxLayout, QWidget, pyqtSignal,
 )
 
@@ -280,7 +280,7 @@ class _WorkloadChart(QWidget):
                     painter.drawText(QRectF(x + width / 2 - 18, plot.bottom(), 36, 23),
                                      Qt.AlignmentFlag.AlignCenter, str(index + 1))
             x = 120
-            for name, brush in zip(("Existing", "Introductions", "Follow-ups"), brushes):
+            for name, brush in zip(("Baseline", "Introductions", "Follow-ups"), brushes):
                 painter.fillRect(QRectF(x, 6, 13, 10), brush)
                 painter.drawText(x + 18, 16, name)
                 x += 36 + self.fontMetrics().horizontalAdvance(name)
@@ -323,6 +323,7 @@ class ForecastDialog(QDialog):
         self._length.setRange(1, MAX_DAYS)
         self._length.setValue(DEFAULT_DAYS)
         self._length.setSuffix(" days")
+        self._length.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self._status = QLabel()
         self._status.setTextFormat(Qt.TextFormat.PlainText)
         self._status.setWordWrap(True)
@@ -333,9 +334,9 @@ class ForecastDialog(QDialog):
         self._day = QSpinBox()
         self._day.setAccessibleName("Forecast study day")
         self._day.setRange(1, 1)
-        self._date = QLabel()
         self._counts = QLabel()
         self._counts.setAccessibleName("Forecast day counts")
+        self._counts.setWordWrap(True)
         self._day.valueChanged.connect(self._show_day)
         self._chart.day_pointed.connect(self._day.setValue)
 
@@ -348,7 +349,6 @@ class ForecastDialog(QDialog):
         detail = QHBoxLayout()
         detail.addWidget(QLabel("Study day"))
         detail.addWidget(self._day)
-        detail.addWidget(self._date)
         detail.addWidget(self._counts, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
@@ -384,6 +384,8 @@ class ForecastDialog(QDialog):
     def refresh(self) -> None:
         if not self._active():
             return
+        if self._review is not None:
+            self._review.reject()
         self._capture_version += 1
         self._inputs = None
         self._controls_enabled(False)
@@ -488,10 +490,11 @@ class ForecastDialog(QDialog):
             return
         start = datetime.fromtimestamp(self._inputs.snapshot.clock.start_at(0)).date()
         date = (start + timedelta(days=day - 1)).strftime("%a %b %d")
-        self._date.setText(f"Today · {date}" if day == 1 else date)
+        if day == 1:
+            date = f"Today · {date}"
         existing, introductions, follow_ups = self._chart.days[day - 1]
         self._counts.setText(
-            f"{existing} existing · {introductions} introductions · {follow_ups} follow-ups"
+            f"{date}   ·   {existing} baseline · {introductions} introductions · {follow_ups} follow-ups"
             f" · {existing + introductions + follow_ups} total"
         )
 
@@ -499,7 +502,6 @@ class ForecastDialog(QDialog):
         self._chart.days = ()
         self._chart.update()
         self._day.setEnabled(False)
-        self._date.clear()
         self._counts.clear()
         self._status.setText(f"Unable to load the forecast. {error}")
 

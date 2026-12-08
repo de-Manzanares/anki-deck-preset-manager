@@ -140,15 +140,6 @@ start of the next Anki study day. The inventory closes when you close your
 profile. Reopen it in another profile to see that profile's presets and
 assignments.
 
-## Development
-
-See the [developer guide](DEVELOPMENT.md) for setup and verification.
-
-## License
-
-Anki Deck Preset Manager is licensed under the [GNU Affero General Public
-License](LICENSE), version 3 or later (`AGPL-3.0-or-later`).
-
 ## Preview new-card workload
 
 Install the development checkout by copying its add-on folder to use the
@@ -165,7 +156,8 @@ value from 1 to 60 days.
   excluded. Use Ctrl or Command to select multiple entries.
 - **Introduce new cards from** follows the workload selection by default.
   You can choose a separate set of decks or presets, the collection, or
-  **No new cards** for the baseline.
+  **No new cards** for the baseline. The chart counts introductions and
+  follow-ups from source decks in the workload selection.
 
 Each bar counts distinct cards that day. The bottom segment shows the
 projected workload from previously studied cards. The top segments show
@@ -181,3 +173,12 @@ Change **New-card rates for this forecast** to preview a shared preset rate,
 set a **This deck** override for chosen decks, or clear overrides to inherit
 the preset. **Review rate change…** shows current and proposed daily rates
 for each affected deck, including any active **Today only** setting.
+
+## Development
+
+See the [developer guide](DEVELOPMENT.md) for setup and verification.
+
+## License
+
+Anki Deck Preset Manager is licensed under the [GNU Affero General Public
+License](LICENSE), version 3 or later (`AGPL-3.0-or-later`).
