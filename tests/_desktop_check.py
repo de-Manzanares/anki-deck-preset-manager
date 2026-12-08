@@ -1043,6 +1043,7 @@ class DesktopCheck:
         )
         before_cards = col.db.all("select * from cards order by id")
         before_answers = col.db.all("select * from revlog order by id")
+        graph_prefs_before_forecast = col._backend.get_graph_preferences()
         dialog = self.open_forecast()
         web = dialog.findChild(StatsWebView)
         assert web is not None, "The forecast should use the installed Stats webview."
@@ -1061,6 +1062,11 @@ class DesktopCheck:
                 if (!svg || !document.documentElement.dataset.forecastReady) return null;
                 return {
                     path: location.pathname,
+                    documentStart: performance.timeOrigin,
+                    legendVisible: document.querySelector(".forecast-legend")
+                        .getBoundingClientRect().bottom <= window.innerHeight,
+                    lastTickVisible: [...svg.querySelectorAll(".x-ticks .tick text")]
+                        .every(label => label.getBoundingClientRect().bottom <= window.innerHeight),
                     ticks: [...svg.querySelectorAll('.y-ticks .tick text')].map(x => Number(x.textContent)),
                     bars: [...svg.querySelectorAll('g.bars rect[data-forecast-day]')].map(bar => {
                         const binding = bar.__data__;
@@ -1094,6 +1100,7 @@ class DesktopCheck:
 
         check_counts("1 baseline · 2 introductions · 0 follow-ups · 3 total")
         initial = native_days(14)
+        assert initial["legendVisible"] and initial["lastTickVisible"]
         peak = initial["bars"][1]
         assert peak["total"] == 4 and max(initial["ticks"]) >= 4
         assert len(peak["stops"]) == 6 and peak["native"] == peak["stops"][0][1]
@@ -1104,6 +1111,12 @@ class DesktopCheck:
             .dispatchEvent(new PointerEvent("pointermove", {bubbles: true}))""")
         check_counts("1 baseline · 1 introductions · 2 follow-ups · 4 total")
         assert day.value() == 2
+        self.eval_web(web, """document.querySelector("[data-forecast-chart] svg")
+            .dispatchEvent(new PointerEvent("pointerleave"))""")
+        day.setValue(1)
+        self.eval_web(web, """document.querySelector('rect[data-forecast-day="2"]')
+            .dispatchEvent(new PointerEvent("pointermove", {bubbles: true}))""")
+        check_counts("1 baseline · 1 introductions · 2 follow-ups · 4 total")
         day.setValue(1)
         view.setCurrentText("Selected decks")
         view_decks = self.forecast_control(dialog, QListWidget, "Workload decks")
@@ -1130,21 +1143,25 @@ class DesktopCheck:
         width = web.width()
         dialog.resize(dialog.width() + 100, dialog.height() + 100)
         wait_until(lambda: web.width() > width, "native forecast resized")
-        assert native_days(60)["bars"][1]["total"] == 1
+        resized = native_days(60)
+        assert resized["bars"][1]["total"] == 1
+        assert resized["legendVisible"] and resized["lastTickVisible"]
         duration.setValue(1)
         wait_until(lambda: day.maximum() == 1 and day.value() == 1, "the one-day chart")
-        assert native_days(1)["bars"][0]["total"] == 1
+        one_day = native_days(1)
+        assert one_day["bars"][0]["total"] == 1
+        assert one_day["documentStart"] == initial["documentStart"]
 
         def check_ordinary_stats():
             active_col = self.mw.col
-            graph_prefs = active_col._backend.get_graph_preferences()
+            assert active_col._backend.get_graph_preferences() == graph_prefs_before_forecast
             stats = aqt.dialogs.open("NewDeckStats", self.mw)
             wait_until(lambda: self.eval_web(stats.form.web, """
                 Array.from(document.querySelectorAll(".graphs-container h1"))
                     .some(heading => heading.textContent === "Future Due")
             """), "ordinary native Future Due")
             assert not self.eval_web(stats.form.web, "Boolean(document.querySelector('[data-forecast-chart]'))")
-            assert active_col._backend.get_graph_preferences() == graph_prefs
+            assert active_col._backend.get_graph_preferences() == graph_prefs_before_forecast
             stats.close()
 
         check_ordinary_stats()

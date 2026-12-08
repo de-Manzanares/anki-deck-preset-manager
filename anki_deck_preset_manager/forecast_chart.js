@@ -7,18 +7,35 @@
 (() => {
     if (location.pathname !== "/graphs") return;
 
-    const { days, generation, responses, title } = forecastPayload;
+    let { days, generation, graphs } = forecastPayload;
+    const { preferences, title } = forecastPayload;
     const fetchNative = window.fetch.bind(window);
     window.fetch = (input, options) => {
         const url = new URL(input instanceof Request ? input.url : input, location.href);
         const method = options?.method ?? (input instanceof Request ? input.method : "GET");
-        if (method === "POST" && url.origin === location.origin && Object.hasOwn(responses, url.pathname)) {
-            const bytes = Uint8Array.from(atob(responses[url.pathname]), char => char.charCodeAt(0));
-            return Promise.resolve(new Response(bytes, {
-                headers: { "Content-Type": "application/binary" }
-            }));
+        if (method !== "POST" || url.origin !== location.origin) return fetchNative(input, options);
+        const replies = {
+            "/_anki/graphs": graphs,
+            "/_anki/getGraphPreferences": preferences,
+            "/_anki/setGraphPreferences": "",
+        };
+        if (!Object.hasOwn(replies, url.pathname)) {
+            if (url.pathname !== "/_anki/i18nResources") return fetchNative(input, options);
+            // i18n is the one shared application RPC the page actually needs.
+            // An aborted forecast startup must not open Anki's blocking alert.
+            return fetchNative(input, options).catch(error => {
+                if (error.name !== "TypeError") throw error;
+                return fetchNative(input, options).catch(retryError => {
+                    if (retryError.name !== "TypeError") throw retryError;
+                    console.warn("Forecast could not load Anki translations", retryError);
+                    throw new DOMException("Forecast translations unavailable", "AbortError");
+                });
+            });
         }
-        return fetchNative(input, options);
+        const bytes = Uint8Array.from(atob(replies[url.pathname]), char => char.charCodeAt(0));
+        return Promise.resolve(new Response(bytes, {
+            headers: { "Content-Type": "application/binary" }
+        }));
     };
 
     document.addEventListener("DOMContentLoaded", () => {
@@ -77,11 +94,21 @@
             body { margin: 0; overflow: hidden; }
             .graphs-container { display: block !important; width: 100% !important; margin: 0 !important; }
             [hidden] { display: none !important; }
-            [data-forecast-chart] { max-width: none !important; }
+            [data-forecast-chart] {
+                display: flex !important;
+                flex-direction: column;
+                box-sizing: border-box;
+                max-width: none !important;
+                height: 100vh;
+            }
+            [data-forecast-chart] .graph {
+                min-height: 0;
+                flex: 1 1 0 !important;
+            }
             [data-forecast-chart] .graph > :not(svg) { display: none !important; }
-            [data-forecast-chart] svg { display: block; width: 100%; max-height: calc(100vh - 63px); }
+            [data-forecast-chart] svg { display: block; width: 100%; height: 100%; }
             [data-forecast-chart] rect[data-forecast-extra] { visibility: hidden; }
-            .forecast-legend { text-align: center; margin-bottom: 4px; }
+            .forecast-legend { text-align: center; flex: 0 0 auto; margin-block: 4px; }
             .forecast-legend span + span { margin-inline-start: 1em; }
         `;
         document.head.append(style);
@@ -115,7 +142,8 @@
         const bars = svg?.querySelector("g.bars");
         // GraphRange.AllTime in the pinned bundled Future Due component.
         const all = card?.querySelector('input[type="radio"][value="3"]');
-        if (!bars || !all) return;
+        const search = document.getElementById("statisticsSearchText");
+        if (!bars || !all || !search) return;
 
         mountObserver.disconnect();
         const legend = onlyShowFutureDue(card, card.parentElement);
@@ -173,15 +201,35 @@
             subtree: true, childList: true, attributes: true, attributeFilter: ["fill"],
         });
         let pointedDay;
+        svg.addEventListener("pointerleave", () => { pointedDay = undefined; });
         svg.addEventListener("pointermove", event => {
             const hover = event.target.closest("g.hover-columns rect");
             const rect = event.target.closest("g.bars rect");
             const index = hover?.__data__?.[0]?.x0 ?? rect?.__data__?.x0;
-            if (index !== pointedDay && Number.isInteger(index) && index >= 0 && index < days.length) {
+            if (!Number.isInteger(index) || index < 0 || index >= days.length) {
+                pointedDay = undefined;
+            } else if (index !== pointedDay) {
                 pointedDay = index;
                 bridge(`forecast-day:${generation}:${index + 1}`);
             }
         });
+        window.updateForecast = payload => {
+            ({ days, generation, graphs } = payload);
+            ready = false;
+            pointedDay = undefined;
+            delete document.documentElement.dataset.forecastReady;
+            defs.replaceChildren();
+            for (const bar of bars.children) {
+                bar.style.removeProperty("fill");
+                delete bar.dataset.forecastGradient;
+            }
+            // The hidden native Stats controller bound these events to its
+            // Svelte search store. No such search reaches the collection.
+            search.value = `forecast-${generation}`;
+            search.dispatchEvent(new Event("input", { bubbles: true }));
+            search.dispatchEvent(new Event("change", { bubbles: true }));
+            queueColoring();
+        };
         all.click();
         queueColoring();
     }

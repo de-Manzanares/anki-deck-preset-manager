@@ -25,7 +25,8 @@ Gather UI inputs and update Qt on the main thread. Use `QueryOp` for long-runnin
 The forecast hosts the bundled Stats page in its own Anki Stats webview. A
 page-scoped script supplies a synthetic Future Due protobuf response, isolates
 the native chart, and colors the upper portions of native bars based on the
-projected counts. The adapter does not edit installed resources or persist
+projected counts. It keeps one page mounted while the controls change.
+The adapter does not edit installed resources or persist
 graph preferences. Verify the response fields, native daily bin binding,
 interactions, and ordinary Stats isolation on the pinned release when
 upgrading Anki.

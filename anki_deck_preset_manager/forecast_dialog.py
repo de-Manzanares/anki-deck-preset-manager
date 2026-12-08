@@ -506,7 +506,8 @@ class ForecastDialog(QDialog):
                 if error.current is not None:
                     self._open_review(error.current, notice)
             else:
-                self._rate_feedback.setText(f"Unable to save new-card rates. {error}")
+                self._mw.update_undo_actions()
+                self._rate_feedback.setText(f"No new-card rates were saved. {error}")
 
         CollectionOp(parent=self, op=perform).success(saved).failure(failed).run_in_background(
             initiator=self,

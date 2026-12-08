@@ -42,6 +42,8 @@ class ForecastChart(StatsWebView):
         self._script_source = Path(__file__).with_name("forecast_chart.js").read_text(encoding="utf-8")
         self._script: QWebEngineScript | None = None
         self._generation = 0
+        self._page_started = False
+        self._awaiting: int | None = None
         self.days: tuple[tuple[int, int, int], ...] = ()
         self._ready_timeout = QTimer(self)
         self._ready_timeout.setSingleShot(True)
@@ -54,22 +56,30 @@ class ForecastChart(StatsWebView):
             return
         self.days = days
         self._generation += 1
-        self._ready_timeout.stop()
-        self.hide_while_preserving_layout()
         if not days:
+            self.hide_while_preserving_layout()
             return
+        if self._awaiting is None:
+            self._send_data()
 
-        prefs = GraphPreferences(browser_links_supported=False, future_due_show_backlog=False)
+    def _send_data(self) -> None:
+        self._awaiting = self._generation
+        self._ready_timeout.start(8000)
         payload = {
             "generation": self._generation,
-            "title": tr.statistics_future_due_title(),
-            "days": days,
-            "responses": {
-                "/_anki/graphs": _graph_response(days),
-                "/_anki/getGraphPreferences": b64encode(prefs.SerializeToString()).decode("ascii"),
-                "/_anki/setGraphPreferences": "",
-            },
+            "days": self.days,
+            "graphs": _graph_response(self.days),
         }
+        if self._page_started:
+            # Update the existing Stats store through its search events instead
+            # of remounting the Svelte app or issuing another i18n request.
+            self.page().runJavaScript("window.updateForecast(" + dumps(payload) + ");")
+            return
+
+        self._page_started = True
+        prefs = GraphPreferences(browser_links_supported=False, future_due_show_backlog=False)
+        payload["title"] = tr.statistics_future_due_title()
+        payload["preferences"] = b64encode(prefs.SerializeToString()).decode("ascii")
         scripts = self.page().scripts()
         if self._script is not None:
             scripts.remove(self._script)
@@ -81,15 +91,21 @@ class ForecastChart(StatsWebView):
         script.setSourceCode("const forecastPayload = " + dumps(payload) + ";\n" + self._script_source)
         scripts.insert(script)
         self._script = script
-        self._ready_timeout.start(5000)
+        self.hide_while_preserving_layout()
         self.load_sveltekit_page("graphs", cache_bust=True)
 
     def _chart_command(self, command: str) -> None:
         if command == "close":
             self.close_requested.emit()
             return
-        if command == f"forecast-ready:{self._generation}":
+        if self._awaiting is not None and command == f"forecast-ready:{self._awaiting}":
             self._ready_timeout.stop()
+            if self.days and self._awaiting != self._generation:
+                self._send_data()
+                return
+            self._awaiting = None
+            if self.days:
+                self.show()
             return
         prefix = f"forecast-day:{self._generation}:"
         if command.startswith(prefix):
@@ -98,11 +114,14 @@ class ForecastChart(StatsWebView):
                 self.day_pointed.emit(int(day))
 
     def _not_ready(self) -> None:
+        self._page_started = False
+        self._awaiting = None
         self.days = ()
         self.hide_while_preserving_layout()
         self.failed.emit()
 
     def cleanup(self) -> None:
         self._generation += 1
+        self._awaiting = None
         self._ready_timeout.stop()
         super().cleanup()

@@ -51,8 +51,18 @@ def save_rates(col: Collection, confirmed: RatePreview) -> OpChanges:
     def save_batch() -> None:
         nonlocal changes
         undo_step = col.add_custom_undo_entry("Change New-Card Rates")
-        for deck in updates:
-            col._backend.update_deck(deck)
+        try:
+            for deck in updates:
+                col._backend.update_deck(deck)
+        except Exception as error:
+            # SQL rollback leaves Anki's in-memory history intact. Keep any
+            # recorded writes in one entry before rolling the data back, so
+            # traversing that entry cannot replay a failed deck update.
+            try:
+                col.merge_undo_entries(undo_step)
+            except Exception as undo_error:
+                error.add_note(f"Unable to group the rolled-back Undo entry: {undo_error}")
+            raise
         changes = col.merge_undo_entries(undo_step)
 
     # Anki serializes the operation and this transaction keeps an error on

@@ -137,6 +137,7 @@ class ForecastRateTest(TestCase):
         from anki_deck_preset_manager.forecast_rates import save_rates
 
         targets = {self.example.french, self.example.vocabulary}
+        self.col.decks.rename(self.example.trips, "Updated Trips")
         preview = self.preview("deck", targets, 12)
         update = self.col._backend.update_deck
         native_calls = []
@@ -153,3 +154,15 @@ class ForecastRateTest(TestCase):
                 save_rates(self.col, preview)
         self.assertEqual(set(native_calls), targets)
         self.assertEqual({did: self.deck(did) for did in targets}, before)
+
+        # Anki does not restore the in-memory history with its SQL transaction.
+        # The failed batch can leave one step, and neither direction may write a rate.
+        self.assertEqual(self.col.undo_status().undo, "Change New-Card Rates")
+        self.col.undo()
+        self.assertEqual({did: self.deck(did) for did in targets}, before)
+        self.col.redo()
+        self.assertEqual({did: self.deck(did) for did in targets}, before)
+        self.col.undo()
+        self.col.undo()
+        self.assertIsNotNone(self.col.decks.by_name("Trips"))
+        self.assertIsNone(self.col.decks.by_name("Updated Trips"))
