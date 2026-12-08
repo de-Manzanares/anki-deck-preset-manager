@@ -133,8 +133,10 @@ shown as a muted ancestor. [Copy the development add-on folder](#copy-the-add-on
 The preview shows every deck's current and proposed path and identifies
 subdecks that will switch from a different preset. The new top-level deck
 and preset both start with the selected deck's short name. Edit either
-name to resolve a conflict before confirming. If the move details change
-while the preview is open, review the refreshed details and confirm again.
+name to resolve a conflict before confirming. Choose a new preset name
+without double quotes or backslashes so Anki's default optimizer can find
+it. If the move details change while the preview is open, review the
+refreshed details and confirm again.
 Move any filtered deck out of the branch first so all decks that move can
 use the new preset.
 

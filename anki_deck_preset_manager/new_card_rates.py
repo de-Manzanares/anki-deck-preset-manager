@@ -9,7 +9,7 @@ from anki.decks_pb2 import Deck
 from anki.errors import NotFoundError
 
 from .inventory import AssignedDeck, Limit, Preset, deck_limit
-from .preset_updates import preset_for_update, save_presets
+from .preset_updates import preset_for_update, save_preset_only, save_presets
 
 
 MAX_NEW_CARDS = 9_999
@@ -76,7 +76,7 @@ def edit_deck_rate(
             raise StaleDeckRate
         config = preset_for_update(col, preset.id)
         config.config.new_per_day = rate
-        return save_presets(col, [config])
+        return save_preset_only(col, config, "Set Preset New-Card Limit")
 
     if scope is RateScope.TODAY_ONLY:
         if rate is None:

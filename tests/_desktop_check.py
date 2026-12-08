@@ -290,8 +290,9 @@ class DesktopCheck:
         old_limit = original_deck["newLimit"]
         preset_id = original_deck["conf"]
         preset_rate = col.decks.get_config(preset_id)["new"]["perDay"]
-        peer_name = "Languages::French::Vocabulary"
-        peer = col.decks.get_legacy(col.decks.id_for_name(peer_name))
+        peer_name = f"{path}::Rate Preview Peer"
+        peer_id = add_deck(col, peer_name, preset_id)
+        peer = col.decks.get_legacy(peer_id)
         shared_paths = {
             deck["name"] for deck in col.decks.all() if not deck["dyn"] and deck["conf"] == preset_id
         }
@@ -456,6 +457,7 @@ class DesktopCheck:
         )
         self.dialog.close()
         col.remove_notes(cards)
+        col.decks.remove([peer_id])
         col.decks.update_dict(original_deck)
         col.set_config("fsrs", previous_fsrs)
 
@@ -2758,6 +2760,11 @@ class DesktopCheck:
         fields["New top-level deck name"].setText("Moved Branch")
         assert text_rows(table, 1) == ["Moved Branch", "Moved Branch::Child"]
         assert not submit.isEnabled()
+        for incompatible in ('Preset "with quotes"', r"Preset with a \ slash"):
+            fields["New preset name"].setText(incompatible)
+            assert not submit.isEnabled()
+            assert any("default optimizer" in label.text() and "backslash" in label.text()
+                       for label in preview.findChildren(QLabel))
         fields["New preset name"].setText("Fitted Branch")
         assert submit.isEnabled()
         decks.rename(child, renamed_child)

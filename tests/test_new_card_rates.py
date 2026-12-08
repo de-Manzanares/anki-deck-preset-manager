@@ -35,6 +35,11 @@ class NewCardRatesTest(unittest.TestCase):
         from anki_deck_preset_manager.new_card_rates import RateScope, StaleDeckRate
 
         col, example = self.col, self.example
+        col.set_config("applyAllParentLimits", True)
+        col.remove_config("cardStateCustomizer")
+        col.remove_config("newCardsIgnoreReviewLimit")
+        col.remove_config("fsrsHealthCheck")
+        saved_options = col.all_config()
         original = col._backend.get_deck_config(example.language)
         saved_decks = {row.id: col._backend.get_deck(row.id) for row in col.decks.all_names_and_ids()}
         saved_presets = {row["id"]: col._backend.get_deck_config(row["id"])
@@ -46,6 +51,7 @@ class NewCardRatesTest(unittest.TestCase):
         self.assertTrue(self.edit(RateScope.PRESET, 0).deck_config)
         stored = col._backend.get_deck_config(example.language)
         self.assertEqual(stored.config.new_per_day, 0)
+        self.assertEqual(col.all_config(), saved_options)
         self.assertEqual(self.assigned().new.effective_today, 5)
         stored.config.new_per_day = original.config.new_per_day
         stored.mtime_secs, stored.usn = original.mtime_secs, original.usn
@@ -56,6 +62,11 @@ class NewCardRatesTest(unittest.TestCase):
         )
         col.undo()
         self.assertEqual(col._backend.get_deck_config(example.language), original)
+        self.assertEqual(col.all_config(), saved_options)
+        col.redo()
+        self.assertEqual(col._backend.get_deck_config(example.language).config.new_per_day, 0)
+        self.assertEqual(col.all_config(), saved_options)
+        col.undo()
 
         inventory = read_inventory(col)
         add_deck(col, "Newly assigned", example.language)
@@ -63,6 +74,27 @@ class NewCardRatesTest(unittest.TestCase):
         with self.assertRaises(StaleDeckRate):
             self.edit(RateScope.PRESET, 35, inventory=inventory)
         self.assertEqual(col.undo_status(), undo)
+
+    def test_shared_edit_rolls_back_if_restoring_native_options_fails(self):
+        from anki_deck_preset_manager.new_card_rates import RateScope
+
+        col = self.col
+        col.remove_config("cardStateCustomizer")
+        col.set_config("rateTestMarker", True, undoable=True)
+        saved_options = col.all_config()
+        original = col._backend.get_deck_config(self.example.language)
+        previous = col.undo_status()
+
+        with patch.object(col, "remove_config", side_effect=RuntimeError("Option write failed")):
+            with self.assertRaisesRegex(RuntimeError, "Option write failed"):
+                self.edit(RateScope.PRESET, 42)
+
+        self.assertEqual(col._backend.get_deck_config(original.id), original)
+        self.assertEqual(col.all_config(), saved_options)
+        status = col.undo_status()
+        self.assertEqual((status.undo, status.redo), (previous.undo, previous.redo))
+        col.undo()
+        self.assertIsNone(col.get_config("rateTestMarker"))
 
     def test_today_only_preserves_recurring_rate_clears_and_expires_on_native_rollover(self):
         from anki_deck_preset_manager.new_card_rates import RateScope, StaleDeckRate

@@ -1,12 +1,19 @@
 """Save deck presets through native Deck Options without selecting a deck."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from math import isnan
 
 from anki.collection import Collection, OpChanges
 from anki.deck_config_pb2 import DeckConfig
 from anki.decks import DeckConfigId, DeckId, UpdateDeckConfigs
+from anki.errors import InvalidInput
+
+
+_PRESET_SAVE_SETTINGS = (
+    "cardStateCustomizer", "newCardsIgnoreReviewLimit", "applyAllParentLimits", "fsrsHealthCheck",
+)
+_MISSING = object()
 
 
 def preset_for_update(col: Collection, preset_id: DeckConfigId) -> DeckConfig:
@@ -73,3 +80,75 @@ def save_presets(col: Collection, configs: Sequence[DeckConfig]) -> OpChanges:
         fsrs=options.fsrs,
         fsrs_health_check=options.fsrs_health_check,
     ))
+
+
+def save_preserving_collection_options(
+    col: Collection, undo_step: int, save: Callable[[], OpChanges],
+) -> OpChanges:
+    originals = {key: col.get_config(key, _MISSING) for key in _PRESET_SAVE_SETTINGS}
+    changes = save()
+    col.merge_undo_entries(undo_step)
+    # Native Deck Options writes effective defaults even when the keys were
+    # absent. Restore their exact values in the same undo step as the preset.
+    for key, original in originals.items():
+        if col.get_config(key, _MISSING) == original:
+            continue
+        if original is _MISSING:
+            col.remove_config(key)
+        else:
+            col.set_config(key, original, undoable=True)
+        col.merge_undo_entries(undo_step)
+    changes.config = False
+    return changes
+
+
+def save_preset_only(col: Collection, preset: DeckConfig, undo_title: str) -> OpChanges:
+    step = None
+    changes = None
+
+    def apply() -> None:
+        nonlocal step, changes
+        step = col.add_custom_undo_entry(undo_title)
+        try:
+            changes = save_preserving_collection_options(col, step, lambda: save_presets(col, [preset]))
+        except Exception:
+            discard_failed_undo_step(col, step)
+            raise
+
+    try:
+        col.db.transact(apply)
+    except Exception:
+        if changes is not None and step is not None:
+            # The outer transaction failed after the native write succeeded.
+            # Remove the in-memory undo step without writing to the collection.
+            rollback_native_writes(col, lambda: discard_failed_undo_step(col, step))
+        raise
+    assert changes is not None
+    return changes
+
+
+def discard_failed_undo_step(col: Collection, step: int) -> None:
+    try:
+        col.merge_undo_entries(step)
+    except InvalidInput:
+        # A failed native write already dropped this checkpoint.
+        return
+    col.undo()
+    # An undoable no-op clears the failed operation from Redo without changing the
+    # active deck. The surrounding DB transaction restores persistent state.
+    col.set_config("curDeck", col.get_config("curDeck"), undoable=True)
+
+
+class _RollbackNativeWrites(Exception):
+    """Signal that only the operation's in-memory effects should remain."""
+
+
+def rollback_native_writes(col: Collection, op: Callable[[], object]) -> None:
+    def run() -> None:
+        op()
+        raise _RollbackNativeWrites
+
+    try:
+        col.db.transact(run)
+    except _RollbackNativeWrites:
+        pass

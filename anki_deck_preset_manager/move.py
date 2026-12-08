@@ -1,6 +1,5 @@
 """Preview and move an ordinary deck branch using Anki's native undo operations."""
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
@@ -11,14 +10,14 @@ from unicodedata import category, normalize
 from anki.collection import Collection, OpChanges
 from anki.deck_config_pb2 import DeckConfig, DeckConfigsForUpdate
 from anki.decks import DeckConfigId, DeckId, UpdateDeckConfigs
-from anki.errors import InvalidInput, NotFoundError
+from anki.errors import NotFoundError
+
+from .preset_updates import (
+    discard_failed_undo_step, rollback_native_writes, save_preserving_collection_options,
+)
 
 
 MOVE_TITLE = "Move to Top Level"
-_PRESET_SAVE_SETTINGS = (
-    "cardStateCustomizer", "newCardsIgnoreReviewLimit", "applyAllParentLimits", "fsrsHealthCheck",
-)
-_MISSING = object()
 
 
 @dataclass(frozen=True)
@@ -64,6 +63,10 @@ class MovePreview:
             raise ValueError(f"The deck name “{deck}” is already in use.")
         if not preset or any(category(character) == "Cc" for character in preset):
             raise ValueError("Enter a preset name without control characters.")
+        if '"' in preset or "\\" in preset:
+            raise ValueError(
+                "Choose a preset name without double quotes or backslashes so Anki’s default optimizer can find it."
+            )
         if preset.casefold() in self.preset_names:
             raise ValueError(f"The preset name “{preset}” is already in use.")
         return MoveChoice(deck, preset)
@@ -135,7 +138,7 @@ def _validate_current(col: Collection, snapshot: MovePreview, choice: MoveChoice
 
 def _optimize(
     col: Collection, snapshot: MovePreview, options: DeckConfigsForUpdate,
-) -> tuple[float, ...] | None:
+) -> tuple[tuple[float, ...], bool]:
     settings = snapshot.source.config
     start = settings.ignore_revlogs_before_date
     current_params = tuple(settings.fsrs_params_6 or settings.fsrs_params_5 or settings.fsrs_params_4)
@@ -161,17 +164,19 @@ def _optimize(
     if not response.fsrs_items:
         raise RuntimeError("This branch has too little usable review history to optimize FSRS.")
     if not response.params:
-        return None
+        return current_params, False
     # Native Deck Options keeps the current values when their four-decimal
     # representations match, and does not materialize implicit defaults.
     precision = Decimal("0.0001")
+
+    def displayed(weight: float) -> str:
+        return str(Decimal(weight or 0.0).quantize(precision, rounding=ROUND_HALF_UP))
+
     if len(current_params) == len(response.params) and all(
-        Decimal(before).quantize(precision, rounding=ROUND_HALF_UP)
-        == Decimal(after).quantize(precision, rounding=ROUND_HALF_UP)
-        for before, after in zip(current_params, response.params)
+        displayed(before) == displayed(after) for before, after in zip(current_params, response.params)
     ):
-        return None
-    return tuple(response.params)
+        return current_params, False
+    return tuple(response.params), True
 
 
 def _check_preset_save(col: Collection, options: DeckConfigsForUpdate) -> None:
@@ -225,7 +230,7 @@ def move_to_top_level(col: Collection, snapshot: MovePreview, choice: MoveChoice
 
     def apply() -> None:
         nonlocal result, step
-        weights = _optimize(col, current, col.decks.get_deck_configs_for_update(root_id))
+        weights, weights_changed = _optimize(col, current, col.decks.get_deck_configs_for_update(root_id))
         validated = _validate_current(col, snapshot, choice)
         options = col.decks.get_deck_configs_for_update(root_id)
         _check_preset_save(col, options)
@@ -234,20 +239,21 @@ def move_to_top_level(col: Collection, snapshot: MovePreview, choice: MoveChoice
             raise RuntimeError("Check the date for ignoring reviews in the source preset’s Deck Options.")
         clone = DeckConfig(name=choice.preset_name, config=validated.source.config)
         clone.config.ClearField("param_search")
-        if weights is not None:
-            clone.config.fsrs_params_6[:] = weights
+        # Native saves clear older FSRS fields if FSRS6 is empty. Supply
+        # retained legacy parameters as Deck Options does when opening a preset.
+        clone.config.fsrs_params_6[:] = weights
         step = col.add_custom_undo_entry(MOVE_TITLE)
         try:
-            result = _apply_move(col, validated, choice, clone, options, step, weights is not None)
+            result = _apply_move(col, validated, choice, clone, options, step, weights_changed)
         except Exception:
-            _discard_failed_undo_step(col, step)
+            discard_failed_undo_step(col, step)
             raise
 
     try:
         # Warm Anki's timing cache without keeping the default settings the
         # first timing read may save. The preparation transaction also covers
         # timing reads if a study-day rollover invalidates that cache.
-        _rollback_native_writes(col, lambda: col.sched.day_cutoff)
+        rollback_native_writes(col, lambda: col.sched.day_cutoff)
         col.db.transact(apply)
     except StaleMove as error:
         # Read the replacement preview from the collection after rollback.
@@ -260,7 +266,7 @@ def move_to_top_level(col: Collection, snapshot: MovePreview, choice: MoveChoice
             try:
                 # The data has already been restored by DBProxy. Remove the
                 # in-memory checkpoint and roll back the Undo writes too.
-                _rollback_native_writes(col, lambda: _discard_failed_undo_step(col, step))
+                rollback_native_writes(col, lambda: discard_failed_undo_step(col, step))
             except Exception as cleanup_error:
                 raise RuntimeError(
                     f"Unable to move this branch. {error} Anki also could not update its Undo history. "
@@ -281,21 +287,9 @@ def _apply_move(
     weights_changed: bool,
 ) -> MoveResult:
     root_id = preview.root.id
-    original_settings = {key: col.get_config(key, _MISSING) for key in _PRESET_SAVE_SETTINGS}
-    changes = _save_clone(col, clone, options)
-    col.merge_undo_entries(step)
+    changes = save_preserving_collection_options(col, step, lambda: _save_clone(col, clone, options))
     if changes.card or changes.deck:
         raise RuntimeError("Anki tried to change scheduling or assignments while creating the preset.")
-    # Saving Deck Options can materialize default global settings. Keep
-    # their original values, including missing keys, in the same undo step.
-    for key, original in original_settings.items():
-        if col.get_config(key, _MISSING) == original:
-            continue
-        if original is _MISSING:
-            col.remove_config(key)
-        else:
-            col.set_config(key, original, undoable=True)
-        col.merge_undo_entries(step)
     preset_id = next(
         DeckConfigId(entry.config.id)
         for entry in col.decks.get_deck_configs_for_update(root_id).all_config
@@ -314,30 +308,3 @@ def _apply_move(
         col._backend.update_deck(updated)
         changes = col.merge_undo_entries(step)
     return MoveResult(changes, preset_id, weights_changed)
-
-
-def _discard_failed_undo_step(col: Collection, step: int) -> None:
-    try:
-        col.merge_undo_entries(step)
-    except InvalidInput:
-        # A failed native write already dropped this checkpoint.
-        return
-    col.undo()
-    # An undoable no-op clears the failed move from Redo without changing the
-    # active deck. The surrounding DB transaction restores persistent state.
-    col.set_config("curDeck", col.get_config("curDeck"), undoable=True)
-
-
-class _RollbackNativeWrites(Exception):
-    """Signal that only the operation's in-memory effects should remain."""
-
-
-def _rollback_native_writes(col: Collection, op: Callable[[], object]) -> None:
-    def run() -> None:
-        op()
-        raise _RollbackNativeWrites
-
-    try:
-        col.db.transact(run)
-    except _RollbackNativeWrites:
-        pass

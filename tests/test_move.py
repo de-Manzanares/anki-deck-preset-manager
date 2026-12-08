@@ -275,6 +275,42 @@ class MoveTest(TestCase):
         self.assertEqual(immediate.fsrs_items, expected.fsrs_items)
         self.assertEqual(list(immediate.params), list(clone.config.fsrs_params_6))
 
+    def test_optimizer_compatible_preset_names_keep_exact_deck_and_source_names(self):
+        col = self.col
+        cards = add_move_history(col, {self.root: 8, self.child: 8})
+        expected_cards = {*cards[self.root], *cards[self.child]}
+
+        for character in ('"', "\\"):
+            with self.subTest(character=character):
+                source = col._backend.get_deck_config(self.root_preset)
+                source.name = f"Original{character}Preset"
+                source.config.param_search = "deck:Unrelated"
+                save_presets(col, [source])
+                source = col._backend.get_deck_config(self.root_preset)
+                exact_path = f"Moved{character}Branch"
+                snapshot = self.preview()
+                before, undo = self.content(), col.undo_status()
+                with self.assertRaisesRegex(ValueError, "default optimizer"):
+                    snapshot.choice(MoveChoice(exact_path, f"New{character}Preset"))
+                self.assertEqual(self.content(), before)
+                self.assertEqual(col.undo_status(), undo)
+
+                result = move_to_top_level(col, snapshot, MoveChoice(exact_path, "Compatible Preset"))
+                self.assertEqual(self.decks.name(self.root), exact_path)
+                self.assertEqual(col._backend.get_deck_config(source.id), source)
+                clone = col._backend.get_deck_config(result.preset_id)
+                self.assertFalse(clone.config.param_search)
+                search = 'preset:"Compatible Preset" -is:suspended'
+                self.assertEqual(set(col.find_cards(search)), expected_cards)
+                native = col._backend.compute_fsrs_params(
+                    search=search, current_params=clone.config.fsrs_params_6, ignore_revlogs_before_ms=0,
+                    num_of_relearning_steps=1, health_check=False,
+                )
+                self.assertGreater(native.fsrs_items, 0)
+                self.assertEqual(list(native.params), list(clone.config.fsrs_params_6))
+                col.undo()
+                self.assertEqual(self.content(), before)
+
     def test_move_retains_implicit_defaults_when_native_reports_usable_history(self):
         source = self.col._backend.get_deck_config(self.root_preset)
         self.assertFalse(source.config.fsrs_params_6)
@@ -289,6 +325,24 @@ class MoveTest(TestCase):
         self.assertTrue(fit.call_args.kwargs["health_check"])
         clone = self.col._backend.get_deck_config(result.preset_id)
         self.assertEqual(clone.config, source.config)
+
+    def test_move_retains_legacy_weights_when_native_match_at_four_decimals(self):
+        col = self.col
+        source = col._backend.get_deck_config(self.root_preset)
+        legacy = [1.0] * 19
+        source.config.fsrs_params_5[:] = legacy
+        stored = source.config.SerializeToString().hex()
+        col.db.execute(f"update deck_config set config = x'{stored}' where id = ?", source.id)
+        nearby_fit = ComputeFsrsParamsResponse(params=[1.00001] * len(legacy), fsrs_items=21)
+
+        with patch.object(col._backend, "compute_fsrs_params", return_value=nearby_fit) as fit:
+            result = move_to_top_level(col, self.preview(), self.choice)
+
+        self.assertEqual(list(fit.call_args.kwargs["current_params"]), legacy)
+        self.assertFalse(result.weights_changed)
+        clone = col._backend.get_deck_config(result.preset_id)
+        self.assertEqual(list(clone.config.fsrs_params_6), legacy)
+        self.assertEqual(col._backend.get_deck_config(source.id), source)
 
     def _backend_decks(self):
         return {deck.id: self.col._backend.get_deck(deck.id) for deck in self.decks.all_names_and_ids()}
