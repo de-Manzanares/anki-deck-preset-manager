@@ -132,10 +132,17 @@ changes in memory.
 - **Introduce new cards.** Choose no decks, selected decks, or all decks.
   Introduce unseen cards from the chosen decks at their daily new-card rates,
   limited by each deck's remaining supply. Introduce each card only once.
-- **Show workload for.** Choose one deck or the whole collection. This
-  filters the displayed forecast independently of which decks introduce cards.
-  Both controls leave the preset history pools unchanged.
-- **Forecast length.** Choose how many study days to project.
+  Introduction sources follow the workload selection by default. The user can
+  choose sources independently by deck, preset, or collection, or turn them off.
+- **Show workload for.** Choose selected ordinary decks, selected presets, or
+  the collection. A deck selection is direct and a preset selection is the
+  union of its direct ordinary assignments. Both controls leave the preset
+  history pools unchanged.
+- **Forecast length.** Choose 1 to 60 Anki study days starting today. The
+  default is 14 days.
+- **New-card rate preview.** Compare a proposed shared preset rate, a This deck
+  override for selected decks, or clearing overrides. Use an active Today only
+  value on the first forecast day and the ongoing rate on later days.
 
 Use the projected workload with zero introductions as the base of each day's
 bar. Build that baseline by simulating forward from the current due dates.

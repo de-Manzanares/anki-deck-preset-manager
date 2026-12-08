@@ -26,6 +26,7 @@ class Preset:
     id: DeckConfigId
     name: str
     decks: tuple[AssignedDeck, ...]
+    new_per_day: int
 
 
 @dataclass(frozen=True)
@@ -40,15 +41,16 @@ def _limit(deck: DeckDict, key: str, preset: int, study_day: int) -> Limit:
     return Limit(preset, deck.get(key), active)
 
 
-def read_inventory(col: Collection) -> Inventory:
+def read_inventory(
+    col: Collection, *, timing: tuple[int, int] | None = None,
+) -> Inventory:
     configs = {
         DeckConfigId(int(config["id"])): config
         for config in col.decks.all_config()
     }
     assignments: dict[DeckConfigId, list[AssignedDeck]] = {key: [] for key in configs}
     decks = col.decks.all()
-    day_cutoff = col.sched.day_cutoff
-    study_day = col.sched.today
+    study_day, day_cutoff = timing if timing is not None else (col.sched.today, col.sched.day_cutoff)
     for deck in decks:
         if deck["dyn"]:
             continue
@@ -70,6 +72,7 @@ def read_inventory(col: Collection) -> Inventory:
                 tuple(sorted(
                     assignments[preset_id], key=lambda deck: (deck.path.casefold(), deck.id)
                 )),
+                config["new"]["perDay"],
             )
             for preset_id, config in configs.items()
         ),

@@ -148,3 +148,36 @@ See the [developer guide](DEVELOPMENT.md) for setup and verification.
 
 Anki Deck Preset Manager is licensed under the [GNU Affero General Public
 License](LICENSE), version 3 or later (`AGPL-3.0-or-later`).
+
+## Preview new-card workload
+
+Install the development checkout by copying its add-on folder to use the
+forecast. [Copy the add-on folder](#copy-the-add-on-folder)
+
+In the manager, choose **Tools → Workload Forecast…**. The forecast starts
+today and defaults to 14 Anki study days. Set **Forecast length** to any
+value from 1 to 60 days.
+
+- **Show workload for** chooses the collection, selected decks, or selected
+  presets. A deck selection includes cards directly in those decks. Select
+  any subdecks you also want to include. A preset selection includes all
+  ordinary decks directly using any selected preset. Filtered decks are
+  excluded. Use Ctrl or Command to select multiple entries.
+- **Introduce new cards from** follows the workload selection by default.
+  You can choose a separate set of decks or presets, the collection, or
+  **No new cards** for the baseline.
+
+Each bar counts distinct cards that day. The bottom segment shows the
+projected workload from previously studied cards. The top segments show
+new introductions and the later follow-ups from those cards. Hover over
+a bar or use the **Study day** field to see the date, counts, and total.
+The forecast uses existing due dates and past answers. It uses available
+unseen cards and per-deck new-card rates, honoring **Today only** on the
+first day. It does not model parent-deck limits, review limits, or how many
+of today's new-card slots you have already used. Forecasting leaves your
+card scheduling and review history intact.
+
+Change **New-card rates for this forecast** to preview a shared preset rate,
+set a **This deck** override for chosen decks, or clear overrides to inherit
+the preset. **Review rate change…** shows current and proposed daily rates
+for each affected deck, including any active **Today only** setting.

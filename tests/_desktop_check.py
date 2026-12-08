@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import anki.lang
 from anki.collection import Collection, OpChanges
+from anki.consts import QUEUE_TYPE_REV, QUEUE_TYPE_SUSPENDED
 from anki.decks import DEFAULT_DECK_CONF_ID, DEFAULT_DECK_ID, UpdateDeckConfigs
 from anki.utils import point_version
 import aqt
@@ -23,7 +24,7 @@ from aqt.operations.deck import rename_deck, update_deck_configs
 from aqt.profiles import ProfileManager
 from aqt.qt import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QItemSelectionModel, QLabel, QLineEdit,
-    QListWidget, QMenuBar, QPalette, QPushButton, QTableWidget, QTimer, QTreeWidget, Qt,
+    QListWidget, QMenuBar, QPalette, QPushButton, QSpinBox, QTableWidget, QTimer, QTreeWidget, Qt,
 )
 from PyQt6.QtTest import QTest
 
@@ -987,6 +988,101 @@ class DesktopCheck:
         for preset in (skip_preset, unchanged, unresolved):
             decks.remove_config(preset)
 
+    @staticmethod
+    def forecast_control(dialog, cls, name):
+        return next(widget for widget in dialog.findChildren(cls)
+                    if widget.accessibleName() == name)
+
+    def open_forecast(self):
+        self.open_inventory(count=len(self.mw.col.decks.all_config()))
+        tools = self.dialog.findChild(QMenuBar).actions()[1].menu()
+        next(action for action in tools.actions() if action.text() == "Workload Forecast…").trigger()
+        return wait_until(lambda: next(
+            (window for window in self.mw.app.topLevelWidgets()
+             if window.isVisible() and window.windowTitle() == "New-card Workload Forecast"),
+            None,
+        ), "the workload forecast")
+
+    def forecast_chart(self):
+        col = self.mw.col
+        decks = {deck["name"]: deck["id"] for deck in col.decks.all()}
+        french = "Languages::French"
+        vocabulary = "Languages::French::Vocabulary"
+
+        def card(path, queue=None):
+            note = col.new_note(col.models.by_name("Basic"))
+            note["Front"] = f"Forecast card {col.note_count()}"
+            note["Back"] = "Answer"
+            col.add_note(note, decks[path])
+            added = note.cards()[0]
+            if queue is not None:
+                added.queue = queue
+                added.due = col.sched.today
+                col.update_card(added)
+            return added.id
+
+        card(french)
+        card(vocabulary)
+        card(french, QUEUE_TYPE_REV)
+        training = card(vocabulary, QUEUE_TYPE_SUSPENDED)
+        col.db.execute(
+            "INSERT INTO revlog VALUES (?, ?, -1, 3, 1, 0, 2500, 500, 1)",
+            int(time.time() * 1000) - 86_400_000, training,
+        )
+        before_cards = col.db.all("select * from cards order by id")
+        before_answers = col.db.all("select * from revlog order by id")
+        dialog = self.open_forecast()
+        counts = self.forecast_control(dialog, QLabel, "Forecast day counts")
+        duration = self.forecast_control(dialog, QSpinBox, "Forecast length")
+        day = self.forecast_control(dialog, QSpinBox, "Forecast study day")
+        view = self.forecast_control(dialog, QComboBox, "Show workload for")
+        sources = self.forecast_control(dialog, QComboBox, "Introduce new cards from")
+
+        def check_counts(expected):
+            wait_until(lambda: counts.text() == expected, expected)
+
+        check_counts("1 existing · 2 introductions · 0 follow-ups · 3 total")
+        assert (duration.value(), duration.minimum(), duration.maximum(), day.maximum()) == (14, 1, 60, 14)
+        day.setFocus()
+        QTest.keyClick(day, Qt.Key.Key_Up)
+        check_counts("1 existing · 0 introductions · 2 follow-ups · 3 total")
+        day.setValue(1)
+        view.setCurrentText("Selected decks")
+        view_decks = self.forecast_control(dialog, QListWidget, "Workload decks")
+        assert "Filtered" not in [view_decks.item(i).text() for i in range(view_decks.count())]
+        view_decks.findItems(french, Qt.MatchFlag.MatchExactly)[0].setSelected(True)
+        check_counts("1 existing · 1 introductions · 0 follow-ups · 2 total")
+        view.setCurrentText("Selected presets")
+        view_presets = self.forecast_control(dialog, QListWidget, "Workload presets")
+        view_presets.findItems("Language Review", Qt.MatchFlag.MatchExactly)[0].setSelected(True)
+        check_counts("1 existing · 2 introductions · 0 follow-ups · 3 total")
+        sources.setCurrentText("Selected decks")
+        source_decks = self.forecast_control(dialog, QListWidget, "Introduction decks")
+        source_decks.findItems(vocabulary, Qt.MatchFlag.MatchExactly)[0].setSelected(True)
+        view.setCurrentText("Collection")
+        check_counts("1 existing · 1 introductions · 0 follow-ups · 2 total")
+        day.setValue(2)
+        check_counts("1 existing · 0 introductions · 1 follow-ups · 2 total")
+        sources.setCurrentText("No new cards")
+        check_counts("1 existing · 0 introductions · 0 follow-ups · 1 total")
+        duration.setValue(1)
+        wait_until(lambda: day.maximum() == 1 and day.value() == 1, "the one-day chart")
+        assert col.db.all("select * from cards order by id") == before_cards
+        assert col.db.all("select * from revlog order by id") == before_answers
+
+        original = self.mw.pm.name
+        self.switch_profile("Other Profile")
+        assert not any(window.isVisible() and window.windowTitle() == "New-card Workload Forecast"
+                       for window in self.mw.app.topLevelWidgets())
+        other = self.open_forecast()
+        other_view = self.forecast_control(other, QComboBox, "Show workload for")
+        wait_until(other_view.isEnabled, "the other profile's forecast")
+        other_view.setCurrentText("Selected decks")
+        other_decks = self.forecast_control(other, QListWidget, "Workload decks")
+        assert [other_decks.item(i).text() for i in range(other_decks.count())] == ["Other Profile Deck"]
+        self.dialog.close()
+        self.switch_profile(original)
+
     def profile(self):
         from anki_deck_preset_manager import dialog
 
@@ -1344,7 +1440,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
                 "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename",
                 "default_layout", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "rollover", "rollover_timer", "deck_layout",
-                "external_operations", "operation_bursts", "profile", "layout_persistence",
+                "external_operations", "operation_bursts", "forecast_chart", "profile", "layout_persistence",
             ]:
                 getattr(desktop, name)()
                 print(f"Anki {aqt.appVersion} {name} check passed", flush=True)

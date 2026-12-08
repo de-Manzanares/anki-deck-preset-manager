@@ -2,7 +2,8 @@
 
 from bisect import bisect_left
 from collections import Counter, defaultdict, deque
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from concurrent.futures import CancelledError
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from heapq import heapify, heappop, heappush
@@ -247,11 +248,14 @@ def simulate_forecast(
     daily_introductions: Mapping[DeckId, int],
     *,
     seed: int = 0,
+    first_day_rates: Mapping[DeckId, int] | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> ForecastResult:
     """Project one seeded realization for horizon study days, starting today."""
     if type(horizon) is not int or horizon <= 0:
         raise ValueError("Forecast horizon must be a positive integer")
-    for deck_id, rate in daily_introductions.items():
+    today_rates = first_day_rates or {}
+    for deck_id, rate in (*daily_introductions.items(), *today_rates.items()):
         if deck_id not in snapshot.decks:
             raise ValueError(f"Unknown introduction deck {deck_id}")
         if type(rate) is not int or rate < 0:
@@ -276,21 +280,31 @@ def simulate_forecast(
     heapify(due)
     stocks = {
         deck_id: deque(snapshot.decks[deck_id].unseen_card_ids)
-        for deck_id, rate in daily_introductions.items() if rate
+        for deck_id in daily_introductions.keys() | today_rates.keys()
+        if daily_introductions.get(deck_id) or today_rates.get(deck_id)
     }
     workloads = {deck_id: [] for deck_id in snapshot.decks}
     gaps = []
     for day in range(horizon):
+        if cancelled is not None and cancelled():
+            raise CancelledError
         start = clock.captured_at if day == 0 else clock.start_at(day)
         end = clock.start_at(day + 1)
         for deck_id, stock in stocks.items():
-            for _ in range(min(daily_introductions[deck_id], len(stock))):
+            rate = daily_introductions.get(deck_id, 0)
+            if day == 0:
+                rate = today_rates.get(deck_id, rate)
+            for _ in range(min(rate, len(stock))):
                 heappush(due, _DueAnswer(start, stock.popleft(), deck_id, 1, day))
 
         cards = Counter()
         answers = Counter()
         seen = set()
+        processed = 0
         while due and due[0].at < end:
+            if cancelled is not None and processed % 4096 == 0 and cancelled():
+                raise CancelledError
+            processed += 1
             event = heappop(due)
             if event.introduced_day is None:
                 category = "existing"
