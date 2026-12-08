@@ -13,17 +13,19 @@ from unittest.mock import patch
 
 import anki.lang
 from anki.collection import Collection, OpChanges
+from anki.consts import QUEUE_TYPE_REV, QUEUE_TYPE_SUSPENDED
 from anki.decks import DEFAULT_DECK_CONF_ID, DEFAULT_DECK_ID, UpdateDeckConfigs
 from anki.utils import point_version
 import aqt
 from aqt import gui_hooks
 from aqt.deckoptions import DeckOptionsDialog
-from aqt.operations.collection import redo, undo
+from aqt.operations.collection import redo, set_preferences, undo
 from aqt.operations.deck import rename_deck, update_deck_configs
 from aqt.profiles import ProfileManager
+from aqt.webview import StatsWebView
 from aqt.qt import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QItemSelectionModel, QLabel, QLineEdit,
-    QListWidget, QMenuBar, QPalette, QPushButton, QTableWidget, QTimer, QTreeWidget, Qt,
+    QListWidget, QMenuBar, QPalette, QPushButton, QSpinBox, QTableWidget, QTimer, QTreeWidget, Qt,
 )
 from PyQt6.QtTest import QTest
 
@@ -1027,6 +1029,356 @@ class DesktopCheck:
         decks.update_config(travel)
         self.dialog.close()
 
+    @staticmethod
+    def eval_web(web, script):
+        values = []
+        web.page().runJavaScript(script, values.append)
+        wait_until(lambda: values, "webview JavaScript")
+        return values[0]
+
+    @staticmethod
+    def forecast_control(dialog, cls, name):
+        return next(widget for widget in dialog.findChildren(cls)
+                    if widget.accessibleName() == name)
+
+    def open_forecast(self):
+        self.open_inventory(count=len(self.mw.col.decks.all_config()))
+        tools = self.dialog.findChild(QMenuBar).actions()[1].menu()
+        next(action for action in tools.actions() if action.text() == "Workload Forecast…").trigger()
+        return wait_until(lambda: next(
+            (window for window in self.mw.app.topLevelWidgets()
+             if window.isVisible() and window.windowTitle() == "New-card Workload Forecast"),
+            None,
+        ), "the workload forecast")
+
+    def forecast_chart(self):
+        col = self.mw.col
+        shared = col.decks.add_config("Forecast Chart Test")
+        shared["new"]["perDay"] = 1
+        col.decks.update_config(shared)
+        french = "Forecast French"
+        vocabulary = "Forecast French::Vocabulary"
+        decks = {path: add_deck(col, path, shared["id"]) for path in (french, vocabulary)}
+
+        def card(path, queue=None):
+            note = col.new_note(col.models.by_name("Basic"))
+            note["Front"] = f"Forecast card {col.note_count()}"
+            note["Back"] = "Answer"
+            col.add_note(note, decks[path])
+            added = note.cards()[0]
+            if queue is not None:
+                added.queue = queue
+                added.due = col.sched.today
+                col.update_card(added)
+            return added.id
+
+        card(french)
+        card(vocabulary)
+        card(vocabulary)
+        card(french, QUEUE_TYPE_REV)
+        training = card(vocabulary, QUEUE_TYPE_SUSPENDED)
+        col.db.execute(
+            "INSERT INTO revlog VALUES (?, ?, -1, 3, 1, 0, 2500, 500, 1)",
+            int(time.time() * 1000) - 86_400_000, training,
+        )
+        before_cards = col.db.all("select * from cards order by id")
+        before_answers = col.db.all("select * from revlog order by id")
+        graph_prefs_before_forecast = col._backend.get_graph_preferences()
+        dialog = self.open_forecast()
+        web = dialog.findChild(StatsWebView)
+        assert web is not None, "The forecast should use the installed Stats webview."
+        counts = self.forecast_control(dialog, QLabel, "Forecast day counts")
+        duration = self.forecast_control(dialog, QSpinBox, "Forecast length")
+        day = self.forecast_control(dialog, QSpinBox, "Forecast study day")
+        view = self.forecast_control(dialog, QComboBox, "Show workload for")
+        sources = self.forecast_control(dialog, QComboBox, "Introduce new cards from")
+
+        def check_counts(expected):
+            wait_until(lambda: counts.text().endswith(expected), expected)
+
+        def graph():
+            return self.eval_web(web, """(() => {
+                const svg = document.querySelector('[data-forecast-chart] svg');
+                if (!svg || !document.documentElement.dataset.forecastReady) return null;
+                return {
+                    path: location.pathname,
+                    documentStart: performance.timeOrigin,
+                    legendVisible: document.querySelector(".forecast-legend")
+                        .getBoundingClientRect().bottom <= window.innerHeight,
+                    lastTickVisible: [...svg.querySelectorAll(".x-ticks .tick text")]
+                        .every(label => label.getBoundingClientRect().bottom <= window.innerHeight),
+                    ticks: [...svg.querySelectorAll('.y-ticks .tick text')].map(x => Number(x.textContent)),
+                    bars: [...svg.querySelectorAll('g.bars rect[data-forecast-day]')].map(bar => {
+                        const binding = bar.__data__;
+                        const key = bar.dataset.forecastGradient;
+                        const gradient = key && document.getElementById(key);
+                        return {
+                            range: [binding.x0, binding.x1],
+                            total: binding.reduce((sum, datum) => sum + datum[1], 0),
+                            width: Number(bar.getAttribute('width')),
+                            native: bar.getAttribute('fill'),
+                            stops: gradient ? [...gradient.children].map(stop => [
+                                Number(stop.getAttribute('offset')),
+                                stop.getAttribute('stop-color'),
+                            ]) : [],
+                        };
+                    }),
+                };
+            })()""")
+
+        def native_days(length, expected=None):
+            def ready():
+                current = graph()
+                if (current and len(current["bars"]) == length and current["ticks"]
+                        and (expected is None or expected(current["bars"]))):
+                    return current
+
+            data = wait_until(ready, "native Future Due buckets")
+            assert data["path"] == "/graphs"
+            assert [bar["range"] for bar in data["bars"]] == [[i, i + 1] for i in range(length)]
+            return data
+
+        check_counts("1 baseline · 2 introductions · 0 follow-ups · 3 total")
+        initial = native_days(14)
+        assert initial["legendVisible"] and initial["lastTickVisible"]
+        peak = initial["bars"][1]
+        assert peak["total"] == 4 and max(initial["ticks"]) >= 4
+        assert len(peak["stops"]) == 6 and peak["native"] == peak["stops"][0][1]
+        assert [stop[0] for stop in peak["stops"]] == [0, .25, .25, .5, .5, 1]
+        assert len({stop[1] for stop in peak["stops"]}) == 3
+        assert (duration.value(), duration.minimum(), duration.maximum(), day.maximum()) == (14, 1, 60, 14)
+        self.eval_web(web, """document.querySelector('rect[data-forecast-day="2"]')
+            .dispatchEvent(new PointerEvent("pointermove", {bubbles: true}))""")
+        check_counts("1 baseline · 1 introductions · 2 follow-ups · 4 total")
+        assert day.value() == 2
+        self.eval_web(web, """document.querySelector("[data-forecast-chart] svg")
+            .dispatchEvent(new PointerEvent("pointerleave"))""")
+        day.setValue(1)
+        self.eval_web(web, """document.querySelector('rect[data-forecast-day="2"]')
+            .dispatchEvent(new PointerEvent("pointermove", {bubbles: true}))""")
+        check_counts("1 baseline · 1 introductions · 2 follow-ups · 4 total")
+        day.setValue(1)
+        view.setCurrentText("Selected decks")
+        view_decks = self.forecast_control(dialog, QListWidget, "Workload decks")
+        assert "Filtered" not in [view_decks.item(i).text() for i in range(view_decks.count())]
+        view_decks.findItems(french, Qt.MatchFlag.MatchExactly)[0].setSelected(True)
+        check_counts("1 baseline · 1 introductions · 0 follow-ups · 2 total")
+        view.setCurrentText("Selected presets")
+        view_presets = self.forecast_control(dialog, QListWidget, "Workload presets")
+        view_presets.findItems("Forecast Chart Test", Qt.MatchFlag.MatchExactly)[0].setSelected(True)
+        check_counts("1 baseline · 2 introductions · 0 follow-ups · 3 total")
+        sources.setCurrentText("Selected decks")
+        source_decks = self.forecast_control(dialog, QListWidget, "Introduction decks")
+        source_decks.findItems(vocabulary, Qt.MatchFlag.MatchExactly)[0].setSelected(True)
+        view.setCurrentText("Collection")
+        check_counts("1 baseline · 1 introductions · 0 follow-ups · 2 total")
+        day.setValue(2)
+        check_counts("1 baseline · 1 introductions · 1 follow-ups · 3 total")
+        sources.setCurrentText("No new cards")
+        check_counts("1 baseline · 0 introductions · 0 follow-ups · 1 total")
+        empty_tips = native_days(14, lambda bars: not any(bar["stops"] for bar in bars))
+        assert empty_tips["bars"][1]["total"] == 1
+        duration.setValue(60)
+        assert native_days(60)["bars"][-1]["range"] == [59, 60]
+        width = web.width()
+        dialog.resize(dialog.width() + 100, dialog.height() + 100)
+        wait_until(lambda: web.width() > width, "native forecast resized")
+        resized = native_days(60)
+        assert resized["bars"][1]["total"] == 1
+        assert resized["legendVisible"] and resized["lastTickVisible"]
+        duration.setValue(1)
+        wait_until(lambda: day.maximum() == 1 and day.value() == 1, "the one-day chart")
+        one_day = native_days(1)
+        assert one_day["bars"][0]["total"] == 1
+        assert one_day["documentStart"] == initial["documentStart"]
+
+        def check_ordinary_stats():
+            active_col = self.mw.col
+            assert active_col._backend.get_graph_preferences() == graph_prefs_before_forecast
+            stats = aqt.dialogs.open("NewDeckStats", self.mw)
+            wait_until(lambda: self.eval_web(stats.form.web, """
+                Array.from(document.querySelectorAll(".graphs-container h1"))
+                    .some(heading => heading.textContent === "Future Due")
+            """), "ordinary native Future Due")
+            assert not self.eval_web(stats.form.web, "Boolean(document.querySelector('[data-forecast-chart]'))")
+            assert active_col._backend.get_graph_preferences() == graph_prefs_before_forecast
+            stats.close()
+
+        check_ordinary_stats()
+        assert col.db.all("select * from cards order by id") == before_cards
+        assert col.db.all("select * from revlog order by id") == before_answers
+
+        original = self.mw.pm.name
+        self.switch_profile("Other Profile")
+        assert not any(window.isVisible() and window.windowTitle() == "New-card Workload Forecast"
+                       for window in self.mw.app.topLevelWidgets())
+        other = self.open_forecast()
+        other_view = self.forecast_control(other, QComboBox, "Show workload for")
+        wait_until(other_view.isEnabled, "the other profile's forecast")
+        other_view.setCurrentText("Selected decks")
+        other_decks = self.forecast_control(other, QListWidget, "Workload decks")
+        assert [other_decks.item(i).text() for i in range(other_decks.count())] == ["Other Profile Deck"]
+        self.dialog.close()
+        self.switch_profile(original)
+        check_ordinary_stats()
+
+    def forecast_refresh(self):
+        from anki_deck_preset_manager import forecast_dialog
+
+        col = self.mw.col
+        prefs = col.get_preferences()
+        original_rollover = prefs.scheduling.rollover
+        reads = []
+        read_inputs = forecast_dialog.read_forecast_inputs
+
+        def record_inputs(collection):
+            inputs = read_inputs(collection)
+            reads.append(inputs.inventory.day_cutoff)
+            return inputs
+
+        with patch.object(forecast_dialog, "read_forecast_inputs", record_inputs):
+            dialog = self.open_forecast()
+            draft = self.forecast_control(dialog, QComboBox, "Rate preview mode")
+            wait_until(draft.isEnabled, "forecast controls")
+            assert len(reads) == 1
+            draft.setCurrentText("Set This deck override")
+            decks = self.forecast_control(dialog, QListWidget, "Rate preview decks")
+            decks.findItems("Languages::French", Qt.MatchFlag.MatchExactly)[0].setSelected(True)
+            review_button = next(button for button in dialog.findChildren(QPushButton)
+                                 if button.text() == "Review rate change…")
+            wait_until(review_button.isEnabled, "rate review action")
+            review_button.click()
+            review_closed = []
+            review = next(child for child in dialog.findChildren(QDialog) if child.isVisible())
+            review.finished.connect(review_closed.append)
+
+            prefs.scheduling.rollover = (original_rollover + 1) % 24
+            set_preferences(parent=self.mw, preferences=prefs).run_in_background()
+            wait_until(lambda: len(reads) > 1 and draft.isEnabled(), "changed study cutoff in forecast")
+            assert reads[-1] != reads[0] and reads[-1] == col.sched.day_cutoff, reads
+            assert review_closed, "An open review must be invalidated when the forecast refreshes."
+            self.dialog.close()
+
+        prefs.scheduling.rollover = original_rollover
+        restored = []
+        set_preferences(parent=self.mw, preferences=prefs).success(restored.append).run_in_background()
+        wait_until(lambda: restored, "restored study-day preferences")
+
+    def forecast_rates(self):
+        col = self.mw.col
+        shared = col.decks.add_config("Forecast Rate Test")
+        shared["new"]["perDay"] = 2
+        col.decks.update_config(shared)
+        french = "Forecast Rates"
+        vocabulary = "Forecast Rates::Vocabulary"
+        french_id = add_deck(col, french, shared["id"], newLimit=3,
+                             newLimitToday={"limit": 1, "today": col.sched.today})
+        vocabulary_id = add_deck(col, vocabulary, shared["id"])
+        for index in range(3):
+            note = col.new_note(col.models.by_name("Basic"))
+            note["Front"] = f"Rate fixture {index}"
+            col.add_note(note, vocabulary_id)
+
+        dialog = self.open_forecast()
+        view = self.forecast_control(dialog, QComboBox, "Show workload for")
+        mode = self.forecast_control(dialog, QComboBox, "Rate preview mode")
+        rate = self.forecast_control(dialog, QSpinBox, "Proposed new cards per day")
+        counts = self.forecast_control(dialog, QLabel, "Forecast day counts")
+        review_button = next(button for button in dialog.findChildren(QPushButton)
+                             if button.text() == "Review rate change…")
+
+        def select(name, values):
+            listing = self.forecast_control(dialog, QListWidget, name)
+            for value in values:
+                listing.findItems(value, Qt.MatchFlag.MatchExactly)[0].setSelected(True)
+
+        def chart(introductions):
+            wait_until(lambda: f"{introductions} introductions" in counts.text(),
+                       f"{introductions} introductions after recalculating the forecast")
+
+        def review(previous=None):
+            if previous is None:
+                wait_until(review_button.isEnabled, "the review-rate button")
+                review_button.click()
+            window = wait_until(
+                lambda: next((child for child in dialog.findChildren(QDialog)
+                              if child is not previous and child.isVisible()
+                              and child.windowTitle() == "Review New-Card Rates"), None),
+                "rate confirmation",
+            )
+            table = self.forecast_control(window, QTableWidget, "Affected deck rates")
+            rows = {
+                table.item(row, 0).text(): tuple(table.item(row, column).text() for column in range(1, 5))
+                for row in range(table.rowCount())
+            }
+            buttons = window.findChild(QDialogButtonBox)
+            cancel = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+            apply = next(button for button in buttons.buttons() if button.text() == "Apply Rates")
+            return window, rows, cancel, apply
+
+        def shared_rate():
+            return col.decks.get_config(shared["id"])["new"]["perDay"]
+
+        def deck_rate(did):
+            return col.decks.get_legacy(did).get("newLimit")
+
+        wait_until(mode.isEnabled, "loaded forecast rate controls")
+        view.setCurrentText("Selected presets")
+        select("Workload presets", ["Forecast Rate Test"])
+        chart(2)
+        mode.setCurrentText("Edit shared preset rate")
+        select("Rate preview preset", ["Forecast Rate Test"])
+        assert rate.value() == 2
+        rate.setValue(1)
+        chart(1)
+        _, rows, cancel, _ = review()
+        assert rows == {
+            french: ("1 · Today only", "1 · Today only", "3 · This deck", "3 · This deck"),
+            vocabulary: ("2", "1", "2 · Preset", "1 · Preset"),
+        }
+        cancel.click()
+        assert shared_rate() == 2
+        _, _, _, apply = review()
+        apply.click()
+        wait_until(lambda: shared_rate() == 1 and mode.currentText() == "Use saved rates"
+                   and mode.isEnabled(), "saved shared rate")
+        chart(1)
+        assert deck_rate(french_id) == 3 and deck_rate(vocabulary_id) is None
+        undo(parent=self.mw)
+        wait_until(lambda: shared_rate() == 2, "undone shared rate")
+        chart(2)
+
+        mode.setCurrentText("Set This deck override")
+        select("Rate preview decks", [french, vocabulary])
+        rate.setValue(0)
+        _, rows, _, apply = review()
+        assert rows[vocabulary] == ("2", "0", "2 · Preset", "0 · This deck")
+        assert rows[french] == ("1 · Today only", "1 · Today only", "3 · This deck", "0 · This deck")
+        apply.click()
+        wait_until(lambda: deck_rate(french_id) == deck_rate(vocabulary_id) == 0
+                   and mode.currentText() == "Use saved rates" and mode.isEnabled(), "saved zero overrides")
+        chart(0)
+
+        mode.setCurrentText("Clear This deck overrides")
+        select("Rate preview decks", [french, vocabulary])
+        preview, _, _, apply = review()
+        # Simulate an intervening native assignment before the forecast receives a hook.
+        deck = col._backend.get_deck(vocabulary_id)
+        deck.normal.config_id = DEFAULT_DECK_CONF_ID
+        col._backend.update_deck(deck)
+        apply.click()
+        _, rows, _, apply = review(previous=preview)
+        assert deck_rate(french_id) == deck_rate(vocabulary_id) == 0
+        assert rows[vocabulary][-1] == "20 · Preset"
+        apply.click()
+        wait_until(lambda: deck_rate(french_id) is deck_rate(vocabulary_id) is None
+                   and mode.currentText() == "Use saved rates" and mode.isEnabled(), "cleared overrides")
+        assert col.decks.get_legacy(french_id)["newLimitToday"]["limit"] == 1
+        assert col.decks.get_legacy(vocabulary_id)["conf"] == DEFAULT_DECK_CONF_ID
+        undo(parent=self.mw)
+        wait_until(lambda: deck_rate(french_id) == deck_rate(vocabulary_id) == 0, "one-step undo")
+        self.dialog.close()
+
     def profile(self):
         from anki_deck_preset_manager import dialog
 
@@ -1384,7 +1736,8 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
                 "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
                 "default_layout", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "rollover", "rollover_timer", "deck_layout",
-                "external_operations", "operation_bursts", "profile", "layout_persistence",
+                "external_operations", "operation_bursts", "forecast_chart", "forecast_refresh", "forecast_rates",
+                "profile", "layout_persistence",
             ]:
                 getattr(desktop, name)()
                 print(f"Anki {aqt.appVersion} {name} check passed", flush=True)

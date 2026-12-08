@@ -118,24 +118,35 @@ changes in memory.
    actual due dates, interpreted according to their Anki queues. Start each
    introduced card with zero completed answers and simulate its first answer
    on its introduction day. Process due events in order within the forecast.
-   Each simulated answer increments that card's count, draws a delay from its
-   preset's distribution for the new count, and schedules the next answer.
-   Use Anki's study-day boundary to determine which repeats to process before
-   advancing to the next day. Use only real answers to build the distributions,
-   even as simulated cards accumulate answers.
+   Each simulated answer advances that card's count by one, draws a positive
+   delay from its preset's distribution for the new count, and schedules the
+   next answer. If the new count has no positive delay, draw from the closest
+   count with a positive delay in the same preset, choosing the lower count
+   on a tie. With no usable delay anywhere in the preset, include the current
+   answer and omit later returns for that card. Use Anki's study-day boundary
+   to process repeats before advancing to the next day. Use only real answers
+   to build the distributions.
 
 ### Controls and chart
 
 - **Introduce new cards.** Choose no decks, selected decks, or all decks.
   Introduce unseen cards from the chosen decks at their daily new-card rates,
   limited by each deck's remaining supply. Introduce each card only once.
-- **Show workload for.** Choose one deck or the whole collection. This
-  filters the displayed forecast independently of which decks introduce cards.
-  Both controls leave the preset history pools unchanged.
-- **Forecast length.** Choose how many study days to project.
+  Introduction sources follow the workload selection by default. The user can
+  choose sources independently by deck, preset, or collection, or turn them off.
+- **Show workload for.** Choose selected ordinary decks, selected presets, or
+  the collection. A deck selection is direct and a preset selection is the
+  union of its direct ordinary assignments. Both controls leave the preset
+  history pools unchanged.
+- **Forecast length.** Choose 1 to 60 Anki study days starting today. The
+  default is 14 days.
+- **New-card rate preview.** Compare a proposed shared preset rate, a This deck
+  override for selected decks, or clearing overrides. Use an active Today only
+  value on the first forecast day and the ongoing rate on later days.
 
-Use the projected workload with zero introductions as the base of each day's
-bar. Build that baseline by simulating forward from the current due dates.
+Use Anki Desktop's bundled Future Due renderer inside the forecast window
+with the day's total distinct cards as the native bar height. Use the
+projected workload with zero introductions in the native bar color. Build that baseline by simulating forward from the current due dates.
 Stack colored tips for workload from the selected introductions and show
 first introductions and follow-ups separately in the day detail. Use the
 same simulated workload for previously studied cards in the base and the
@@ -145,7 +156,8 @@ The proposed bar unit is distinct cards per study day. A new card counts once
 as an introduction on its first day, even if it takes several answers that
 day. On later days it can count once per day as a follow-up. Keep every
 answer event in the simulation and decide separately whether to show answer
-totals in the day detail.
+totals in the day detail. Missing usable preset history is recorded only in
+internal diagnostics, with no chart alert.
 
 ### Worked example
 
@@ -197,9 +209,8 @@ projected from previously studied French and Spanish cards.
 
 ### Open decisions
 
-- Choose a fallback for sparse or missing answer counts and decide how to
-  handle incomplete histories, including cards imported with partial records
-  or moved between presets.
+- Decide how to handle incomplete histories, including cards imported with
+  partial records or moved between presets.
 - Decide whether a parent deck selection includes its descendants for each
   scope and how to handle filtered decks and overlapping selections.
 - Decide how to apply native deck and preset limits, today's overrides,
@@ -207,3 +218,126 @@ projected from previously studied French and Spanish cards.
   against Anki when defining how much work the chart projects on each day.
 - Choose a default and maximum forecast length, and decide how to communicate
   uncertainty when longer forecasts require many simulated answers.
+
+## Predicted Daily Load (planned)
+
+Simplify the current Workload Forecast in a follow-up milestone. This design
+supersedes the scope, length, and rate-preview controls in the earlier
+[forecast plan](#new-card-workload-forecast). Use one collection-wide chart
+of distinct cards per Anki study day with the visible heading **Predicted
+Daily Load**. Keep Anki's native Future Due axes and study-day labels,
+with previously studied cards in the simulated base and separate tips for
+first introductions and later follow-ups.
+
+### Implementation and verification
+
+1. **Whole collection and one introduction source.** Remove the workload
+   scope picker and offer **None** or one ordinary deck as the new-card
+   source. Count only unseen cards directly in the selected deck. The add-on
+   still pools the qualifying history by preset across the collection for
+   the simulation. Omit filtered decks from the source picker.
+
+   Verify with two ordinary decks that share a preset, a child deck, and a
+   filtered deck. Selecting the parent adds introductions only from the
+   parent's own unseen stock. Previously studied cards from both ordinary
+   decks still contribute to the base, and the child contributes its
+   previously studied cards as well. The filtered deck is absent from the
+   picker. With **None**, the chart displays only the base.
+
+2. **Introductions per day.** Replace the rate-preview editor with a
+   nonnegative whole-number field that starts at zero. Use the entered rate
+   for a what-if scenario, limited by the selected deck's remaining unseen
+   cards. With no source or a zero rate, show the no-new-card baseline.
+   Keep this input in the dialog and leave the saved rates untouched when
+   it changes. Keep the existing shared-preset and single- or multiple-deck
+   rate edits available outside the chart through a separate manager entry
+   point or the existing native workflow.
+
+   Verify that a rate of two with three unseen cards adds two introductions
+   today and one on the next study day, with later bars showing only any
+   follow-ups from that cohort above the base. Changing the rate to zero
+   clears the tips. Closing and reopening resets the input. Compare the
+   collection's limits, due dates, and review history before and after
+   changing the input. Verify that the separate editing workflow can still
+   save a shared preset rate and set or clear overrides for one deck or
+   multiple decks.
+
+3. **One- and three-month views.** Offer **1 month** (31 study days, the
+   default) and **3 months** (90 study days). Both start today according to
+   Anki's study-day boundary. Use the native Future Due title for section
+   lookup and set the visible forecast heading independently.
+
+   Verify that the default shows study-day offsets 0–30 and switching to
+   **3 months** shows offsets 0–89. Confirm that the chart displays
+   **Predicted Daily Load** after the first render and after changing the
+   horizon. Check that the native axes, study-day labels, and bar details
+   agree at both horizons, including around rollover. Open ordinary Anki
+   Stats and verify that its Future Due heading is intact.
+
+4. **Set all preset new-card rates to zero.** Add a button that previews
+   each shared preset's current rate and proposed zero, including Default
+   and unused presets. Identify decks whose **This deck** or active
+   **Today only** limits could still allow new cards and indicate whether
+   that is possible today, on later days, or both. Only the shared preset
+   new-card rates are written. Deck overrides, Today-only limits, review
+   rates, and deck assignments stay in place, so this action can leave
+   some decks able to introduce new cards. Reuse the guarded rate-save and
+   preset-update paths. If relevant presets, deck assignments, or limits
+   change or the study day rolls over after the preview, show a fresh
+   preview and require confirmation again. Group a successful batch in
+   one native Undo step. After saving, invalidate the affected cache entries
+   and refresh the chart. The what-if rate can still preview a positive
+   number of introductions.
+
+   Verify with positive rates on Default, an assigned preset, and an
+   unused preset. Preview a positive deck override and a positive
+   Today-only limit and check their timing. With a positive deck override
+   and an active Today-only limit of zero, verify that the preview shows
+   introductions are possible on later days only. Cancel and confirm
+   separately, then check the saved rates, deck overrides, Today-only
+   limits, review rates, and assignments.
+   Check that the chart refreshes and can still preview introductions at a
+   positive what-if rate. Restore the previous rates with one Undo. Change
+   a preset rate, a deck assignment, or a deck limit (including Today only)
+   between preview and confirmation, then repeat across a study-day
+   rollover. Each stale attempt writes nothing and requires confirmation
+   of a fresh preview.
+
+5. **Loading and chart readiness.** Show a visible loading indicator while
+   the current request is pending, computing, or waiting for the native
+   renderer to report that the chart is ready. Apply results and render
+   acknowledgements only for the latest request in the current profile
+   session. A cache hit skips computation and still waits for rendering
+   whenever the displayed chart needs an update. On failure, clear loading
+   and show the error for the current request.
+
+   Verify by delaying computation and then delaying the native chart
+   acknowledgement. The indicator stays visible through both waits.
+   Complete requests out of order after changing the controls or switching
+   profiles and verify that only the current request can update the chart
+   or clear its loading state. Exercise a cache hit, a computation failure,
+   and a render failure.
+
+6. **Reuse within the active profile session.** Keep a bounded in-memory
+   cache across forecast dialog openings. Cache the snapshot and history
+   data separately from the no-new-card baseline and source scenarios.
+   Key forecast results by snapshot identity, study day, and horizon,
+   adding source deck ID and scenario rate for introductions. Reuse a
+   longer result for the shorter horizon only if checks show that its
+   first 31 days match a fresh 31-day run. Invalidate on study-day rollover,
+   real grading, relevant card, deck, preset, or configuration changes,
+   Undo or Redo of those changes, sync, and the bulk rate save. Clear the
+   cache when the collection closes or changes. Before implementing
+   reuse, define when a same-day snapshot expires because the time of
+   capture affects day-zero events. Keep cache data in memory for this
+   milestone.
+
+   Verify that reopening with the same inputs reuses a valid result and
+   that changing only the deck or rate reuses a valid history and base.
+   Check that different sources, rates, and horizons return the expected
+   results. Repeat after rollover, grading, card or deck changes, preset
+   edits, relevant configuration changes, bulk save, Undo and Redo, sync,
+   and profile close or switch. Verify the forecast uses refreshed inputs
+   for each change.
+   Exercise the chosen same-day expiry around a day-zero event, and check
+   that cache growth stays bounded as inputs change.

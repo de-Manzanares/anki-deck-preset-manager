@@ -1,0 +1,239 @@
+/*
+ * Adapter for the bundled Anki Desktop 26.09.5 Stats route.
+ * Native FutureDue.svelte, HistogramGraph.svelte and histogram-graph.ts
+ * retain the bars, axes, events, colors, and sizing. Only this page receives
+ * projected counts and a vertical fill on bars with additional workload.
+ */
+(() => {
+    if (location.pathname !== "/graphs") return;
+
+    let { days, generation, graphs } = forecastPayload;
+    const { preferences, title } = forecastPayload;
+    const fetchNative = window.fetch.bind(window);
+    window.fetch = (input, options) => {
+        const url = new URL(input instanceof Request ? input.url : input, location.href);
+        const method = options?.method ?? (input instanceof Request ? input.method : "GET");
+        if (method !== "POST" || url.origin !== location.origin) return fetchNative(input, options);
+        const replies = {
+            "/_anki/graphs": graphs,
+            "/_anki/getGraphPreferences": preferences,
+            "/_anki/setGraphPreferences": "",
+        };
+        if (!Object.hasOwn(replies, url.pathname)) {
+            if (url.pathname !== "/_anki/i18nResources") return fetchNative(input, options);
+            // i18n is the one shared application RPC the page actually needs.
+            // An aborted forecast startup must not open Anki's blocking alert.
+            return fetchNative(input, options).catch(error => {
+                if (error.name !== "TypeError") throw error;
+                return fetchNative(input, options).catch(retryError => {
+                    if (retryError.name !== "TypeError") throw retryError;
+                    console.warn("Forecast could not load Anki translations", retryError);
+                    throw new DOMException("Forecast translations unavailable", "AbortError");
+                });
+            });
+        }
+        const bytes = Uint8Array.from(atob(replies[url.pathname]), char => char.charCodeAt(0));
+        return Promise.resolve(new Response(bytes, {
+            headers: { "Content-Type": "application/binary" }
+        }));
+    };
+
+    document.addEventListener("DOMContentLoaded", () => {
+        const loadingStyle = document.createElement("style");
+        loadingStyle.textContent = "html:not([data-forecast-ready]) body { visibility: hidden; }";
+        document.head.append(loadingStyle);
+    });
+
+    const svgNamespace = "http://www.w3.org/2000/svg";
+    const introductionColor = "#398dce";
+    const followUpColor = "#d98c39";
+
+    function bridge(command) {
+        if (typeof pycmd === "function") {
+            pycmd(command);
+        } else {
+            setTimeout(() => bridge(command), 50);
+        }
+    }
+
+    function makeGradient(defs, id) {
+        const gradient = document.createElementNS(svgNamespace, "linearGradient");
+        gradient.id = id;
+        gradient.setAttribute("x1", "0");
+        gradient.setAttribute("x2", "0");
+        gradient.setAttribute("y1", "1");
+        gradient.setAttribute("y2", "0");
+        for (let index = 0; index < 6; index += 1) {
+            gradient.append(document.createElementNS(svgNamespace, "stop"));
+        }
+        defs.append(gradient);
+        return gradient;
+    }
+
+    function setStops(gradient, baseline, introductions, followUps, nativeColor) {
+        const total = baseline + introductions + followUps;
+        const first = baseline / total;
+        const second = (baseline + introductions) / total;
+        const offsets = [0, first, first, second, second, 1];
+        const colors = [nativeColor, nativeColor, introductionColor, introductionColor, followUpColor, followUpColor];
+        for (let i = 0; i < offsets.length; i += 1) {
+            gradient.children[i].setAttribute("offset", offsets[i]);
+            gradient.children[i].setAttribute("stop-color", colors[i]);
+        }
+    }
+
+    function onlyShowFutureDue(card, container) {
+        for (const sibling of container.parentElement.children) {
+            if (sibling !== container) sibling.hidden = true;
+        }
+        for (const sibling of container.children) {
+            if (sibling !== card) sibling.hidden = true;
+        }
+        const style = document.createElement("style");
+        style.textContent = `
+            body { margin: 0; overflow: hidden; }
+            .graphs-container { display: block !important; width: 100% !important; margin: 0 !important; }
+            [hidden] { display: none !important; }
+            [data-forecast-chart] {
+                display: flex !important;
+                flex-direction: column;
+                box-sizing: border-box;
+                max-width: none !important;
+                height: 100vh;
+            }
+            [data-forecast-chart] .graph {
+                min-height: 0;
+                flex: 1 1 0 !important;
+            }
+            [data-forecast-chart] .graph > :not(svg) { display: none !important; }
+            [data-forecast-chart] svg { display: block; width: 100%; height: 100%; }
+            [data-forecast-chart] rect[data-forecast-extra] { visibility: hidden; }
+            .forecast-legend { text-align: center; flex: 0 0 auto; margin-block: 4px; }
+            .forecast-legend span + span { margin-inline-start: 1em; }
+        `;
+        document.head.append(style);
+
+        const legend = document.createElement("div");
+        legend.className = "forecast-legend";
+        const labels = [
+            ["Baseline", "var(--forecast-native-fill, currentColor)"],
+            ["Introductions", introductionColor],
+            ["Follow-ups", followUpColor],
+        ];
+        for (const [label, color] of labels) {
+            const entry = document.createElement("span");
+            const swatch = document.createElement("span");
+            swatch.style.color = color;
+            swatch.textContent = "■ ";
+            swatch.setAttribute("aria-hidden", "true");
+            entry.append(swatch, label);
+            legend.append(entry);
+        }
+        card.append(legend);
+        card.dataset.forecastChart = "";
+        return legend;
+    }
+
+    function setup() {
+        const heading = Array.from(document.querySelectorAll(".graphs-container h1"))
+            .find(element => element.textContent.trim() === title.trim());
+        const card = heading?.closest(".graphs-container > *");
+        const svg = card?.querySelector("svg:has(g.bars)");
+        const bars = svg?.querySelector("g.bars");
+        // GraphRange.AllTime in the pinned bundled Future Due component.
+        const all = card?.querySelector('input[type="radio"][value="3"]');
+        const search = document.getElementById("statisticsSearchText");
+        if (!bars || !all || !search) return;
+
+        mountObserver.disconnect();
+        const legend = onlyShowFutureDue(card, card.parentElement);
+        const defs = document.createElementNS(svgNamespace, "defs");
+        svg.prepend(defs);
+        let pending = false;
+        let ready = false;
+
+        function colorBars() {
+            pending = false;
+            let mapped = 0;
+            for (const bar of bars.children) {
+                // Use the native D3 binding, including its original day boundaries.
+                const bin = bar.__data__;
+                const index = bin?.x0;
+                const counts = days[index];
+                const matching = counts && bin.x1 === index + 1
+                    && bin.some(([day, total]) => day === index && total === counts[0] + counts[1] + counts[2]);
+                bar.toggleAttribute("data-forecast-extra", !matching);
+                if (!matching) {
+                    delete bar.dataset.forecastDay;
+                    continue;
+                }
+
+                const nativeColor = bar.getAttribute("fill");
+                if (!nativeColor) continue;
+                bar.dataset.forecastDay = index + 1;
+                mapped += 1;
+                if (index === 0) legend.style.setProperty("--forecast-native-fill", nativeColor);
+                const [baseline, introductions, followUps] = counts;
+                if (!introductions && !followUps) continue;
+                const id = `forecast-tip-${index}`;
+                const gradient = document.getElementById(id) ?? makeGradient(defs, id);
+                setStops(gradient, baseline, introductions, followUps, nativeColor);
+                bar.style.fill = `url(#${id})`;
+                bar.dataset.forecastGradient = id;
+            }
+            if (mapped === days.length && !ready) {
+                ready = true;
+                document.documentElement.dataset.forecastReady = generation;
+                bridge(`forecast-ready:${generation}`);
+            }
+        }
+
+        function queueColoring() {
+            if (!pending) {
+                pending = true;
+                requestAnimationFrame(colorBars);
+            }
+        }
+
+        // Native redraws keep responsibility for bar geometry and fill, including
+        // range transitions, theme changes and resizing.
+        new MutationObserver(queueColoring).observe(bars, {
+            subtree: true, childList: true, attributes: true, attributeFilter: ["fill"],
+        });
+        let pointedDay;
+        svg.addEventListener("pointerleave", () => { pointedDay = undefined; });
+        svg.addEventListener("pointermove", event => {
+            const hover = event.target.closest("g.hover-columns rect");
+            const rect = event.target.closest("g.bars rect");
+            const index = hover?.__data__?.[0]?.x0 ?? rect?.__data__?.x0;
+            if (!Number.isInteger(index) || index < 0 || index >= days.length) {
+                pointedDay = undefined;
+            } else if (index !== pointedDay) {
+                pointedDay = index;
+                bridge(`forecast-day:${generation}:${index + 1}`);
+            }
+        });
+        window.updateForecast = payload => {
+            ({ days, generation, graphs } = payload);
+            ready = false;
+            pointedDay = undefined;
+            delete document.documentElement.dataset.forecastReady;
+            defs.replaceChildren();
+            for (const bar of bars.children) {
+                bar.style.removeProperty("fill");
+                delete bar.dataset.forecastGradient;
+            }
+            // The hidden native Stats controller bound these events to its
+            // Svelte search store. No such search reaches the collection.
+            search.value = `forecast-${generation}`;
+            search.dispatchEvent(new Event("input", { bubbles: true }));
+            search.dispatchEvent(new Event("change", { bubbles: true }));
+            queueColoring();
+        };
+        all.click();
+        queueColoring();
+    }
+
+    const mountObserver = new MutationObserver(setup);
+    mountObserver.observe(document, { childList: true, subtree: true });
+})();

@@ -76,7 +76,9 @@ files = {
     name: committed_file(f"{package}/{name}")
     for name in (
         "__init__.py", "config.json", "dialog.py", "inventory.py", "removal.py",
-        "rename.py", "LICENSE", "NOTICE",
+        "rename.py", "forecast.py", "forecast_chart.py", "forecast_chart.js",
+        "forecast_dialog.py", "forecast_view.py",
+        "forecast_rates.py", "preset_updates.py", "review_history.py", "LICENSE", "NOTICE",
     )
 }
 version_assignments = [
@@ -116,9 +118,8 @@ print(f"{hashlib.sha256(artifact.read_bytes()).hexdigest()}  {artifact}")
 PY
 ```
 
-Confirm that `__init__.py`, `config.json`, `dialog.py`, `inventory.py`,
-`removal.py`, `rename.py`, `manifest.json`, `LICENSE`, and `NOTICE` are at the
-archive root.
+Confirm that the add-on runtime files, `config.json`, `manifest.json`,
+`LICENSE`, and `NOTICE` are at the archive root.
 The archive should exclude the enclosing
 package folder, caches, tests, development files, and local metadata such as
 `meta.json`. Retain the file and SHA-256 for publication.
