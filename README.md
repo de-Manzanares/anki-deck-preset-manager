@@ -86,14 +86,17 @@ A source is an ordinary deck directly assigned to the preset with no ancestor
 assigned to that same preset. Empty decks can be sources. The preview
 suggests the full path when there is one source, such as
 `Languages::French`. If the preset has several sources, choose a deck from
-the list of full paths.
+the list of full paths. A preset is omitted if its current name already
+matches any of its source paths exactly, including case. Omitted preset
+names still count when checking proposed names for conflicts.
 
 Edit the proposed names or uncheck rows to skip them. Rows with unchanged
 names or no chosen source are skipped automatically. A new name must contain
 non-whitespace text and must not match another final name, ignoring case.
 Click **Rename** to apply the batch or **Cancel** to discard it. If
 the selected presets or their source decks changed, review the refreshed
-preview and confirm again.
+preview and confirm again. If no presets remain eligible, the manager reports
+that in its main window.
 
 The rename preserves deck assignments, scheduling, limits, and other preset
 settings. If Anki cannot preserve settings or scheduling, it stops before

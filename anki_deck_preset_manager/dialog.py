@@ -61,6 +61,7 @@ if TYPE_CHECKING:
 
 TITLE = "Deck Preset Manager"
 RENAME_TITLE = "Rename Presets from Deck Names"
+NO_ELIGIBLE_RENAMES = "No presets are eligible to rename."
 DECK_LAYOUT = "deck_layout"
 DECK_ROLE = Qt.ItemDataRole.UserRole
 
@@ -664,7 +665,7 @@ class PresetDialog(QDialog):
             if snapshot is not None and snapshot.rows:
                 self._show_rename_preview(snapshot)
             else:
-                self._tool_feedback = "No presets are eligible to rename."
+                self._tool_feedback = NO_ELIGIBLE_RENAMES
                 self.refresh()
 
         def failed(error: Exception) -> None:
@@ -724,7 +725,9 @@ class PresetDialog(QDialog):
             if self._col is not col or self._mw.col is not col:
                 return
             self._renaming = False
-            if isinstance(error, StaleRename):
+            if not isinstance(error, StaleRename):
+                self._show_rename_preview(snapshot, choices, f"Unable to rename presets. {error}")
+            elif error.preview.rows:
                 old = {row.id: row for row in snapshot.rows}
                 retained = {
                     row.id: choices[row.id] for row in error.preview.rows
@@ -735,7 +738,7 @@ class PresetDialog(QDialog):
                     "Rename details changed. Review the updated preview and confirm again.",
                 )
             else:
-                self._show_rename_preview(snapshot, choices, f"Unable to rename presets. {error}")
+                self._tool_feedback = NO_ELIGIBLE_RENAMES
             self.refresh()
 
         CollectionOp(parent=self, op=perform).success(succeeded).failure(failed).run_in_background(

@@ -921,7 +921,7 @@ class DesktopCheck:
         wait_until(self.rename_action().isEnabled, "the rename action")
         self.rename_action().trigger()
         _, rows, cancel, apply = self.rename_preview()
-        assert set(rows) == {"Language Review", "Travel Review", "Skip preset", "Unchanged", "Unresolved"}
+        assert set(rows) == {"Language Review", "Travel Review", "Skip preset", "Unresolved"}
         assert rows["Language Review"][1].text() == "Languages::French"
         source, proposed, _ = rows["Travel Review"]
         assert [source.itemText(index) for index in range(1, source.count())] == ["Recent::Trips", "Trips"]
@@ -986,6 +986,46 @@ class DesktopCheck:
         decks.remove([recent_parent, skip_deck, unchanged_deck, *unresolved_decks])
         for preset in (skip_preset, unchanged, unresolved):
             decks.remove_config(preset)
+
+    def rename_matching_names(self):
+        decks = self.mw.col.decks
+        language = decks.config_dict_for_deck_id(decks.id_for_name("Languages::French"))
+        travel = decks.config_dict_for_deck_id(decks.id_for_name("Trips"))
+        self.open_inventory()
+        action = self.rename_action()
+        action.trigger()
+        preview, rows, _, apply = self.rename_preview()
+        rows["Language Review"][1].setText("French Study")
+        assert apply.isEnabled() and apply.text() == "Rename 2 Presets"
+        decks.update_config(travel | {"name": "Trips"})
+        apply.click()
+
+        refreshed, rows, _, apply = self.rename_preview(after=preview)
+        assert set(rows) == {"Language Review"}
+        assert rows["Language Review"][1].text() == "French Study"
+        assert apply.isEnabled() and apply.text() == "Rename 1 Preset"
+        assert any("Review the updated preview" in label.text() for label in refreshed.findChildren(QLabel))
+        assert decks.get_config(language["id"])["name"] == "Language Review"
+        assert decks.get_config(travel["id"])["name"] == "Trips"
+
+        decks.update_config(language | {"name": "Languages::French"})
+        apply.click()
+
+        def no_eligible_presets():
+            return action.isEnabled() and any(
+                label.isVisible() and label.text() == "No presets are eligible to rename."
+                for label in self.dialog.findChildren(QLabel)
+            )
+
+        wait_until(no_eligible_presets, "the manager's no-eligible message after stale confirmation")
+        assert decks.get_config(language["id"])["name"] == "Languages::French"
+        assert decks.get_config(travel["id"])["name"] == "Trips"
+
+        action.trigger()
+        wait_until(no_eligible_presets, "the manager's no-eligible message on opening the action")
+        decks.update_config(language)
+        decks.update_config(travel)
+        self.dialog.close()
 
     def profile(self):
         from anki_deck_preset_manager import dialog
@@ -1341,7 +1381,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
         try:
             desktop = DesktopCheck(base)
             for name in checks or [
-                "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename",
+                "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
                 "default_layout", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "rollover", "rollover_timer", "deck_layout",
                 "external_operations", "operation_bursts", "profile", "layout_persistence",
