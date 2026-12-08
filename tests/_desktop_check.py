@@ -28,6 +28,7 @@ from aqt.qt import (
 from PyQt6.QtTest import QTest
 
 from tests.fixtures import add_deck, add_example
+from tests.fsrs_fixture import CLASS_PRESET, ELIGIBLE_SEARCH, add_optimization_example, fit_fsrs
 
 
 ADDON = "anki_deck_preset_manager"
@@ -307,6 +308,44 @@ class DesktopCheck:
 
         with patch.object(dialog, "read_inventory", wraps=dialog.read_inventory) as reads:
             self._check_native_options(reads)
+
+    def optimize_current_preset(self):
+        profile = "FSRS Optimization Test"
+        self.mw.pm.create(profile)
+        self.switch_profile(profile)
+        col = self.mw.col
+        example = add_optimization_example(col)
+        saved = col._backend.get_deck_config(example.preset_id).config
+        expected = fit_fsrs(col, ELIGIBLE_SEARCH, saved).params
+        unrelated = col._backend.get_deck_config(DEFAULT_DECK_CONF_ID).config
+        assert saved.param_search == "" and expected != saved.fsrs_params_6
+
+        self.open_inventory(count=2, layout="flat")
+        self.choose_preset(CLASS_PRESET)
+        native = self.open_options("Physics")
+        button = """Array.from(document.querySelectorAll('button')).find(
+            button => button.textContent.trim() === "Optimize Current Preset"
+        )"""
+        wait_until(
+            lambda: self.web_eval(native, f"Boolean(({button}) && !({button}).disabled)"),
+            "Anki's Optimize Current Preset button",
+        )
+        self.web_eval(native, f"({button}).click()")
+        wait_until(
+            lambda: self.web_eval(native, f"Boolean(({button}) && !({button}).disabled)"),
+            "single-preset optimization to finish",
+        )
+        finished = []
+        native.finished.connect(finished.append)
+        native.web.eval("document.querySelector('.save').closest('button').click()")
+        wait_until(lambda: finished, "Deck Options to finish saving")
+
+        optimized = col._backend.get_deck_config(example.preset_id).config
+        assert optimized.fsrs_params_6 == expected
+        assert optimized.param_search == ""
+        assert col._backend.get_deck_config(DEFAULT_DECK_CONF_ID).config == unrelated
+        self.dialog.close()
+        self.switch_profile("Inventory Test")
 
     def _check_native_options(self, reads):
         self.open_inventory(count=len(self.mw.col.decks.all_config()), layout="flat")
@@ -1383,7 +1422,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
             for name in checks or [
                 "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
                 "default_layout", "snapshot", "window_controls", "review_limits", "list", "double_click",
-                "guarded_options", "native", "rollover", "rollover_timer", "deck_layout",
+                "guarded_options", "native", "optimize_current_preset", "rollover", "rollover_timer", "deck_layout",
                 "external_operations", "operation_bursts", "profile", "layout_persistence",
             ]:
                 getattr(desktop, name)()
