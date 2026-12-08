@@ -116,11 +116,12 @@ saved-rate option applies across all ordinary decks. Regular scheduled
 study stays in scope across the collection. The user guide describes the
 limit and scenario controls. [Predicted Daily Load](README.md#predicted-daily-load)
 
-The no-new and scenario-total trends fit the original daily counts over the
-selected horizon, including zeros, using ordinary least squares. The legend
-shows signed weekly slopes in cards per study day per week, rounded to one
-decimal place. The chart draws one line and legend entry when both fits
-coincide. It uses the cards-per-day axis for bars and trend lines.
+The no-new and scenario-total trends use ordinary least squares at the
+centers of the displayed bars, including zeros and grouped daily averages.
+The no-new values match the tooltips. The legend shows `N(x)` and `T(x)`
+in cards per study day, with `x` in days from today and coefficients
+rounded to at most three significant figures. The chart draws one line
+and legend entry when both fits coincide.
 
 A valid typed rate applies after one second or on Enter. A rate-only update
 keeps the previous complete chart visible and suspends chart readouts
@@ -139,7 +140,7 @@ The default Desktop acceptance run exercises the following behavior.
   rates with and without a selected source, refresh after source deletion,
   and reset of the scenario controls on reopening.
 - Separate and coinciding trend fits, trends extending above bars, clipping
-  at zero, and slopes based on original daily counts in grouped views.
+  at zero, and day-axis equations based on daily averages in grouped views.
 - Delayed capture, projection, and paint acknowledgements, plus stale
   results, chart retention while typing, and recovery from capture,
   projection, and rendering failures.

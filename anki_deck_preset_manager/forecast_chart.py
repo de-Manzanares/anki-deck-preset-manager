@@ -46,18 +46,25 @@ def _initialize_messages(message: Message) -> None:
             _initialize_messages(child)
 
 
-def _trend_endpoints(days: tuple[tuple[int, int, int], ...], zero_new: tuple[int, ...]) -> tuple[tuple[float, float], tuple[float, float]]:
-    # Center day indices on the middle of the range. Doubling keeps the
-    # covariance terms integral for both odd and even study-day counts.
-    span = len(days) - 1
-    centered = [2 * day - span for day in range(len(days))]
+def _trend_coefficients(
+    days: tuple[tuple[int, int, int], ...],
+    zero_new: tuple[int, ...],
+    bucket_width: int,
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    horizon = len(days)
+    starts = range(0, horizon, bucket_width)
+    # Measure bar centers from the middle of the axis. Doubling keeps
+    # day positions and bucket totals integral for the covariance.
+    centered = [2 * start + bucket_width - horizon for start in starts]
     variance = sum(day * day for day in centered)
 
     def fit(counts: tuple[int, ...]) -> tuple[float, float]:
-        mean = sum(counts) / len(counts)
-        covariance = sum(day * count for day, count in zip(centered, counts))
-        offset = span * covariance / variance if variance else 0
-        return mean - offset, mean + offset
+        totals = [sum(counts[start:start + bucket_width]) for start in starts]
+        covariance = sum(day * total for day, total in zip(centered, totals))
+        # Convert doubled day positions and summed counts to days and daily averages.
+        slope = 2 * covariance / (bucket_width * variance) if variance else 0
+        mean = sum(totals) / horizon
+        return slope, mean - slope * horizon / 2
 
     return fit(zero_new), fit(tuple(map(sum, days)))
 
@@ -140,9 +147,14 @@ class ForecastChart(StatsWebView):
         self._generation += 1
         self._rendering = (request, data)
         self._ready_timeout.start(RENDER_TIMEOUT_MS)
-        trends = _trend_endpoints(data.series.days, data.series.zero_new)
-        _, bucket_width = FORECAST_RANGES[len(data.series.days)]
-        scale_anchor = max(1, ceil(max(map(max, trends)) * bucket_width))
+        horizon = len(data.series.days)
+        _, bucket_width = FORECAST_RANGES[horizon]
+        trends = _trend_coefficients(data.series.days, data.series.zero_new, bucket_width)
+        first_center = bucket_width / 2
+        last_center = horizon - first_center
+        peak = max(slope * day + intercept
+                   for slope, intercept in trends for day in (first_center, last_center))
+        scale_anchor = max(1, ceil(peak * bucket_width))
         payload = {
             "generation": self._generation,
             "days": data.series.days,

@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 from datetime import datetime
-from math import ceil
+from math import ceil, floor, log10
 from pathlib import Path
 import re
 import shutil
@@ -1717,8 +1717,8 @@ class DesktopCheck:
             assert data["nativeRanges"] == ranges_expected + [[length, length]]
             assert all(raw / bucket_width == label for raw, label in data["ticks"]), data["ticks"]
             left, right = data["bars"][0]["x"], float(data["anchor"])
-            half_day = (right - left) / (2 * length)
-            assert all(abs(x1 - left - half_day) < .01 and abs(x2 - right + half_day) < .01
+            half_bucket = (right - left) * bucket_width / (2 * length)
+            assert all(abs(x1 - left - half_bucket) < .01 and abs(x2 - right + half_bucket) < .01
                        for x1, x2 in data["trends"]), data["trends"]
             return data
 
@@ -1983,6 +1983,9 @@ class DesktopCheck:
                 return tuple((day, 10, 0) for day in range(horizon))
             if rate == 6:
                 return tuple((int(day == 0), 0, 0) for day in range(horizon))
+            if rate == 7:
+                return tuple((day % 9, int(day % 2 == 0), int(day % 5 == 0))
+                             for day in range(horizon))
             return tuple((8 if rate == 2 and day >= 15 else 0, 0, 0) for day in range(horizon))
 
         def project(_inputs, horizon, _source, rate, **_kwargs):
@@ -1992,6 +1995,8 @@ class DesktopCheck:
                 # Same fit as the sparse baseline fixture, but on different
                 # days from the scenario's previously studied series.
                 zero_new = tuple({0: 3, 8: 8, 15: 2, 30: 2}.get(i, 0) for i in range(horizon))
+            if rate == 7:
+                zero_new = tuple((day + 5) % 13 for day in range(horizon))
             return forecast_dialog.ForecastSeries(days, zero_new)
 
         with patch.object(forecast_dialog, "project_view", project):
@@ -2005,15 +2010,16 @@ class DesktopCheck:
                            "the current trend lines")
                 return self.eval_web(web, """((bucketWidth) => {
                     const svg = document.querySelector("[data-forecast-chart] svg");
-                    const rect = svg.querySelector('g.bars rect[data-forecast-day="1"]');
-                    const last = [...svg.querySelectorAll("g.bars [data-forecast-day]")].at(-1);
-                    const x = bar => Number(bar.getAttribute("x"))
-                        + (Number(bar.getAttribute("width")) + 1) / (2 * bucketWidth);
-                    const lastCenter = Number(last.getAttribute("x")) + Number(last.getAttribute("width")) + 1
-                        - (Number(last.getAttribute("width")) + 1) / (2 * bucketWidth);
-                    const ticks = [...svg.querySelectorAll(".y-ticks .tick")];
-                    const [zero, positive] = ticks;
-                    const y = tick => tick.transform.baseVal.getItem(0).matrix.f;
+                    const firstBar = svg.querySelector('g.bars rect[data-forecast-day="1"]');
+                    const xTicks = [...svg.querySelectorAll(".x-ticks .tick")];
+                    const translation = tick => tick.getAttribute("transform")
+                        .slice("translate(".length, -1).split(",").map(Number);
+                    const tickX = tick => translation(tick)[0] - 0.5;
+                    const xZero = tickX(xTicks[0]);
+                    const xUnit = (tickX(xTicks[1]) - xZero) / xTicks[1].__data__;
+                    const yTicks = [...svg.querySelectorAll(".y-ticks .tick")];
+                    const [zero, positive] = yTicks;
+                    const y = tick => translation(tick)[1];
                     // D3 puts axis ticks half a pixel away from the scale values.
                     const baseline = y(zero) - 0.5;
                     const unit = (y(zero) - y(positive)) * bucketWidth / positive.__data__;
@@ -2022,43 +2028,79 @@ class DesktopCheck:
                             name: line.dataset.forecastTrend,
                             color: getComputedStyle(line).stroke,
                             dash: getComputedStyle(line).strokeDasharray,
-                            x: [Number(line.getAttribute("x1")), Number(line.getAttribute("x2"))],
+                            x: ["x1", "x2"].map(attr => (Number(line.getAttribute(attr)) - xZero) / xUnit),
                             y: ["y1", "y2"].map(attr => (baseline - Number(line.getAttribute(attr))) / unit),
                         })),
-                        centered: [x(rect), lastCenter],
-                        barHeight: Number(rect.getAttribute("height")),
-                        highest: ticks.at(-1).__data__,
+                        days: xTicks.map(tick => tick.__data__),
+                        barHeight: Number(firstBar.getAttribute("height")),
+                        highest: yTicks.at(-1).__data__ / bucketWidth,
                         legend: [...document.querySelector(".forecast-legend").children]
                             .filter(entry => entry.getClientRects().length).map(entry => entry.textContent),
+                        accessibleName: svg.getAttribute("aria-label"),
                         hidden: ["path.cumulative-overlay", ".y2-ticks"].every(selector =>
                             !svg.querySelector(selector)?.getClientRects().length),
                     };
                 })(""" + str(bucket_width) + ")")
 
-            def check_values(fit, expected, centered):
-                assert all(abs(a - b) < .01 for a, b in zip(fit["x"], centered)), fit
-                assert all(abs(a - b) < .02 for a, b in zip(fit["y"], expected)), fit
+            combined = "No-new and total trend · N(x) = T(x)"
+            no_new = "No-new trend · N(x)"
+            total = "Scenario total trend · T(x)"
 
-            def check_equation(state, name, series):
-                weeks = [day / 7 for day in range(len(series))]
-                slope, intercept = linear_regression(weeks, series)
-                entry = next(item for item in state["legend"] if item.startswith(name))
-                match = re.fullmatch(r"y = (-?[0-9.]+)x ([+-]) ([0-9.]+)", entry[len(name) + 3:])
+            def coefficient_tolerance(value):
+                return 0.5 * 10 ** (floor(log10(abs(value))) - 2) if value else 0
+
+            def check_fit(state, label, fit, series, bucket_width=1):
+                starts = range(0, len(series), bucket_width)
+                centers = [start + bucket_width / 2 for start in starts]
+                averages = [sum(series[start:start + bucket_width]) / bucket_width for start in starts]
+                slope, intercept = linear_regression(centers, averages)
+                entry = next((item for item in state["legend"] if item.startswith(label + " = ")), None)
+                assert entry is not None, state["legend"]
+                match = re.fullmatch(r"(-?[0-9.]+)x ([+-]) ([0-9.]+)", entry[len(label) + 3:])
                 assert match is not None, entry
-                assert abs(float(match[1]) - slope) <= 0.000_000_5, entry
-                assert abs(float(f"{match[2]}{match[3]}") - intercept) <= 0.000_000_5, entry
-                return intercept, slope * weeks[-1] + intercept
+                for coefficient, reference in ((match[1], slope), (match[3], abs(intercept))):
+                    digits = coefficient.lstrip("-").replace(".", "").lstrip("0")
+                    if "." in coefficient:
+                        assert not coefficient.endswith("0"), entry
+                    else:
+                        digits = digits.rstrip("0")
+                    assert len(digits) <= 3, entry
+                    assert abs(float(coefficient) - reference) <= coefficient_tolerance(reference) + 1e-12, entry
+                printed_slope = float(match[1])
+                printed_intercept = float(match[2] + match[3])
+                assert abs(printed_intercept - intercept) <= coefficient_tolerance(intercept) + 1e-12, entry
+
+                first, last = centers[0], centers[-1]
+                if slope > 0:
+                    first = max(first, -intercept / slope)
+                elif slope < 0:
+                    last = min(last, -intercept / slope)
+                expected_y = [max(0, slope * day + intercept) for day in (first, last)]
+                # Native SVG coordinates can lose precision when converted back to axis units.
+                geometry_tolerance = 1e-4
+                for actual, expected in zip(fit["x"], (first, last)):
+                    assert abs(actual - expected) < geometry_tolerance, fit
+                for actual, expected in zip(fit["y"], expected_y):
+                    assert abs(actual - expected) < geometry_tolerance, fit
+
+                x1, x2 = fit["x"]
+                y1, y2 = fit["y"]
+                ticks = [day for day in state["days"] if x1 < day < x2]
+                assert ticks, fit
+                day = ticks[len(ticks) // 2]
+                drawn = y1 + (y2 - y1) * (day - x1) / (x2 - x1)
+                rounding = coefficient_tolerance(slope) * day + coefficient_tolerance(intercept)
+                assert abs(drawn - (printed_slope * day + printed_intercept)) <= rounding + geometry_tolerance, entry
+                return entry
 
             state = trends()
             assert not any(label.accessibleName() == "Daily workload comparison"
                            for label in dialog.findChildren(QLabel))
             assert state["hidden"] and len(state["fits"]) == 1
-            check_values(state["fits"][0], (0, 0), state["centered"])
-            check_equation(state, "No-new and total trend", [0] * 31)
-            assert not any("cards/day" in entry.lower() for entry in state["legend"])
-            assert "weeks from today" in self.eval_web(web, """
-                document.querySelector("[data-forecast-chart] svg").getAttribute("aria-label")
-            """)
+            check_fit(state, combined, state["fits"][0], [0] * 31)
+            assert not any(re.match(r"[xy] is|[xy] *=", entry, re.IGNORECASE) for entry in state["legend"])
+            assert "days from today" in state["accessibleName"]
+            assert "cards per study day" in state["accessibleName"]
 
             rate.setValue(1)
             state = trends()
@@ -2068,24 +2110,33 @@ class DesktopCheck:
                 fits["total"]["color"], fits["total"]["dash"],
             )
             series = project(None, 31, None, 1)
-            baseline = check_equation(state, "No-new trend", series.zero_new)
-            total = check_equation(state, "Scenario total trend", list(map(sum, series.days)))
-            check_values(fits["baseline"], baseline, state["centered"])
-            check_values(fits["total"], total, state["centered"])
+            check_fit(state, no_new, fits["baseline"], series.zero_new)
+            check_fit(state, total, fits["total"], list(map(sum, series.days)))
 
             rate.setValue(2)
             state = trends()
             assert len(state["fits"]) == 1 and state["highest"] >= 308 / 31
-            first, last = state["centered"]
-            crossing = first + (last - first) * (52 / 360)
-            check_values(state["fits"][0], (0, 308 / 31), (crossing, last))
-            assert check_equation(state, "No-new and total trend", [0] * 15 + [8] * 16)[0] < 0
+            check_fit(state, combined, state["fits"][0], [0] * 15 + [8] * 16)
 
             rate.setValue(5)
             state = trends()
-            assert len(state["fits"]) == 2
-            check_equation(state, "No-new trend", list(range(31)))
-            check_equation(state, "Scenario total trend", list(range(10, 41)))
+            fits = {fit["name"]: fit for fit in state["fits"]}
+            assert check_fit(state, no_new, fits["baseline"], range(31)).endswith(" = 1x - 0.5")
+            assert check_fit(state, total, fits["total"], range(10, 41)).endswith(" = 1x + 9.5")
+
+            self.forecast_ranges(dialog)["6 months"].click()
+            rate.setValue(7)
+            state = trends(2)
+            assert "2-day averages" in state["legend"]
+            series = project(None, 180, None, 7)
+            fits = {fit["name"]: fit for fit in state["fits"]}
+            check_fit(state, no_new, fits["baseline"], series.zero_new, 2)
+            check_fit(state, total, fits["total"], list(map(sum, series.days)), 2)
+            self.eval_web(web, """document.querySelector("[data-forecast-chart] svg")
+                .dispatchEvent(new KeyboardEvent("keydown", { key: "Home" }))""")
+            detail = self.forecast_detail(web)
+            assert "1.5 total per study day" in detail, detail
+            assert "Without new cards: 5.5 per study day" in detail, detail
 
             self.forecast_ranges(dialog)["9 months"].click()
             rate.setValue(3)
@@ -2093,19 +2144,18 @@ class DesktopCheck:
             rate.setValue(4)
             fifth_day = trends(5)
             assert first_day["barHeight"] == fifth_day["barHeight"] > 0
-            for state, rate_value in ((first_day, 3), (fifth_day, 4)):
-                fit, = state["fits"]
-                assert abs(fit["x"][0] - state["centered"][0]) < .01
-                series = project(None, 270, None, rate_value)
-                intercept, end = check_equation(state, "No-new and total trend", series.zero_new)
-                assert abs(fit["y"][0] - intercept) < .001, fit
-                assert abs(fit["y"][1]) < .001, fit
-                first, last = state["centered"]
-                assert abs(fit["x"][1] - (first + (last - first) * intercept / (intercept - end))) < .01
-                assert "5-day averages" in state["legend"]
-                assert not any("cards/day" in entry.lower() for entry in state["legend"])
+            assert first_day["fits"] == fifth_day["fits"]
+            assert first_day["legend"] == fifth_day["legend"]
+            assert "5-day averages" in first_day["legend"]
+            fit, = first_day["fits"]
+            series = project(None, 270, None, 3)
+            check_fit(first_day, combined, fit, series.zero_new, 5)
+
             rate.setValue(6)
-            check_equation(trends(5), "No-new and total trend", [1] + [0] * 269)
+            state = trends(5)
+            fit, = state["fits"]
+            entry = check_fit(state, combined, fit, [1] + [0] * 269, 5)
+            assert entry.endswith(" = -0.0000808x + 0.0146"), entry
             dialog.close()
 
     def forecast_loading(self):

@@ -194,9 +194,6 @@
         const totalTrend = trendKey("total");
         const grouping = document.createElement("span");
         legend.append(grouping);
-        const equationUnits = document.createElement("span");
-        equationUnits.textContent = "x = weeks from today · y = projected cards per study day";
-        legend.append(equationUnits);
         card.append(legend);
         card.dataset.forecastChart = "";
         return [legend, baselineTrend, totalTrend, grouping];
@@ -227,7 +224,7 @@
         const ticks = svg.querySelector("g.y-ticks");
         const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
         const coefficientFormat = new Intl.NumberFormat(undefined, {
-            maximumFractionDigits: 6, useGrouping: false,
+            maximumSignificantDigits: 3, useGrouping: false,
         });
         let pending = false;
         let ready = false;
@@ -256,22 +253,19 @@
         function updateLegend() {
             const [baseline, total] = fits;
             const coincide = baseline.every((value, index) => value === total[index]);
-            function equation([first, last]) {
-                const slope = (last - first) * 7 / (days.length - 1);
-                const m = Number(slope.toFixed(6)) || 0;
-                const b = Number(first.toFixed(6));
-                const sign = b < 0 ? "-" : "+";
-                return `y = ${coefficientFormat.format(m)}x ${sign} ${coefficientFormat.format(Math.abs(b))}`;
+            function equation([slope, intercept]) {
+                const sign = intercept < 0 ? "-" : "+";
+                return `${coefficientFormat.format(slope)}x ${sign} ${coefficientFormat.format(Math.abs(intercept))}`;
             }
-            const baselineLabel = coincide ? "No-new and total trend" : "No-new trend";
-            baselineTrend.lastChild.textContent = `${baselineLabel} · ${equation(baseline)}`;
-            totalTrend.lastChild.textContent = `Scenario total trend · ${equation(total)}`;
+            const baselineLabel = coincide ? "No-new and total trend · N(x) = T(x)" : "No-new trend · N(x)";
+            baselineTrend.lastChild.textContent = `${baselineLabel} = ${equation(baseline)}`;
+            totalTrend.lastChild.textContent = `Scenario total trend · T(x) = ${equation(total)}`;
             baselineTrend.classList.toggle("forecast-trend-combined", coincide);
             totalTrend.hidden = coincide;
             grouping.hidden = bucketWidth === 1;
             grouping.textContent = grouping.hidden ? "" : `${bucketWidth}-day averages`;
-            svg.setAttribute("aria-label", "Predicted Daily Load in cards per study day. "
-                + "For trend equations, x is weeks from today and y is projected cards per study day. "
+            svg.setAttribute("aria-label", "Predicted Daily Load. "
+                + "Horizontal axis: days from today. Vertical axis: projected cards per study day. "
                 + "Use Left and Right arrow keys to inspect bars.");
         }
 
@@ -284,13 +278,16 @@
             const left = Number(firstBar.getAttribute("x"));
             const right = Number(anchor.getAttribute("x"));
             const day = (right - left) / days.length;
-            const first = left + day / 2;
-            const last = right - day / 2;
+            const firstCenter = bucketWidth / 2;
+            const lastCenter = days.length - firstCenter;
+            const first = left + day * firstCenter;
+            const last = left + day * lastCenter;
             const [baseline, total] = fits;
             const namedFits = totalTrend.hidden ? [["combined", baseline]] : [["total", total], ["baseline", baseline]];
             trends.replaceChildren();
-            for (const [name, fit] of namedFits) {
-                const [start, end] = fit;
+            for (const [name, [slope, intercept]] of namedFits) {
+                const start = slope * firstCenter + intercept;
+                const end = slope * lastCenter + intercept;
                 // Intersect the fitted segment with zero to preserve its slope.
                 const x1 = start < 0 ? first + (last - first) * (-start / (end - start)) : first;
                 const x2 = end < 0 ? first + (last - first) * (start / (start - end)) : last;

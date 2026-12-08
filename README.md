@@ -260,16 +260,15 @@ at 1 and 3 months, two at 6 months, and five at 9 and 12 months. Grouped
 bars show daily averages. Hover over a bar for dates and counts, or focus
 the chart and use the arrow keys.
 
-The **No-new trend** fits a separate projection with zero introductions.
-The **Scenario total trend** fits the total projected count for each study
-day. Both use every study day, including zero-count days, even when the bars
-show grouped averages. The legend shows each line’s equation in the form
-`y = mx + b`, where `x` is weeks from today, `y` is projected cards per study
-day, and `b` is the fitted value today. When both fits coincide, the chart
-shows one line and equation. The tooltip also shows the projected workload
-without new cards for that date or group of dates. The
-no-new projection can differ from the previously studied segment when
-introductions and their follow-ups change which cards fit in the scenario.
+The **No-new trend** fits the workload without new cards shown in the
+tooltips. The **Scenario total trend** fits the total projected workload
+shown by the bars. Both use the value at each bar’s center, including zeros
+and the daily averages shown for grouped bars. The legend shows equations
+for `N(x)` and `T(x)`, where `x` is days from today and the result is
+projected cards per study day. When both fits coincide, the chart shows
+one line and equation. The no-new projection can differ from the
+previously studied segment when introductions and their follow-ups
+change which cards fit in the scenario.
 
 Choose a top-level deck under **Introduce new cards from** and set
 **Introductions per day** to give that deck and its ordinary subdecks a
