@@ -1779,6 +1779,15 @@ class DesktopCheck:
                 assert "Unable to draw" in status.text() and pixels() == final_pixels
                 hold_paint.clear()
 
+                error_message = status.text()
+                project_started.clear()
+                rate.setFocus()
+                rate.lineEdit().selectAll()
+                QTest.keyClick(rate.lineEdit(), Qt.Key.Key_Backspace)
+                QTest.keyClick(rate.lineEdit(), Qt.Key.Key_Return)
+                QTest.qWait(180)
+                assert status.text() == error_message and not project_started.is_set()
+
                 rate.setValue(11)
                 chart, ack = wait_until(lambda: acks and acks.pop(0), "the render after a paint timeout")
                 deliver_command(chart, ack)

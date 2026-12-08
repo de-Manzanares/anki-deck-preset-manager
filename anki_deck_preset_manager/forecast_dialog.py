@@ -55,8 +55,11 @@ class ForecastDialog(QDialog):
         self._capture_version = 0
         self._request = 0
         self._projecting: Event | None = None
+        self._failure: str | None = None
         self._rate_pending = False
-        self._ready_rate_at_edit: int | None = None
+        self._rate_before_edit = 0
+        self._rate_text_valid = True
+        self._rate_had_ready_chart = False
         self._rate_timer = QTimer(self)
         self._rate_timer.setSingleShot(True)
         self._rate_timer.setTimerType(Qt.TimerType.PreciseTimer)
@@ -156,6 +159,7 @@ class ForecastDialog(QDialog):
             return
         if self._rate_pending and not keep_previous:
             self._commit_typed_rate()
+        self._failure = None
         self._defer_projection(keep_previous)
         self._work_timer.start(80)
 
@@ -174,11 +178,13 @@ class ForecastDialog(QDialog):
         if not self._active():
             return
         if not self._rate_pending:
-            self._ready_rate_at_edit = self._rate.value() if not self._status.text() else None
+            self._rate_before_edit = self._rate.value()
+            self._rate_had_ready_chart = not self._status.text()
             self._rate_pending = True
             self._work_timer.stop()
             self._defer_projection(keep_previous=True)
-        if self._rate.hasAcceptableInput():
+        self._rate_text_valid = self._rate.hasAcceptableInput()
+        if self._rate_text_valid:
             self._status.setText(f"Loading {TITLE}…")
             self._rate_timer.start(1000)
         else:
@@ -197,9 +203,15 @@ class ForecastDialog(QDialog):
     def _apply_typed_rate(self) -> None:
         if self._rate_pending and self._active():
             self._commit_typed_rate()
-            if self._rate.value() == self._ready_rate_at_edit and self._chart.restore(self._request):
-                self._status.clear()
-                return
+            rate = self._rate.value()
+            if rate == self._rate_before_edit:
+                if not self._rate_text_valid and self._failure is not None:
+                    self._status.setText(self._failure)
+                    return
+                if self._rate_had_ready_chart and self._chart.restore(self._request):
+                    self._status.clear()
+                    return
+            self._failure = None
             self._status.setText(f"Loading {TITLE}…")
             self._work_timer.start(0)
 
@@ -235,7 +247,7 @@ class ForecastDialog(QDialog):
                 self._work_timer.start(0)
                 return
             if inputs is None:
-                self._status.setText(f"Unable to load {TITLE}. {error}")
+                self._show_failure(f"Unable to load {TITLE}. {error}")
                 return
             self._inputs = inputs
             enabled = inputs.snapshot.fsrs_enabled
@@ -283,7 +295,7 @@ class ForecastDialog(QDialog):
                 self._work_timer.start(0)
                 return
             if days is None:
-                self._status.setText(f"Unable to load {TITLE}. {error}")
+                self._show_failure(f"Unable to load {TITLE}. {error}")
                 return
             first_date = datetime.fromtimestamp(inputs.snapshot.clock.start_at(0)).date()
             self._chart.set_days(request, days, first_date)
@@ -298,4 +310,8 @@ class ForecastDialog(QDialog):
 
     def _show_chart_error(self, request: int) -> None:
         if self._active() and request == self._request:
-            self._status.setText("Unable to draw Anki’s Future Due chart.")
+            self._show_failure("Unable to draw Anki’s Future Due chart.")
+
+    def _show_failure(self, message: str) -> None:
+        self._failure = message
+        self._status.setText(message)
