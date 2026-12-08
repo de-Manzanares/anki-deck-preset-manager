@@ -95,8 +95,9 @@ confirmed change into a single undo step where Anki supports it.
 
 ## New-card workload forecast
 
-See [Predicted Daily Load](#predicted-daily-load) for the current controls and
-verification. This section records the original forecast design.
+This section records the original interval-sampling design. See
+[Predicted Daily Load](#predicted-daily-load) for the current controls and
+[Native FSRS forecast](#native-fsrs-forecast) for the planned scheduling model.
 
 Show how introducing new cards changes the projected workload over a
 user-selected number of Anki study days. Start from a read-only snapshot of
@@ -356,3 +357,87 @@ The Desktop acceptance checks cover the following behavior.
    for each change.
    Exercise the chosen same-day expiry around a day-zero event, and check
    that cache growth stays bounded as inputs change.
+
+## Native FSRS forecast
+
+Use Anki's native FSRS scheduling transitions to project previously studied
+cards and new introductions in [Predicted Daily Load](#predicted-daily-load).
+Keep the collection-wide baseline at zero introductions and apply the scenario
+rate once to the selected top-level deck and its ordinary descendants. Each
+introduced card uses its own deck's effective settings and starts in the native
+new-card state with an empty review history.
+
+### Snapshot and simulated answers
+
+1. Snapshot each eligible card's actual queue and due value at the forecast
+   cutoff, including the distinction between timestamp-based and study-day
+   queues. Preserve that first due event. Process already-due work on the first
+   forecast day. Resolve the effective FSRS parameters and desired retention
+   from the card's current deck and preset, using the deck's desired-retention
+   override when enabled. Capture the preset's learning and relearning steps,
+   including empty lists, and the other inputs needed by the native transition.
+2. Initialize previously studied cards from valid stored native memory state,
+   or reconstruct it with Anki's native rules from real scheduler-affecting
+   review history through the cutoff. Preserve the real last-review timing and
+   other queue state needed for the next transition. Apply each historical
+   answer at most once, including any answer already represented in stored
+   memory state. Keep real card data and history frozen and read-only.
+3. At each simulated event, draw **Good** with probability equal to the card's
+   effective desired retention and **Again** with the remaining probability.
+   Use separate provisional assumptions for first exposure, learning,
+   relearning, and early, on-time, and overdue review. The first model uses
+   the same probability rule for all of them. Desired retention still enters
+   the native scheduler as a scheduling target.
+4. Apply the native transition for the chosen grade. In initial learning,
+   **Good** advances or graduates the card and **Again** stays in learning
+   at the step Anki selects. A lapse in review enters relearning when steps
+   are configured. **Again** can repeat or restart relearning and **Good**
+   advances it or returns the card to review. With empty steps, use the
+   native FSRS decision for the next due time. Record the answer timestamp,
+   grade, resulting state, queue, and interval in that simulation branch
+   and use them for the next event. Use native
+   queue and review-log classifications to distinguish first exposure,
+   learning, relearning, and review answers. Process same-day repeats as
+   separate answers that advance native state. Count a card once per Anki
+   study day in the workload chart, including on its introduction day.
+   [Anki manual on learning and relearning steps](https://docs.ankiweb.net/manual/deck-options#learning-and-relearning-steps)
+
+### Implementation and validation
+
+1. First, verify that the pinned Anki scheduler can make per-answer
+   transitions with controlled timestamps, grades, and settings on isolated
+   state. Evaluate a supported callable entry point or a private disposable
+   collection for simulation. The aggregate FSRS simulation request has no
+   field for a per-event grade stream. Confirm which native calls may write
+   and verify isolation of all scheduling, review-log, and statistics changes
+   from the active profile. Record a blocker if neither route can meet the
+   isolation and scheduling requirements.
+   [Pinned scheduler request and response definitions](https://github.com/ankitects/anki/blob/26.09.5/proto/anki/scheduler.proto#L398-L425)
+2. Compare fixed grade sequences and event times against native scheduling in
+   a disposable collection on the pinned release. Check the resulting
+   memory state, due value, interval, queue, and answer classification after
+   every grade. Cover a stored state and a history reconstruction, existing
+   learning, relearning and review cards, early and overdue reviews, and a
+   new card's first answer. Exercise **Good** and **Again**, a deck override,
+   configured and empty learning and relearning steps, and repeats on both
+   sides of the study-day boundary.
+3. Verify that identical snapshots and seeds reproduce the same event
+   sequences and daily counts. Reuse one previously studied workload across
+   scenarios so a change in source or rate affects only introductions and
+   their follow-ups. Test a root and descendants with different presets,
+   unrelated ordinary decks, and an exhausted unseen pool. Check the
+   31- and 90-day chart totals and averages against distinct daily cards.
+   Use controlled draws to verify the Good and Again probabilities in every
+   phase, including the effect of a deck override.
+4. Backtest both horizons on held-out snapshots. Fit or choose any phase
+   assumptions using only data available before the validation cutoffs. Use
+   later real answers only to score workload and observed grades by phase.
+   Compare distinct daily cards and answer totals with the current forecast,
+   and note differences in actual introductions or study timing when
+   interpreting errors.
+5. Before switching the model, decide how the forecast handles FSRS being
+   disabled or native state being unrecoverable from available history.
+   Exercise both cases on a disposable profile, including imported and
+   partial histories and cards moved between presets.
+   If the existing projection is used for continuity, track the affected
+   cases and their workload separately in validation.
