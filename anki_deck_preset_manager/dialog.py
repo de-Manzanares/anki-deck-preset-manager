@@ -75,6 +75,7 @@ from .removal import (
 )
 
 from .rename import RenameChoice, RenamePreview, StaleRename, read_rename_preview, rename_presets
+from .source_preview import SOURCE_PREVIEW_TITLE, SourcePreview
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -417,6 +418,9 @@ class PresetManager:
         )
         self._menu.addAction(f"{FORECAST_TITLE}…", lambda: self._launch(_PresetSession.open_forecast))
         self._menu.addAction(f"{TIMELINE_TITLE}…", lambda: self._launch(_PresetSession.open_timeline))
+        self._menu.addAction(
+            f"{SOURCE_PREVIEW_TITLE}…", lambda: self._launch(_PresetSession.open_source_preview)
+        )
         gui_hooks.profile_did_open.append(self._profile_opened)
         gui_hooks.profile_will_close.append(self._profile_closing)
         gui_hooks.collection_will_temporarily_close.append(self._collection_closing)
@@ -470,6 +474,7 @@ class _PresetSession:
         self._dialog: PresetDialog | None = None
         self._forecast: ForecastDialog | None = None
         self._timeline: NewCardTimelineDialog | None = None
+        self._source_preview: SourcePreview | None = None
         self._forecast_saved_rates = False
         self._preview: QDialog | None = None
         self._pending = False
@@ -489,7 +494,7 @@ class _PresetSession:
     def close(self) -> None:
         self._col = None
         closeTooltip()
-        for window in (self._preview, self._forecast, self._timeline, self._dialog):
+        for window in (self._preview, self._forecast, self._timeline, self._source_preview, self._dialog):
             if window is not None:
                 window.close()
 
@@ -501,6 +506,8 @@ class _PresetSession:
     def operation_executed(self, changes: OpChanges, initiator: object | None) -> None:
         if self._dialog is not None and (changes.deck or changes.deck_config):
             self._dialog.collection_changed(initiator)
+        if self._source_preview is not None and (changes.deck or changes.deck_config):
+            self._source_preview.refresh()
         if changes.deck or changes.deck_config or changes.card or changes.config:
             self._refresh_study_estimates()
 
@@ -546,6 +553,19 @@ class _PresetSession:
 
     def _timeline_closed(self) -> None:
         self._timeline = None
+
+    def open_source_preview(self) -> None:
+        col = self._col
+        if col is None:
+            return
+        if self._source_preview is None:
+            self._source_preview = SourcePreview(self._mw, col)
+            self._source_preview.finished.connect(self._source_preview_closed)
+        self._source_preview.refresh()
+        _show_window(self._source_preview)
+
+    def _source_preview_closed(self) -> None:
+        self._source_preview = None
 
     def _refresh_study_estimates(self) -> None:
         if self._forecast is not None:

@@ -1,5 +1,6 @@
 """Read the preset inventory from one open Anki collection."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from anki.collection import Collection
@@ -38,10 +39,28 @@ class Preset:
 
 
 @dataclass(frozen=True)
+class SourceDeck:
+    id: DeckId
+    path: str
+    preset_id: DeckConfigId
+
+
+@dataclass(frozen=True)
 class Inventory:
     presets: tuple[Preset, ...]
     day_cutoff: int
     study_day: int
+    source_decks: tuple[SourceDeck, ...]
+
+
+def source_decks_for(decks: Iterable[DeckDict]) -> tuple[SourceDeck, ...]:
+    return tuple(sorted(
+        (
+            SourceDeck(DeckId(int(deck["id"])), deck["name"], DeckConfigId(int(deck["conf"])))
+            for deck in decks if not deck["dyn"]
+        ),
+        key=lambda deck: (deck.path.casefold(), deck.id),
+    ))
 
 
 def deck_limit(deck: DeckDict, key: str, preset: int, study_day: int) -> Limit:
@@ -87,4 +106,5 @@ def read_inventory(
         ),
         day_cutoff,
         study_day,
+        source_decks_for(decks),
     )

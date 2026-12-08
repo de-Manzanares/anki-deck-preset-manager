@@ -60,9 +60,9 @@ and restart. Open a profile and use the menu path for your version above.
 
 On the development branch, each command in Anki’s **Tools → Deck Preset Manager**
 submenu opens directly. **Preset Browser…** opens the inventory, where you can
-change the deck layout under **View → Settings…**. Predicted Daily Load and New
-Card Timeline stay open when you close the browser. Switching profiles closes
-windows tied to the previous collection.
+change the deck layout under **View → Settings…**. Predicted Daily Load, New
+Card Timeline, and Preview Preset Sources stay open when you close the browser.
+Switching profiles closes windows tied to the previous collection.
 
 - Use **Search** to find a preset by name or by any part of an assigned deck's
   full path, such as `Languages::French`. Search ignores case and leading or
@@ -75,6 +75,33 @@ windows tied to the previous collection.
   count includes empty ordinary decks and excludes filtered decks. Each deck
   counts toward its own preset, so a parent deck and its subdeck can count
   toward different presets. Unused presets show a count of zero.
+
+## Preview preset sources
+
+Choose **Tools → Deck Preset Manager → Preview Preset Sources…** in Anki and
+check the presets you want to use. **Search** filters by preset name and
+ignores case. **Select all** checks the visible results. Searching keeps your
+existing checks, including those hidden by the filter.
+
+**Contributing decks** lists the full paths of the ordinary decks directly
+assigned to the checked presets. Filtered decks and decks assigned to other
+presets are excluded.
+
+Click **Fit FSRS** to have Anki fit its default FSRS settings using eligible
+reviews from the contributing decks. Review the resulting parameters alongside
+the deck paths. The preview tells you if Anki retained its defaults.
+Enter a name and click **Save Preset**. **Leave unassigned** is the default.
+To assign the preset immediately, choose one ordinary **Target deck** outside
+the contributing decks. Its deck-specific overrides and existing review due
+dates are preserved. If the target changes before saving, choose a target
+again.
+
+To use a new target, choose **Create new deck…** and enter a name or a path
+such as `Courses::Physics`. **Save Preset** creates the deck, any missing
+parents, and the fitted preset. Only the new target deck uses the new preset.
+One Undo or Redo covers the creations and assignment together.
+Subsequent optimization uses Anki's normal scope for decks assigned to the
+preset.
 
 ## Remove unused presets
 

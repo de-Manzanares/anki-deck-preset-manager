@@ -35,8 +35,9 @@ Run these commands from the repository root in the selected environment.
 - **Fast suite.** Temporary collections exercise direct assignments,
   daily limits, preset removal and rename, and FSRS workload simulation.
   The suite checks rename eligibility, stale previews, and native Undo and
-  Redo. It also checks forecast scenarios, projection limits, and trend
-  fits. The tests import `aqt` and Qt without launching Desktop.
+  Redo. It also checks pooled FSRS fit and save operations, native optimization
+  scope, forecast scenarios, projection limits, and trend fits. The tests
+  import `aqt` and Qt without launching Desktop.
 
   ```sh
   python -m unittest discover -s tests -v
@@ -64,7 +65,10 @@ omission of presets whose names already match a source deck path. Forecast
 checks cover the chart and trends, loading and superseded renders, typed
 rate input, refresh after saved-rate and study-cutoff changes, and the
 FSRS-disabled state. New Card Timeline checks cover standalone access,
-FSRS availability, sorting and refresh, and its window controls.
+FSRS availability, sorting and refresh, and its window controls. Pooled FSRS
+checks exercise preset search and selection, scope refresh, fit review, all
+three save modes, native deck-depth validation, and profile switching. The
+Desktop suite also exercises native single-preset optimization.
 
 To run a named check, pass its name after a new base path. For example, run
 only the fallback timer check with this command.
