@@ -291,6 +291,17 @@ The Desktop acceptance checks cover the following behavior.
    or clear its loading state. Exercise repeat data, computation failure,
    and render failure.
 
+5. **Average daily workload.** Show the projected daily card count alongside
+   the no-new-card baseline and their ratio. Average over all 31 or 90 study
+   days, including zero days. Use the same distinct card counts as the bars.
+   With a zero baseline, show the projected average and **No baseline for
+   comparison**. Show the summary once the current chart is ready.
+
+   Verify the displayed comparison against both horizons, including sparse
+   counts and a zero baseline. Verify that the multiplier is computed before
+   rounding the averages. Hold the current chart acknowledgement and confirm
+   the previous summary remains hidden while loading and after a render error.
+
 ### Planned follow-ups
 
 1. **Set all preset new-card rates to zero.** Add a button that previews

@@ -158,6 +158,12 @@ introductions and follow-ups from the what-if scenario. Hover over a bar
 to see its date and counts. With the chart focused, use the left and right
 arrow keys to inspect adjacent days.
 
+Below the chart, the workload summary compares the projected daily average
+with the average at zero introductions over the selected range. The averages
+include days with zero cards, and each card counts once on each study day it
+appears. If the baseline is zero, the summary shows the projected average
+without a multiplier.
+
 For a what-if scenario, choose a top-level deck under **Introduce new cards
 from** and set **Introductions per day**. That daily rate applies to the
 combined pool of unseen cards from the deck and its ordinary subdecks.

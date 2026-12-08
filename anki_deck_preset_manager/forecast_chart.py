@@ -45,7 +45,7 @@ def _graph_response(days: ChartDays) -> str:
 
 class ForecastChart(StatsWebView):
     close_requested = pyqtSignal()
-    ready = pyqtSignal(int)
+    ready = pyqtSignal(int, object)
     failed = pyqtSignal(int)
 
     def __init__(self, parent: QWidget) -> None:
@@ -86,7 +86,7 @@ class ForecastChart(StatsWebView):
                 f"if (document.documentElement.dataset.forecastReady === '{self._generation}') "
                 "document.documentElement.dataset.forecastPresented = '';"
             )
-            self.ready.emit(request)
+            self.ready.emit(request, data.days)
             return
 
         self._generation += 1

@@ -1140,6 +1140,7 @@ class DesktopCheck:
         sources = self.forecast_control(dialog, QComboBox, "Introduce new cards from")
         rate = self.forecast_control(dialog, QSpinBox, "Introductions per day")
         status = self.forecast_control(dialog, QLabel, "Predicted Daily Load status")
+        summary = self.forecast_control(dialog, QLabel, "Daily workload comparison")
 
         def hover(day, expected):
             self.eval_web(web, f"""(() => {{
@@ -1208,6 +1209,7 @@ class DesktopCheck:
             return data
 
         initial = native_days(31)
+        assert summary.isVisible() and summary.text() == "1.000× daily workload · 2.1 vs 2.1 cards/day"
         assert (sources.currentText(), rate.value()) == ("None", 0)
         choices = [sources.itemText(i) for i in range(sources.count())]
         assert french in choices and unrelated in choices and empty in choices
@@ -1228,6 +1230,7 @@ class DesktopCheck:
 
         sources.setCurrentText(french)
         projected = native_days(31, lambda bars: bars[0]["total"] == 5)
+        assert summary.text() == "2.438× daily workload · 5.0 vs 2.1 cards/day"
         hover(1, "3 baseline · 2 introductions · 0 follow-ups · 5 total")
         peak = projected["bars"][1]
         assert peak["total"] == 5 and max(projected["ticks"]) >= 5
@@ -1346,6 +1349,44 @@ class DesktopCheck:
         self.switch_profile(original)
         check_ordinary_stats()
 
+    def forecast_summary(self):
+        from anki_deck_preset_manager import forecast_dialog
+
+        # Use sparse bars so totals, horizon selection, and the zero-day denominator are distinct.
+        scenarios = {
+            0: {},
+            1: {0: (500, 0, 0), 4: (0, 100, 0), 29: (0, 0, 42),
+                30: (120, 13, 0), 89: (280, 0, 25)},
+            2: {0: (62, 0, 0), 30: (0, 0, 1)},
+            3: {30: (0, 31, 0)},
+        }
+
+        def project(_inputs, horizon, _source, rate, **_kwargs):
+            return tuple(scenarios[rate].get(day, (0, 0, 0)) for day in range(horizon))
+
+        with patch.object(forecast_dialog, "project_view", project):
+            dialog = self.open_forecast()
+            summary = self.forecast_control(dialog, QLabel, "Daily workload comparison")
+            rate = self.forecast_control(dialog, QSpinBox, "Introductions per day")
+            ranges = self.forecast_ranges(dialog)
+            web = dialog.findChild(StatsWebView)
+
+            def check(expected):
+                wait_until(lambda: summary.isVisible() and summary.text() == expected
+                           and self.forecast_presented(web), expected)
+
+            check("0.0 cards/day · No baseline for comparison")
+            rate.setValue(1)
+            check("1.250× daily workload · 25.0 vs 20.0 cards/day")
+            ranges["3 months"].click()
+            check("1.200× daily workload · 12.0 vs 10.0 cards/day")
+            ranges["1 month"].click()
+            rate.setValue(2)
+            check("1.016× daily workload · 2.0 vs 2.0 cards/day")
+            rate.setValue(3)
+            check("1.0 cards/day · No baseline for comparison")
+            self.dialog.close()
+
     def forecast_loading(self):
         from anki_deck_preset_manager import forecast_dialog
         from anki_deck_preset_manager.forecast_chart import ForecastChart
@@ -1383,15 +1424,18 @@ class DesktopCheck:
                   patch.object(ForecastChart, "_chart_command", hold_ack)):
                 dialog = self.open_forecast()
                 status = self.forecast_control(dialog, QLabel, "Predicted Daily Load status")
+                summary = self.forecast_control(dialog, QLabel, "Daily workload comparison")
                 ranges = self.forecast_ranges(dialog)
                 web = dialog.findChild(StatsWebView)
                 rate = self.forecast_control(dialog, QSpinBox, "Introductions per day")
 
                 def present():
-                    return not status.text() and self.forecast_presented(web)
+                    return (not status.text() and summary.isVisible() and summary.text()
+                            and self.forecast_presented(web))
 
                 def loading():
                     assert status.isVisible() and status.text().startswith("Loading")
+                    assert not summary.isVisible() and not summary.text()
                     assert not self.forecast_detail(web)
 
                 loading()
@@ -1451,10 +1495,12 @@ class DesktopCheck:
                 chart._not_ready()
                 deliver_command(chart, expired_ack)
                 assert "Unable to draw" in status.text() and not self.forecast_detail(web)
+                assert not summary.isVisible() and not summary.text()
 
                 failure.set()
                 ranges["3 months"].click()
                 wait_until(lambda: "test projection failure" in status.text(), "current projection error")
+                assert not summary.isVisible() and not summary.text()
                 failure.clear()
                 ranges["1 month"].click()
                 chart, ack = wait_until(lambda: acks and acks.pop(0), "the retried native ACK")
@@ -1997,8 +2043,8 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
                 "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
                 "default_layout", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "rollover", "rollover_timer", "deck_layout",
-                "external_operations", "operation_bursts", "forecast_chart", "forecast_loading",
-                "forecast_refresh", "forecast_rates",
+                "external_operations", "operation_bursts", "forecast_chart", "forecast_summary",
+                "forecast_loading", "forecast_refresh", "forecast_rates",
                 "profile", "layout_persistence",
             ]:
                 getattr(desktop, name)()
