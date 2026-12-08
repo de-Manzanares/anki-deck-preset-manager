@@ -55,6 +55,19 @@ def read_forecast_inputs(col: Collection) -> ForecastInputs:
     return ForecastInputs(read_inventory(col, timing=(clock.today, clock.next_rollover)), snapshot)
 
 
+def _pool_decks(inventory: Inventory, source: DeckId) -> tuple[DeckId, ...]:
+    decks = [deck for preset in inventory.presets for deck in preset.decks]
+    root = next((deck for deck in decks if deck.id == source), None)
+    if root is None:
+        raise ValueError(f"Unknown introduction deck {source}")
+    prefix = f"{root.path.casefold()}::"
+    descendants = sorted(
+        (deck for deck in decks if deck.path.casefold().startswith(prefix)),
+        key=lambda deck: (deck.path.casefold(), deck.id),
+    )
+    return (source, *(deck.id for deck in descendants))
+
+
 def preview_rates(inventory: Inventory, edit: RateEdit) -> RatePreview:
     if edit.kind == "clear":
         if edit.rate is not None:
@@ -99,7 +112,8 @@ def project_view(
 ) -> tuple[tuple[int, int, int], ...]:
     # The hypothetical rate is independent of saved preset and deck limits.
     rates = {source: rate} if source is not None and rate else {}
-    result = simulate_forecast(inputs.snapshot, horizon, rates, cancelled=cancelled)
+    pool = _pool_decks(inputs.inventory, source) if source is not None and rate else ()
+    result = simulate_forecast(inputs.snapshot, horizon, rates, pooled_decks=pool, cancelled=cancelled)
     days = [[0, 0, 0] for _ in range(horizon)]
     for workloads in result.by_deck.values():
         for totals, workload in zip(days, workloads):

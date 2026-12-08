@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import CancelledError
-from datetime import datetime, timedelta
+from datetime import datetime
 from math import ceil
 from threading import Event
 from time import time
@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING
 
 from aqt.operations import QueryOp
 from aqt.qt import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel,
-    QSignalBlocker, QSpinBox, QTimer, Qt, QVBoxLayout, QWidget,
+    QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
+    QLabel, QRadioButton, QSignalBlocker, QSpinBox, QTimer, Qt, QVBoxLayout, QWidget,
 )
 
 from .forecast_chart import TITLE, ChartDays, ForecastChart
@@ -37,7 +37,6 @@ class ForecastDialog(QDialog):
         self._capture_version = 0
         self._request = 0
         self._projecting: Event | None = None
-        self._days: ChartDays = ()
         self._work_timer = QTimer(self)
         self._work_timer.setSingleShot(True)
         self._work_timer.timeout.connect(self._work)
@@ -52,10 +51,14 @@ class ForecastDialog(QDialog):
         self._rate = QSpinBox()
         self._rate.setAccessibleName("Introductions per day")
         self._rate.setRange(0, 2_147_483_647)
-        self._length = QComboBox()
-        self._length.setAccessibleName("Forecast length")
-        self._length.addItem("1 month", 31)
-        self._length.addItem("3 months", 90)
+        self._length = QButtonGroup(self)
+        length_options = QHBoxLayout()
+        for label, days in (("1 month", 31), ("3 months", 90)):
+            button = QRadioButton(label)
+            self._length.addButton(button, days)
+            length_options.addWidget(button)
+        self._length.button(31).setChecked(True)
+        length_options.addStretch()
         self._status = QLabel()
         self._status.setAccessibleName(f"{TITLE} status")
         self._status.setTextFormat(Qt.TextFormat.PlainText)
@@ -65,23 +68,11 @@ class ForecastDialog(QDialog):
         self._chart.close_requested.connect(self.reject)
         self._chart.ready.connect(self._chart_ready)
         self._chart.failed.connect(self._show_chart_error)
-        self._day = QSpinBox()
-        self._day.setAccessibleName("Forecast study day")
-        self._day.setRange(1, 1)
-        self._counts = QLabel()
-        self._counts.setAccessibleName("Forecast day counts")
-        self._counts.setWordWrap(True)
-        self._day.valueChanged.connect(self._show_day)
-        self._chart.day_pointed.connect(self._day.setValue)
 
         controls = QFormLayout()
-        controls.addRow("Forecast length", self._length)
+        controls.addRow("Forecast length", length_options)
         controls.addRow("Introduce new cards from", self._source)
         controls.addRow("Introductions per day", self._rate)
-        detail = QHBoxLayout()
-        detail.addWidget(QLabel("Study day"))
-        detail.addWidget(self._day)
-        detail.addWidget(self._counts, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
         footer = QHBoxLayout()
@@ -90,12 +81,11 @@ class ForecastDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addLayout(controls)
         layout.addWidget(self._chart, 1)
-        layout.addLayout(detail)
         layout.addLayout(footer)
         self.finished.connect(self._finish)
         self._source.currentIndexChanged.connect(self._queue_projection)
         self._rate.valueChanged.connect(self._queue_projection)
-        self._length.currentIndexChanged.connect(self._queue_projection)
+        self._length.idToggled.connect(self._length_changed)
         self.refresh()
 
     def _active(self) -> bool:
@@ -124,11 +114,12 @@ class ForecastDialog(QDialog):
         if self._projecting is not None:
             self._projecting.set()
         self._chart.defer()
-        self._day.setEnabled(False)
-        self._days = ()
-        self._counts.clear()
         self._status.setText(f"Loading {TITLE}…")
         self._work_timer.start(80)
+
+    def _length_changed(self, _days: int, checked: bool) -> None:
+        if checked:
+            self._queue_projection()
 
     def _work(self) -> None:
         if self._capturing or self._projecting is not None or not self._active():
@@ -170,7 +161,7 @@ class ForecastDialog(QDialog):
     def _populate_sources(self, inputs: ForecastInputs) -> None:
         selected = self._source.currentData()
         decks = sorted(
-            (deck for preset in inputs.inventory.presets for deck in preset.decks),
+            (deck for preset in inputs.inventory.presets for deck in preset.decks if "::" not in deck.path),
             key=lambda deck: (deck.path.casefold(), deck.id),
         )
         with QSignalBlocker(self._source):
@@ -185,7 +176,7 @@ class ForecastDialog(QDialog):
         request = self._request
         source = self._source.currentData()
         rate = self._rate.value()
-        horizon = self._length.currentData()
+        horizon = self._length.checkedId()
         cancelled = self._projecting = Event()
 
         def calculate(_col: Collection | None) -> ChartDays:
@@ -201,8 +192,8 @@ class ForecastDialog(QDialog):
             if days is None:
                 self._status.setText(f"Unable to load {TITLE}. {error}")
                 return
-            self._days = days
-            self._chart.set_days(request, days)
+            first_date = datetime.fromtimestamp(inputs.snapshot.clock.start_at(0)).date()
+            self._chart.set_days(request, days, first_date)
 
         QueryOp(parent=self, op=calculate, success=finished).without_collection().failure(
             lambda error: finished(None, error)
@@ -211,23 +202,7 @@ class ForecastDialog(QDialog):
     def _chart_ready(self, request: int) -> None:
         if not self._active() or request != self._request:
             return
-        self._day.setMaximum(len(self._days))
-        self._day.setEnabled(True)
-        self._show_day(self._day.value())
         self._status.clear()
-
-    def _show_day(self, day: int) -> None:
-        if self._inputs is None or not self._day.isEnabled() or day > len(self._days):
-            return
-        start = datetime.fromtimestamp(self._inputs.snapshot.clock.start_at(0)).date()
-        date = (start + timedelta(days=day - 1)).strftime("%a %b %d")
-        if day == 1:
-            date = f"Today · {date}"
-        existing, introductions, follow_ups = self._days[day - 1]
-        self._counts.setText(
-            f"{date}   ·   {existing} baseline · {introductions} introductions · {follow_ups} follow-ups"
-            f" · {existing + introductions + follow_ups} total"
-        )
 
     def _show_chart_error(self, request: int) -> None:
         if self._active() and request == self._request:

@@ -25,7 +25,7 @@ from aqt.profiles import ProfileManager
 from aqt.webview import StatsWebView
 from aqt.qt import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QItemSelectionModel, QLabel, QLineEdit,
-    QListWidget, QMenuBar, QPalette, QPushButton, QSpinBox, QTableWidget, QTimer, QTreeWidget, Qt,
+    QListWidget, QMenuBar, QPalette, QPushButton, QRadioButton, QSpinBox, QTableWidget, QTimer, QTreeWidget, Qt,
 )
 from PyQt6.QtTest import QTest
 
@@ -1060,6 +1060,20 @@ class DesktopCheck:
              if window.isVisible() and window.windowTitle() == "Edit New-Card Rates"), None,
         ), "the separate new-card rates editor")
 
+    @staticmethod
+    def forecast_ranges(dialog):
+        return {button.text(): button for button in dialog.findChildren(QRadioButton)}
+
+    def forecast_presented(self, web):
+        return self.eval_web(web, 'document.documentElement.hasAttribute("data-forecast-presented")')
+
+    def forecast_detail(self, web):
+        return self.eval_web(web, """(() => {
+            const detail = document.querySelector("[data-forecast-chart] .forecast-detail");
+            return detail && !detail.hidden && getComputedStyle(detail).visibility === "visible"
+                ? detail.textContent : "";
+        })()""")
+
     def forecast_chart(self):
         col = self.mw.col
         shared = col.decks.add_config("Forecast Chart Test")
@@ -1067,14 +1081,20 @@ class DesktopCheck:
         col.decks.update_config(shared)
         french = "Forecast French"
         vocabulary = "Forecast French::Vocabulary"
-        unrelated = "Forecast Unrelated"
+        advanced = "Forecast French::Vocabulary::Advanced"
+        unrelated = "Forecast French Club"
+        empty = "Forecast Empty"
+        leaf = "Forecast Empty::Middle::Leaf"
         decks = {
             french: add_deck(
                 col, french, shared["id"], newLimit=0,
                 newLimitToday={"limit": 1, "today": col.sched.today},
             ),
             vocabulary: add_deck(col, vocabulary, shared["id"]),
+            advanced: add_deck(col, advanced, shared["id"]),
             unrelated: add_deck(col, unrelated, DEFAULT_DECK_CONF_ID),
+            empty: add_deck(col, empty, DEFAULT_DECK_CONF_ID),
+            leaf: add_deck(col, leaf, DEFAULT_DECK_CONF_ID),
         }
         selected = col.decks.selected()
         col.decks.new_filtered("Filtered forecast source")
@@ -1092,9 +1112,8 @@ class DesktopCheck:
                 col.update_card(added)
             return added.id
 
-        for _ in range(3):
-            card(french)
-            card(vocabulary)
+        for source in (french, vocabulary, advanced, unrelated, leaf):
+            card(source)
         card(french, QUEUE_TYPE_REV)
         card(vocabulary, QUEUE_TYPE_REV)
         for offset in (0, 30, 31, 89, 90):
@@ -1113,14 +1132,28 @@ class DesktopCheck:
         dialog = self.open_forecast()
         web = dialog.findChild(StatsWebView)
         assert web is not None, "The forecast should use the installed Stats webview."
-        counts = self.forecast_control(dialog, QLabel, "Forecast day counts")
-        duration = self.forecast_control(dialog, QComboBox, "Forecast length")
-        day = self.forecast_control(dialog, QSpinBox, "Forecast study day")
+        ranges = self.forecast_ranges(dialog)
+        assert list(ranges) == ["1 month", "3 months"]
+        assert ranges["1 month"].isChecked() and not ranges["3 months"].isChecked()
+        assert not any(widget.accessibleName() == "Forecast study day"
+                       for widget in dialog.findChildren(QSpinBox))
         sources = self.forecast_control(dialog, QComboBox, "Introduce new cards from")
         rate = self.forecast_control(dialog, QSpinBox, "Introductions per day")
+        status = self.forecast_control(dialog, QLabel, "Predicted Daily Load status")
 
-        def check_counts(expected):
-            wait_until(lambda: counts.text().endswith(expected), expected)
+        def hover(day, expected):
+            self.eval_web(web, f"""(() => {{
+                const columns = document.querySelectorAll("[data-forecast-chart] g.hover-columns rect");
+                const column = [...columns].find(rect => rect.__data__[0].x0 === {day - 1});
+                column.dispatchEvent(new PointerEvent("pointermove", {{bubbles: true}}));
+                const rect = column.getBoundingClientRect();
+                column.dispatchEvent(new MouseEvent("mousemove", {{
+                    bubbles: true, clientX: rect.x + rect.width / 2, clientY: rect.y + rect.height / 2,
+                }}));
+            }})()""")
+            detail = self.forecast_detail(web)
+            assert detail and detail.splitlines()[1] == expected, (day, detail)
+            return detail
 
         def graph():
             return self.eval_web(web, """(() => {
@@ -1174,21 +1207,28 @@ class DesktopCheck:
             assert max(end for _, end in data["nativeRanges"]) == length
             return data
 
-        check_counts("3 baseline · 0 introductions · 0 follow-ups · 3 total")
-        assert (duration.currentText(), sources.currentText(), rate.value(), day.maximum()) == (
-            "1 month", "None", 0, 31,
-        )
-        assert [duration.itemText(i) for i in range(duration.count())] == ["1 month", "3 months"]
-        assert "Filtered forecast source" not in [sources.itemText(i) for i in range(sources.count())]
         initial = native_days(31)
+        assert (sources.currentText(), rate.value()) == ("None", 0)
+        choices = [sources.itemText(i) for i in range(sources.count())]
+        assert french in choices and unrelated in choices and empty in choices
+        assert "Filtered forecast source" not in choices
+        assert all("::" not in choice for choice in choices)
         assert initial["legendVisible"] and initial["lastTickVisible"]
         assert initial["bars"][30]["total"] == 3 and not any(bar["stops"] for bar in initial["bars"])
+        today = hover(1, "3 baseline · 0 introductions · 0 follow-ups · 3 total")
+        assert today.startswith("Today · ") and "\n" in today
 
         rate.setValue(2)
-        check_counts("3 baseline · 0 introductions · 0 follow-ups · 3 total")
+        wait_until(lambda: not status.text() and self.forecast_presented(web), "the baseline with no source")
+        hover(1, "3 baseline · 0 introductions · 0 follow-ups · 3 total")
+        sources.setCurrentText(empty)
+        native_days(31, lambda bars: bars[0]["total"] == 4)
+        hover(1, "3 baseline · 1 introductions · 0 follow-ups · 4 total")
+        hover(2, "2 baseline · 0 introductions · 0 follow-ups · 2 total")
+
         sources.setCurrentText(french)
-        check_counts("3 baseline · 2 introductions · 0 follow-ups · 5 total")
-        projected = native_days(31, lambda bars: bool(bars[1]["stops"]))
+        projected = native_days(31, lambda bars: bars[0]["total"] == 5)
+        hover(1, "3 baseline · 2 introductions · 0 follow-ups · 5 total")
         peak = projected["bars"][1]
         assert peak["total"] == 5 and max(projected["ticks"]) >= 5
         last = projected["bars"][-1]
@@ -1196,24 +1236,30 @@ class DesktopCheck:
         assert len(peak["stops"]) == 6 and peak["native"] == peak["stops"][0][1]
         assert [stop[0] for stop in peak["stops"]] == [0, .4, .4, .6, .6, 1]
         assert len({stop[1] for stop in peak["stops"]}) == 3
-        self.eval_web(web, """document.querySelector('rect[data-forecast-day="2"]')
-            .dispatchEvent(new PointerEvent("pointermove", {bubbles: true}))""")
-        check_counts("2 baseline · 1 introductions · 2 follow-ups · 5 total")
-        assert day.value() == 2
-        self.eval_web(web, """document.querySelector("[data-forecast-chart] svg")
-            .dispatchEvent(new PointerEvent("pointerleave"))""")
-        day.setValue(1)
-        self.eval_web(web, """document.querySelector('rect[data-forecast-day="3"]')
-            .dispatchEvent(new PointerEvent("pointermove", {bubbles: true}))""")
-        check_counts("2 baseline · 0 introductions · 3 follow-ups · 5 total")
-        assert day.value() == 3
+        mixed = hover(2, "2 baseline · 1 introductions · 2 follow-ups · 5 total")
+        assert mixed.splitlines()[-1] == "Running total: 10"
+        assert self.eval_web(web, """[...document.querySelectorAll(".tooltip")]
+            .every(tooltip => getComputedStyle(tooltip).display === "none")""")
+        hover(3, "2 baseline · 0 introductions · 3 follow-ups · 5 total")
+        first_tail = hover(31, "3 baseline · 0 introductions · 3 follow-ups · 6 total")
+        assert first_tail.splitlines()[0] != today.splitlines()[0]
 
-        duration.setCurrentText("3 months")
+        assert self.eval_web(web, """(() => {
+            const svg = document.querySelector("[data-forecast-chart] svg");
+            svg.dispatchEvent(new PointerEvent("pointerleave"));
+            svg.focus();
+            svg.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowRight", bubbles: true}));
+            return document.activeElement === svg;
+        })()""")
+        assert self.forecast_detail(web) == mixed
+
+        ranges["3 months"].click()
         long = native_days(90)
+        assert ranges["3 months"].isChecked() and not ranges["1 month"].isChecked()
         assert long["bars"][31]["total"] == long["bars"][89]["total"] == 6
         assert long["documentStart"] == initial["documentStart"]
-        day.setValue(90)
-        check_counts("3 baseline · 0 introductions · 3 follow-ups · 6 total")
+        long_tail = hover(90, "3 baseline · 0 introductions · 3 follow-ups · 6 total")
+        assert long_tail.splitlines()[0] != first_tail.splitlines()[0]
         width = web.width()
         dialog.resize(dialog.width() + 100, dialog.height() + 100)
         wait_until(lambda: web.width() > width, "native forecast resized")
@@ -1238,19 +1284,22 @@ class DesktopCheck:
                 held.forEach(release => release());
             };
         })()""")
-        duration.setCurrentText("1 month")
+        hover(90, "3 baseline · 0 introductions · 0 follow-ups · 3 total")
+        ranges["1 month"].click()
         wait_until(lambda: self.eval_web(web, 'Boolean(window.forecastFetches.length)'),
                    "the held native graph fetch")
         QTest.qWait(350)
         assert not self.eval_web(
             web, 'document.documentElement.hasAttribute("data-forecast-presented")',
         ), "The previous 90-day bars cannot satisfy the current render."
+        assert not self.forecast_detail(web)
         self.eval_web(web, "window.finishForecastFetch()")
         short = native_days(31)
         assert short["documentStart"] == initial["documentStart"]
         assert short["bars"][-1]["total"] == 3
         assert short["bars"][-1]["width"] > resized["bars"][-1]["width"]
-        assert day.maximum() == day.value() == 31
+        last_detail = hover(31, "3 baseline · 0 introductions · 0 follow-ups · 3 total")
+        assert last_detail.splitlines()[0] == first_tail.splitlines()[0]
 
         def check_ordinary_stats():
             active_col = self.mw.col
@@ -1281,7 +1330,7 @@ class DesktopCheck:
         dialog.close()
         reopened = self.open_forecast()
         assert self.forecast_control(reopened, QSpinBox, "Introductions per day").value() == 0
-        assert self.forecast_control(reopened, QComboBox, "Forecast length").currentText() == "1 month"
+        assert self.forecast_ranges(reopened)["1 month"].isChecked()
 
         original = self.mw.pm.name
         self.switch_profile("Other Profile")
@@ -1334,13 +1383,16 @@ class DesktopCheck:
                   patch.object(ForecastChart, "_chart_command", hold_ack)):
                 dialog = self.open_forecast()
                 status = self.forecast_control(dialog, QLabel, "Predicted Daily Load status")
-                duration = self.forecast_control(dialog, QComboBox, "Forecast length")
+                ranges = self.forecast_ranges(dialog)
+                web = dialog.findChild(StatsWebView)
                 rate = self.forecast_control(dialog, QSpinBox, "Introductions per day")
-                counts = self.forecast_control(dialog, QLabel, "Forecast day counts")
+
+                def present():
+                    return not status.text() and self.forecast_presented(web)
 
                 def loading():
                     assert status.isVisible() and status.text().startswith("Loading")
-                    assert not counts.text()
+                    assert not self.forecast_detail(web)
 
                 loading()
                 wait_until(read_started.is_set, "the held collection read")
@@ -1355,24 +1407,24 @@ class DesktopCheck:
                     old_chart, 'document.documentElement.hasAttribute("data-forecast-presented")',
                 )
 
-                duration.setCurrentText("3 months")
+                ranges["3 months"].click()
                 deliver_command(old_chart, old_ack)
                 loading()
                 chart, ack = wait_until(lambda: acks and acks.pop(0), "the latest native ACK")
                 loading()
                 deliver_command(chart, ack)
-                assert not status.text() and counts.text()
+                wait_until(present, "a current native render")
 
                 rate.setValue(2)  # No source, so the acknowledged chart already matches.
                 loading()
-                wait_until(lambda: not status.text() and counts.text(), "identical results")
+                wait_until(present, "identical results")
                 assert not acks
 
-                duration.setCurrentText("1 month")
+                ranges["1 month"].click()
                 chart, expired_ack = wait_until(lambda: acks and acks.pop(0), "a render to expire")
                 release_project.clear()
                 project_started.clear()
-                duration.setCurrentText("3 months")
+                ranges["3 months"].click()
                 wait_until(project_started.is_set, "the newer held projection")
                 chart._not_ready()
                 deliver_command(chart, expired_ack)
@@ -1381,36 +1433,36 @@ class DesktopCheck:
                 chart, ack = wait_until(lambda: acks and acks.pop(0), "post-timeout native ACK")
                 loading()
                 deliver_command(chart, ack)
-                assert not status.text() and counts.text()
+                wait_until(present, "a current native render")
 
                 release_project.clear()
                 project_started.clear()
                 failure.set()
-                duration.setCurrentText("1 month")
+                ranges["1 month"].click()
                 wait_until(project_started.is_set, "the stale projection that will fail")
-                duration.setCurrentText("3 months")
+                ranges["3 months"].click()
                 failure.clear()
                 release_project.set()
-                wait_until(lambda: not status.text() and counts.text(), "the identical result after a stale error")
+                wait_until(present, "the identical result after a stale error")
                 assert not acks
 
-                duration.setCurrentText("1 month")
+                ranges["1 month"].click()
                 chart, expired_ack = wait_until(lambda: acks and acks.pop(0), "the current render timeout")
                 chart._not_ready()
                 deliver_command(chart, expired_ack)
-                assert "Unable to draw" in status.text() and not counts.text()
+                assert "Unable to draw" in status.text() and not self.forecast_detail(web)
 
                 failure.set()
-                duration.setCurrentText("3 months")
+                ranges["3 months"].click()
                 wait_until(lambda: "test projection failure" in status.text(), "current projection error")
                 failure.clear()
-                duration.setCurrentText("1 month")
+                ranges["1 month"].click()
                 chart, ack = wait_until(lambda: acks and acks.pop(0), "the retried native ACK")
                 loading()
                 deliver_command(chart, ack)
-                assert not status.text() and counts.text()
+                wait_until(present, "a current native render")
 
-                duration.setCurrentText("3 months")
+                ranges["3 months"].click()
                 chart, old_ack = wait_until(lambda: acks and acks.pop(0), "an ACK to deliver after close")
                 dialog.close()
                 deliver_command(chart, old_ack)
@@ -1442,8 +1494,8 @@ class DesktopCheck:
         with patch.object(forecast_dialog, "read_forecast_inputs", record_inputs):
             dialog = self.open_forecast()
             status = self.forecast_control(dialog, QLabel, "Predicted Daily Load status")
-            counts = self.forecast_control(dialog, QLabel, "Forecast day counts")
-            wait_until(lambda: not status.text() and counts.text(), "the first forecast")
+            web = dialog.findChild(StatsWebView)
+            wait_until(lambda: not status.text() and self.forecast_presented(web), "the first forecast")
             assert len(reads) == 1
             rates = self.open_rates()
             draft = self.forecast_control(rates, QComboBox, "Rate preview mode")
@@ -1461,7 +1513,7 @@ class DesktopCheck:
 
             prefs.scheduling.rollover = (original_rollover + 1) % 24
             set_preferences(parent=self.mw, preferences=prefs).run_in_background()
-            wait_until(lambda: len(reads) > 1 and draft.isEnabled() and not status.text() and counts.text(),
+            wait_until(lambda: len(reads) > 1 and draft.isEnabled() and not status.text() and self.forecast_presented(web),
                        "the forecast and rates after the study cutoff changes")
             assert reads[-1] != reads[0] and reads[-1] == col.sched.day_cutoff, reads
             assert review_closed, "A rate preview must be invalidated at the changed cutoff."

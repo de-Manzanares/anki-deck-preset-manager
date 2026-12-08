@@ -1,9 +1,10 @@
 from pathlib import Path
+from time import time
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from anki.collection import Collection
-from anki.consts import QUEUE_TYPE_REV
+from anki.consts import QUEUE_TYPE_REV, QUEUE_TYPE_SUSPENDED
 from anki.decks import DEFAULT_DECK_CONF_ID
 
 from tests.fixtures import add_deck
@@ -16,19 +17,23 @@ class ForecastViewTest(TestCase):
         self.addCleanup(self.col.close)
         self.shared = self.col.decks.add_config_returning_id("Shared")
         self.parent = add_deck(self.col, "French", self.shared)
+        self.later = add_deck(self.col, "French::Z", self.col.decks.add_config_returning_id("Later"))
         self.child = add_deck(self.col, "French::Travel", DEFAULT_DECK_CONF_ID)
+        self.deep = add_deck(
+            self.col, "French::Travel::Rome", self.col.decks.add_config_returning_id("Deep"),
+        )
         self.sibling = add_deck(
-            self.col, "Spanish", self.shared, newLimit=0,
+            self.col, "French Club", self.shared, newLimit=0,
             newLimitToday={"limit": 1, "today": self.col.sched.today},
         )
-        for deck in (self.parent, self.child, self.sibling):
-            for _ in range(3):
+        for deck, count in ((self.parent, 1), (self.child, 1), (self.deep, 1), (self.sibling, 3)):
+            for _ in range(count):
                 note = self.col.new_note(self.col.models.by_name("Basic"))
                 note["Front"] = str(self.col.note_count())
                 note["Back"] = "Answer"
                 self.col.add_note(note, deck)
 
-    def test_collection_projection_uses_only_the_direct_scenario_source(self):
+    def test_collection_projection_applies_one_rate_to_root_and_descendants(self):
         from anki_deck_preset_manager.forecast_view import project_view, read_forecast_inputs
 
         for deck in (self.parent, self.child, self.sibling):
@@ -47,13 +52,54 @@ class ForecastViewTest(TestCase):
         baseline = ((3, 0, 0), (0, 0, 0), (0, 0, 0))
         self.assertEqual(project_view(inputs, 3, None, 2), baseline)
         self.assertEqual(project_view(inputs, 3, self.parent, 0), baseline)
-        # The Spanish deck's saved Today only limit is 1 and ongoing override is 0.
+        # The French Club deck's saved Today only limit is 1 and ongoing override is 0.
         expected = ((3, 2, 0), (0, 1, 0), (0, 0, 0))
         self.assertEqual(project_view(inputs, 3, self.sibling, 2), expected)
         self.assertEqual(project_view(inputs, 3, self.parent, 2), expected)
         self.assertEqual({deck["id"]: deck for deck in self.col.decks.all()}, before_decks)
         self.assertEqual({config["id"]: config for config in self.col.decks.all_config()}, before_configs)
         self.assertEqual(self.col.undo_status(), before_undo)
+
+    def test_pooled_cards_keep_their_owning_preset_and_empty_roots_use_descendants(self):
+        from anki_deck_preset_manager.forecast_view import project_view, read_forecast_inputs
+
+        def add_card(deck):
+            note = self.col.new_note(self.col.models.by_name("Basic"))
+            note["Front"] = str(self.col.note_count())
+            self.col.add_note(note, deck)
+            return note.cards()[0]
+
+        # One qualifying first answer per preset, followed by a long second delay.
+        for deck, delay in ((self.parent, 1), (self.child, 2), (self.deep, 3), (self.later, 4)):
+            card = add_card(deck)
+            card.queue = QUEUE_TYPE_SUSPENDED
+            self.col.update_card(card)
+            stamp = int(time() * 1000) - 2 * 86_400_000 + delay * 10
+            self.col.db.executemany(
+                "INSERT INTO revlog VALUES (?, ?, -1, 3, ?, ?, 2500, 500, 1)",
+                [(stamp, card.id, delay, 0), (stamp + 1, card.id, 50, delay)],
+            )
+
+        # A filtered card and a reviewed card in the new queue are ineligible.
+        filtered = self.col.decks.new_filtered("Filtered forecast")
+        add_card(filtered)
+        reviewed = add_card(self.deep)
+        self.col.db.execute(
+            "INSERT INTO revlog VALUES (?, ?, -1, 3, 3, 0, 2500, 500, 1)",
+            int(time() * 1000) - 86_400_000, reviewed.id,
+        )
+
+        add_card(self.later)
+        empty = add_deck(self.col, "Empty Root", DEFAULT_DECK_CONF_ID)
+        leaf = add_deck(self.col, "Empty Root::Middle::Leaf", DEFAULT_DECK_CONF_ID)
+        add_card(leaf)
+        inputs = read_forecast_inputs(self.col)
+
+        self.assertEqual(
+            project_view(inputs, 8, self.parent, 1),
+            ((0, 1, 0), (0, 1, 1), (0, 1, 0), (0, 1, 1), (0, 0, 0), (0, 0, 1), (0, 0, 0), (0, 0, 1)),
+        )
+        self.assertEqual(project_view(inputs, 1, empty, 3), ((0, 1, 0),))
 
     def test_rate_preview_preserves_effective_today_and_ongoing_rates(self):
         from anki_deck_preset_manager.forecast_view import RateEdit, preview_rates

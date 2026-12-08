@@ -1,7 +1,7 @@
 """Capture and simulate a read-only projection of Anki study workload."""
 
 from bisect import bisect_left
-from collections import Counter, defaultdict, deque
+from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
 from concurrent.futures import CancelledError
 from dataclasses import dataclass, field
@@ -250,9 +250,13 @@ def simulate_forecast(
     *,
     seed: int = 0,
     first_day_rates: Mapping[DeckId, int] | None = None,
+    pooled_decks: tuple[DeckId, ...] = (),
     cancelled: Callable[[], bool] | None = None,
 ) -> ForecastResult:
-    """Project one seeded realization for horizon study days, starting today."""
+    """Project one seeded realization for horizon study days, starting today.
+
+    An ordered pool uses a single daily rate keyed by its first deck ID.
+    """
     if type(horizon) is not int or horizon <= 0:
         raise ValueError("Forecast horizon must be a positive integer")
     today_rates = first_day_rates or {}
@@ -261,6 +265,13 @@ def simulate_forecast(
             raise ValueError(f"Unknown introduction deck {deck_id}")
         if type(rate) is not int or rate < 0:
             raise ValueError(f"Introduction rate for deck {deck_id} must be a non-negative integer")
+
+    if pooled_decks and (
+        daily_introductions.keys() != {pooled_decks[0]} or today_rates
+        or len(set(pooled_decks)) != len(pooled_decks)
+        or any(deck_id not in snapshot.decks for deck_id in pooled_decks)
+    ):
+        raise ValueError("An introduction pool requires distinct known decks and one daily rate.")
 
     clock = snapshot.clock
     existing_rng = Random(seed)
@@ -280,9 +291,13 @@ def simulate_forecast(
     ]
     heapify(due)
     stocks = {
-        deck_id: deque(snapshot.decks[deck_id].unseen_card_ids)
-        for deck_id in daily_introductions.keys() | today_rates.keys()
-        if daily_introductions.get(deck_id) or today_rates.get(deck_id)
+        source: (
+            (deck_id, card_id)
+            for deck_id in pooled_decks or (source,)
+            for card_id in snapshot.decks[deck_id].unseen_card_ids
+        )
+        for source in daily_introductions.keys() | today_rates.keys()
+        if daily_introductions.get(source) or today_rates.get(source)
     }
     workloads = {deck_id: [] for deck_id in snapshot.decks}
     gaps = []
@@ -291,12 +306,16 @@ def simulate_forecast(
             raise CancelledError
         start = clock.captured_at if day == 0 else clock.start_at(day)
         end = clock.start_at(day + 1)
-        for deck_id, stock in stocks.items():
-            rate = daily_introductions.get(deck_id, 0)
+        for source, stock in stocks.items():
+            rate = daily_introductions.get(source, 0)
             if day == 0:
-                rate = today_rates.get(deck_id, rate)
-            for _ in range(min(rate, len(stock))):
-                heappush(due, _DueAnswer(start, stock.popleft(), deck_id, 1, day))
+                rate = today_rates.get(source, rate)
+            for _ in range(rate):
+                drawn = next(stock, None)
+                if drawn is None:
+                    break
+                deck_id, card_id = drawn
+                heappush(due, _DueAnswer(start, card_id, deck_id, 1, day))
 
         cards = Counter()
         answers = Counter()

@@ -10,6 +10,7 @@ from anki.collection import Collection
 from anki.consts import (
     QUEUE_TYPE_DAY_LEARN_RELEARN,
     QUEUE_TYPE_LRN,
+    QUEUE_TYPE_NEW,
     QUEUE_TYPE_REV,
     QUEUE_TYPE_SIBLING_BURIED,
     QUEUE_TYPE_SUSPENDED,
@@ -76,6 +77,18 @@ class ForecastTest(unittest.TestCase):
             (day.existing.cards, day.introductions.cards, day.follow_ups.cards, day.answers)
             for day in result.by_deck[deck]
         ]
+
+    def test_pooled_stock_keeps_deck_and_due_order(self):
+        later = self._card(self.first, queue=QUEUE_TYPE_NEW, due=20)
+        earlier = self._card(self.first, queue=QUEUE_TYPE_NEW, due=10)
+        child = self._card(self.child)
+        self.assertLess(later, earlier)
+
+        result = simulate_forecast(self._capture(), 3, {self.first: 1}, pooled_decks=(self.first, self.child))
+        self.assertEqual(
+            [(gap.day, gap.deck_id, gap.card_id) for gap in result.gaps],
+            [(0, self.first, earlier), (1, self.first, later), (2, self.child, child)],
+        )
 
     def test_introduction_follows_monday_tuesday_friday_and_stops_at_horizon(self):
         self._training(self.second, 1, 3, 90)

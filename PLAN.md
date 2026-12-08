@@ -234,19 +234,21 @@ and separate tips for first introductions and later follow-ups.
 The Desktop acceptance checks cover the following behavior.
 
 1. **Whole collection and one introduction source.** Choose **None** or one
-   ordinary deck as the new-card source. The scenario counts unseen cards
-   directly in the selected deck. The simulation pools qualifying history by
-   preset across the collection. The source picker lists ordinary decks.
+   top-level ordinary deck. Its unseen cards and those of its ordinary
+   subdecks share a single pool. Take cards from the root and then its
+   descendants in path order, using each card's owning preset for its
+   follow-ups. The simulation pools qualifying history by preset across
+   the collection.
 
-   Verify with two ordinary decks that share a preset, a child deck, and a
-   filtered deck. Selecting the parent adds introductions only from the
-   parent's own unseen stock. Previously studied cards from both ordinary
-   decks still contribute to the base, and the child contributes its
-   previously studied cards as well. The filtered deck is absent from the
-   picker. With **None**, the chart displays only the base.
+   Verify with a parent, child, deeper descendant, similarly named root,
+   and filtered deck. Selecting the parent draws unseen stock from the
+   parent and both descendants. Verify that an empty root still draws
+   from its descendants and that cards from a subdeck with a different
+   preset follow that preset's observed intervals. Scheduled work from
+   unrelated ordinary decks still contributes to the baseline.
 
 2. **Introductions per day.** The scenario uses a nonnegative whole-number
-   rate that starts at zero, up to the selected deck's remaining unseen cards.
+   rate that starts at zero and applies once to the combined unseen-card pool.
    With no source or a zero rate, the chart shows the no-new-card baseline.
    The rate stays in the dialog. The separate **Edit New-Card Rates…** manager
    action saves shared preset rates and single- or multiple-deck overrides.
@@ -260,10 +262,12 @@ The Desktop acceptance checks cover the following behavior.
    save a shared preset rate and set or clear overrides for one deck or
    multiple decks.
 
-3. **One- and three-month views.** Offer **1 month** (31 study days, the
-   default) and **3 months** (90 study days). Both start today according to
-   Anki's study-day boundary. Use the native Future Due title for section
-   lookup and set the visible forecast heading independently.
+3. **One- and three-month views.** Offer inline **1 month** (31 study days,
+   the default) and **3 months** (90 study days) radio choices. Both start today
+   according to Anki's study-day boundary. Hover over a bar or focus the chart
+   and use the arrow keys to inspect the date and load breakdown on the chart.
+   Use the native Future Due title for section lookup and set the visible
+   forecast heading independently.
 
    Verify that the default shows study-day offsets 0–30 and switching to
    **3 months** shows offsets 0–89. Confirm that the chart displays

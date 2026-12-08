@@ -7,7 +7,7 @@
 (() => {
     if (location.pathname !== "/graphs") return;
 
-    let { days, generation, graphs } = forecastPayload;
+    let { days, firstDate, generation, graphs } = forecastPayload;
     const { preferences, nativeTitle, title, renderTimeoutMs } = forecastPayload;
     const fetchNative = window.fetch.bind(window);
     window.fetch = (input, options) => {
@@ -100,6 +100,7 @@
                 box-sizing: border-box;
                 max-width: none !important;
                 height: 100vh;
+                position: relative;
             }
             [data-forecast-chart] .graph {
                 min-height: 0;
@@ -107,6 +108,20 @@
             }
             [data-forecast-chart] .graph > :not(svg) { display: none !important; }
             [data-forecast-chart] svg { display: block; width: 100%; height: 100%; }
+            [data-forecast-chart] svg:focus-visible { outline: 2px solid currentColor; }
+            .tooltip { display: none !important; }
+            .forecast-detail {
+                position: absolute;
+                z-index: 1;
+                max-width: calc(100% - 16px);
+                padding: 6px 10px;
+                border: 1px solid currentColor;
+                border-radius: 4px;
+                background: Canvas;
+                color: CanvasText;
+                white-space: pre-line;
+                pointer-events: none;
+            }
             [data-forecast-chart] rect[data-forecast-extra] { visibility: hidden; }
             .forecast-legend { text-align: center; flex: 0 0 auto; margin-block: 4px; }
             .forecast-legend span + span { margin-inline-start: 1em; }
@@ -212,24 +227,79 @@
         new MutationObserver(queueColoring).observe(bars, {
             subtree: true, childList: true, attributes: true, attributeFilter: ["fill"],
         });
+        const detail = document.createElement("div");
+        detail.className = "forecast-detail";
+        detail.setAttribute("role", "status");
+        detail.hidden = true;
+        card.append(detail);
+
+        const dateFormat = new Intl.DateTimeFormat(undefined, {
+            weekday: "short", month: "short", day: "numeric", timeZone: "UTC",
+        });
         let pointedDay;
-        svg.addEventListener("pointerleave", () => { pointedDay = undefined; });
+        function clearDetail() {
+            pointedDay = undefined;
+            detail.hidden = true;
+        }
+
+        function showDetail(index) {
+            if (!document.documentElement.hasAttribute("data-forecast-presented")) return;
+            if (!Number.isInteger(index) || index < 0 || index >= days.length) {
+                clearDetail();
+                return;
+            }
+            if (pointedDay === index) return;
+            const bar = bars.querySelector(`[data-forecast-day="${index + 1}"]`);
+            if (!bar) return;
+
+            const date = new Date(`${firstDate}T00:00:00Z`);
+            date.setUTCDate(date.getUTCDate() + index);
+            const label = dateFormat.format(date);
+            const [baseline, introductions, followUps] = days[index];
+            const total = baseline + introductions + followUps;
+            const runningTotal = days.slice(0, index + 1).reduce(
+                (sum, [base, first, follow]) => sum + base + first + follow, 0,
+            );
+            detail.textContent = `${index === 0 ? "Today · " : ""}${label}\n`
+                + `${baseline} baseline · ${introductions} introductions · ${followUps} follow-ups · ${total} total\n`
+                + `Running total: ${runningTotal}`;
+            detail.hidden = false;
+            pointedDay = index;
+
+            const chart = card.getBoundingClientRect();
+            const target = bar.getBoundingClientRect();
+            const right = chart.width - detail.offsetWidth - 8;
+            const bottom = chart.height - detail.offsetHeight - 8;
+            const left = Math.max(8, Math.min(target.right - chart.left + 8, right));
+            const belowHeading = heading.getBoundingClientRect().bottom - chart.top + 8;
+            const top = Math.max(belowHeading, Math.min(target.top - chart.top - detail.offsetHeight - 6, bottom));
+            detail.style.left = `${left}px`;
+            detail.style.top = `${top}px`;
+        }
+
+        svg.addEventListener("pointerleave", clearDetail);
         svg.addEventListener("pointermove", event => {
             const hover = event.target.closest("g.hover-columns rect");
             const rect = event.target.closest("g.bars rect");
-            const index = hover?.__data__?.[0]?.x0 ?? rect?.__data__?.x0;
-            if (!Number.isInteger(index) || index < 0 || index >= days.length) {
-                pointedDay = undefined;
-            } else if (index !== pointedDay) {
-                pointedDay = index;
-                bridge(`forecast-day:${generation}:${index + 1}`);
-            }
+            showDetail(hover?.__data__?.[0]?.x0 ?? rect?.__data__?.x0);
         });
+        svg.setAttribute("tabindex", "0");
+        svg.setAttribute("aria-label", "Predicted Daily Load. Use Left and Right arrow keys to inspect study days.");
+        svg.addEventListener("focus", () => showDetail(pointedDay ?? 0));
+        svg.addEventListener("blur", clearDetail);
+        svg.addEventListener("keydown", event => {
+            const current = pointedDay ?? 0;
+            const offsets = { ArrowLeft: -1, ArrowRight: 1, Home: -days.length, End: days.length };
+            if (!Object.hasOwn(offsets, event.key)) return;
+            event.preventDefault();
+            showDetail(Math.max(0, Math.min(current + offsets[event.key], days.length - 1)));
+        });
+        window.clearForecastDetail = clearDetail;
         window.updateForecast = payload => {
-            ({ days, generation, graphs } = payload);
+            ({ days, firstDate, generation, graphs } = payload);
             ready = false;
             deadline = performance.now() + renderTimeoutMs;
-            pointedDay = undefined;
+            clearDetail();
             delete document.documentElement.dataset.forecastReady;
             defs.replaceChildren();
             for (const bar of bars.children) {

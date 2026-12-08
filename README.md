@@ -146,21 +146,24 @@ assignments.
 ## Predicted Daily Load
 
 The development checkout includes **Tools → Predicted Daily Load…** in the
-manager. The chart starts on the current Anki study day and shows **1 month**
-(31 study days) by default. Choose **3 months** to see 90 study days.
+manager. Use the **1 month** and **3 months** radio buttons to switch
+between 31 and 90 study days, including today. The chart defaults to
+**1 month**.
 [Copy the add-on folder](#copy-the-add-on-folder)
 
 The chart uses Anki’s Future Due bars to show distinct cards per day from
 the whole collection. The base projects workload from previously studied
 cards using their due dates and past answers. Colored tips show first
 introductions and follow-ups from the what-if scenario. Hover over a bar
-or use **Study day** to see the date and counts.
+to see its date and counts. With the chart focused, use the left and right
+arrow keys to inspect adjacent days.
 
-For a what-if scenario, choose one ordinary deck under **Introduce new cards
-from** and set **Introductions per day**. The projection uses the unseen cards
-directly in that deck, up to the entered rate on each study day until they run
-out. **None** or a rate of zero shows the same baseline. Each time you open
-the chart, the scenario rate starts at zero. Changing it leaves saved rates,
+For a what-if scenario, choose a top-level deck under **Introduce new cards
+from** and set **Introductions per day**. That daily rate applies to the
+combined pool of unseen cards from the deck and its ordinary subdecks.
+Each card's follow-ups use the preset of the deck it belongs to.
+**None** or a rate of zero shows the same baseline. Each time you open the
+chart, the scenario rate starts at zero. Changing it leaves saved rates,
 card scheduling, and review history intact.
 
 ## Edit new-card rates

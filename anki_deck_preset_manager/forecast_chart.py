@@ -1,6 +1,8 @@
 """Host Anki's bundled Future Due renderer in the forecast window."""
 
 from base64 import b64encode
+from dataclasses import dataclass
+from datetime import date
 from json import dumps
 from pathlib import Path
 
@@ -14,6 +16,12 @@ from google.protobuf.message import Message
 TITLE = "Predicted Daily Load"
 RENDER_TIMEOUT_MS = 8000
 ChartDays = tuple[tuple[int, int, int], ...]
+
+
+@dataclass(frozen=True)
+class _ChartData:
+    days: ChartDays
+    first_date: date
 
 
 def _initialize_messages(message: Message) -> None:
@@ -36,7 +44,6 @@ def _graph_response(days: ChartDays) -> str:
 
 
 class ForecastChart(StatsWebView):
-    day_pointed = pyqtSignal(int)
     close_requested = pyqtSignal()
     ready = pyqtSignal(int)
     failed = pyqtSignal(int)
@@ -50,9 +57,9 @@ class ForecastChart(StatsWebView):
         self._generation = 0
         self._page_started = False
         # The dialog request can advance while the page is still drawing an older payload.
-        self._request: tuple[int, ChartDays] | None = None
-        self._rendering: tuple[int, ChartDays] | None = None
-        self._rendered: ChartDays | None = None
+        self._request: tuple[int, _ChartData] | None = None
+        self._rendering: tuple[int, _ChartData] | None = None
+        self._rendered: _ChartData | None = None
         self._ready_timeout = QTimer(self)
         self._ready_timeout.setSingleShot(True)
         self._ready_timeout.timeout.connect(self._not_ready)
@@ -62,17 +69,19 @@ class ForecastChart(StatsWebView):
         self._request = None
         if self._page_started:
             # Keep the webview active so the mounted chart can redraw.
-            self.page().runJavaScript("delete document.documentElement.dataset.forecastPresented;")
+            self.page().runJavaScript(
+                "delete document.documentElement.dataset.forecastPresented; window.clearForecastDetail?.();"
+            )
 
-    def set_days(self, request: int, days: ChartDays) -> None:
-        self._request = (request, days)
+    def set_days(self, request: int, days: ChartDays, first_date: date) -> None:
+        self._request = (request, _ChartData(days, first_date))
         self._render_requested()
 
     def _render_requested(self) -> None:
         if self._request is None or self._rendering is not None:
             return
-        request, days = self._request
-        if days == self._rendered:
+        request, data = self._request
+        if data == self._rendered:
             self.page().runJavaScript(
                 f"if (document.documentElement.dataset.forecastReady === '{self._generation}') "
                 "document.documentElement.dataset.forecastPresented = '';"
@@ -81,12 +90,13 @@ class ForecastChart(StatsWebView):
             return
 
         self._generation += 1
-        self._rendering = (request, days)
+        self._rendering = (request, data)
         self._ready_timeout.start(RENDER_TIMEOUT_MS)
         payload = {
             "generation": self._generation,
-            "days": days,
-            "graphs": _graph_response(days),
+            "days": data.days,
+            "firstDate": data.first_date.isoformat(),
+            "graphs": _graph_response(data.days),
         }
         if self._page_started:
             # Update the existing Stats store through its search events instead
@@ -123,11 +133,6 @@ class ForecastChart(StatsWebView):
             self._rendering = None
             self._render_requested()
             return
-        prefix = f"forecast-day:{self._generation}:"
-        if self._request is not None and self._rendering is None and command.startswith(prefix):
-            _, _, day = command.partition(prefix)
-            if day.isascii() and day.isdecimal() and len(day) <= 2 and 1 <= int(day) <= len(self._request[1]):
-                self.day_pointed.emit(int(day))
 
     def _not_ready(self) -> None:
         if self._rendering is None:
