@@ -12,13 +12,17 @@ from typing import TYPE_CHECKING
 from aqt.operations import QueryOp
 from aqt.qt import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
-    QKeyEvent, QLabel, QRadioButton, QSignalBlocker, QSpinBox, QTimer, Qt, QVBoxLayout, QWidget,
+    QHeaderView, QKeyEvent, QLabel, QPushButton, QRadioButton, QSignalBlocker, QSpinBox,
+    QTableWidget, QTableWidgetItem, QTimer, Qt, QVBoxLayout, QWidget,
     pyqtSignal,
 )
 
 from .forecast import FSRS_REQUIRED
 from .forecast_chart import FORECAST_RANGES, TITLE, ForecastChart
-from .forecast_view import ForecastInputs, ForecastSeries, project_view, read_forecast_inputs, top_level_decks
+from .forecast_view import (
+    ForecastInputs, ForecastSeries, NewCardTimelineRow, new_card_timeline, project_view,
+    read_forecast_inputs, top_level_decks,
+)
 
 if TYPE_CHECKING:
     from anki.collection import Collection
@@ -41,6 +45,69 @@ class _RateSpinBox(QSpinBox):
         self.commit_requested.emit()
 
 
+class _NewCardTimelineDialog(QDialog):
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setWindowTitle("New Card Timeline")
+        self.resize(740, 380)
+
+        self._table = QTableWidget(0, 4)
+        self._table.setAccessibleName(self.windowTitle())
+        self._table.setHorizontalHeaderLabels((
+            "Deck", "New cards remaining", "New cards per day", "Days to introduce",
+        ))
+        self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._table.verticalHeader().hide()
+        header = self._table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+
+        self._status = QLabel()
+        self._status.setTextFormat(Qt.TextFormat.PlainText)
+        self._status.setWordWrap(True)
+        caveat = QLabel(
+            "This estimate assumes daily study at the listed pace. Shared parent limits, "
+            "review limits, and sibling burying can make introductions take longer."
+        )
+        caveat.setWordWrap(True)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(self._status, 1)
+        layout.addWidget(self._table, 1)
+        layout.addWidget(caveat)
+        layout.addWidget(buttons)
+
+    def show_status(self, message: str) -> None:
+        self._table.setRowCount(0)
+        self._table.hide()
+        self._status.setText(message)
+        self._status.show()
+
+    def show_rows(self, rows: tuple[NewCardTimelineRow, ...]) -> None:
+        if not rows:
+            self.show_status("No new cards to introduce")
+            return
+
+        self._table.setRowCount(len(rows))
+        for row_index, row in enumerate(rows):
+            if row.days is None:
+                days = "Paused"
+            else:
+                days = "1 day" if row.days == 1 else f"{row.days} days"
+            for column, text in enumerate((row.deck, str(row.remaining), str(row.per_day), days)):
+                self._table.setItem(row_index, column, QTableWidgetItem(text))
+            self._table.item(row_index, 0).setToolTip(row.deck)
+            if row.remaining_today != row.per_day:
+                self._table.item(row_index, 2).setToolTip(
+                    f"Today’s remaining allowance: {row.remaining_today}"
+                )
+        self._status.hide()
+        self._table.show()
+
+
 class ForecastDialog(QDialog):
     def __init__(
         self, parent: QWidget, mw: AnkiQt, col: Collection, *, saved_rates: bool = False,
@@ -53,6 +120,7 @@ class ForecastDialog(QDialog):
         self._col = col
         self._closed = Event()
         self._inputs: ForecastInputs | None = None
+        self._timeline: _NewCardTimelineDialog | None = None
         self._capturing = False
         self._capture_version = 0
         self._request = 0
@@ -117,10 +185,14 @@ class ForecastDialog(QDialog):
         controls.addRow("Forecast length", length_options)
         controls.addRow("Introduce new cards from", source_options)
         controls.addRow("Introductions per day", self._rate)
+        self._timeline_button = QPushButton("New Card Timeline…")
+        self._timeline_button.setAutoDefault(False)
+        self._timeline_button.clicked.connect(self._open_timeline)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
         footer = QHBoxLayout()
         footer.addWidget(self._status, 1)
+        footer.addWidget(self._timeline_button)
         footer.addWidget(buttons)
         layout = QVBoxLayout(self)
         layout.addLayout(controls)
@@ -144,9 +216,24 @@ class ForecastDialog(QDialog):
         self._rate_timer.stop()
         self._work_timer.stop()
         self._rollover.stop()
+        if self._timeline is not None:
+            self._timeline.reject()
         self._chart.cleanup()
         if self._projecting is not None:
             self._projecting.set()
+
+    def _open_timeline(self) -> None:
+        if not self._active() or self._inputs is None or not self._inputs.snapshot.fsrs_enabled:
+            return
+        if self._timeline is not None:
+            return
+        self._timeline = _NewCardTimelineDialog(self)
+        self._timeline.finished.connect(self._timeline_closed)
+        self._timeline.show_rows(new_card_timeline(self._inputs.snapshot))
+        self._timeline.open()
+
+    def _timeline_closed(self) -> None:
+        self._timeline = None
 
     def show_saved_rates(self) -> None:
         with QSignalBlocker(self._source), QSignalBlocker(self._all_top_level):
@@ -159,6 +246,9 @@ class ForecastDialog(QDialog):
             return
         self._capture_version += 1
         self._inputs = None
+        self._timeline_button.setEnabled(False)
+        if self._timeline is not None:
+            self._timeline.show_status("Loading New Card Timeline…")
         self._source.setEnabled(False)
         self._all_top_level.setEnabled(False)
         self._queue_projection()
@@ -256,10 +346,19 @@ class ForecastDialog(QDialog):
                 self._work_timer.start(0)
                 return
             if inputs is None:
-                self._show_failure(f"Unable to load {TITLE}. {error}")
+                message = f"Unable to load {TITLE}. {error}"
+                if self._timeline is not None:
+                    self._timeline.show_status(message)
+                self._show_failure(message)
                 return
             self._inputs = inputs
             enabled = inputs.snapshot.fsrs_enabled
+            self._timeline_button.setEnabled(enabled)
+            if self._timeline is not None:
+                if enabled:
+                    self._timeline.show_rows(new_card_timeline(inputs.snapshot))
+                else:
+                    self._timeline.show_status(FSRS_REQUIRED)
             self._all_top_level.setEnabled(enabled)
             self._rate.setEnabled(enabled)
             for button in self._length.buttons():

@@ -227,6 +227,23 @@ a rate-only update, the previous complete chart stays visible with a loading
 message until the new chart is ready. The forecast also refreshes when Anki
 reports edits from Deck Options and when the study day rolls over.
 
+### New Card Timeline
+
+Select **New Card Timeline…** in **Predicted Daily Load** to see each
+ordinary deck with eligible new cards, its remaining count, its saved daily
+rate, and the number of study days needed to introduce those cards. Each row
+uses the deck's full path and counts only cards owned by that deck.
+
+The daily rate uses the **This deck** limit when set and otherwise uses the
+**Preset** limit. Hover over the rate when today's remaining allowance differs
+from that rate. The estimate starts with today's allowance, including any
+active **Today only** limit and introductions already made today. If more
+cards remain and the saved daily rate is zero, the row shows **Paused**.
+Changing the chart scenario or forecast length has no effect on the timeline.
+
+The estimate assumes daily study at the listed pace. Shared parent limits,
+review limits, and sibling burying can delay introductions.
+
 ### How the forecast works
 
 Both projections start from the same snapshot of your current collection.

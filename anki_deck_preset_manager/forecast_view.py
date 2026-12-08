@@ -32,6 +32,34 @@ def top_level_decks(inventory: Inventory) -> tuple[AssignedDeck, ...]:
 
 
 @dataclass(frozen=True)
+class NewCardTimelineRow:
+    deck: str
+    remaining: int
+    per_day: int
+    remaining_today: int
+    days: int | None
+
+
+def new_card_timeline(snapshot: ForecastSnapshot) -> tuple[NewCardTimelineRow, ...]:
+    rows = []
+    for deck in snapshot.decks.values():
+        remaining = len(deck.unseen_card_ids)
+        if not remaining:
+            continue
+        per_day = deck.new.recurring
+        remaining_today = max(0, deck.new.effective_today - deck.new_studied)
+        after_today = remaining - remaining_today
+        if after_today <= 0:
+            days = 1
+        elif per_day == 0:
+            days = None
+        else:
+            days = 1 + (after_today + per_day - 1) // per_day
+        rows.append(NewCardTimelineRow(deck.path, remaining, per_day, remaining_today, days))
+    return tuple(rows)
+
+
+@dataclass(frozen=True)
 class ForecastSeries:
     days: tuple[tuple[int, int, int], ...]
     zero_new: tuple[int, ...]

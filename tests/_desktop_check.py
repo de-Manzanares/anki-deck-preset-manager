@@ -1302,6 +1302,89 @@ class DesktopCheck:
                 ? detail.textContent : "";
         })()""")
 
+    def forecast_new_card_timeline(self):
+        col = self.mw.col
+        original_fsrs = col.get_config("fsrs")
+        col.set_config("fsrs", True)
+        forecast = self.open_forecast()
+        button = next(button for button in forecast.findChildren(QPushButton)
+                      if button.text() == "New Card Timeline…")
+        path = "Timeline Parent"
+        child_path = f"{path}::Child"
+        one_day_path = f"{path}::One day"
+        deck = None
+        try:
+            wait_until(button.isEnabled, "a timeline from the accepted snapshot")
+
+            def open_timeline():
+                button.click()
+                return wait_until(lambda: next(
+                    (child for child in forecast.findChildren(QDialog)
+                     if child.isVisible() and child.windowTitle() == "New Card Timeline"),
+                    None,
+                ), "New Card Timeline")
+
+            timeline = open_timeline()
+            labels = timeline.findChildren(QLabel)
+            assert any(label.isVisible() and label.text() == "No new cards to introduce"
+                       for label in labels)
+            caveat = next(label.text().lower() for label in labels if "burying" in label.text())
+            assert all(phrase in caveat for phrase in
+                       ("daily study", "parent limits", "review limits", "sibling burying"))
+
+            table = timeline.findChild(QTableWidget)
+            assert table.editTriggers() == QTableWidget.EditTrigger.NoEditTriggers
+            assert [table.horizontalHeaderItem(i).text() for i in range(table.columnCount())] == [
+                "Deck", "New cards remaining", "New cards per day", "Days to introduce",
+            ]
+
+            deck = add_deck(col, path, DEFAULT_DECK_CONF_ID,
+                            newLimitToday={"limit": 1, "today": col.sched.today})
+            child = add_deck(col, child_path, DEFAULT_DECK_CONF_ID, newLimit=0)
+            one_day = add_deck(col, one_day_path, DEFAULT_DECK_CONF_ID)
+            for did in (deck, deck, deck, child, one_day):
+                note = col.new_note(col.models.by_name("Basic"))
+                note["Front"] = f"Timeline card {col.note_count()}"
+                note["Back"] = "Answer"
+                col.add_note(note, did)
+            gui_hooks.operation_did_execute(OpChanges(deck=True, card=True), None)
+            assert not button.isEnabled() and not table.isVisible()
+            wait_until(lambda: button.isEnabled() and table.isVisible(), "the refreshed timeline")
+
+            def rows(table):
+                return list(zip(*(text_rows(table, i) for i in range(table.columnCount())), strict=True))
+
+            expected = [
+                (path, "3", "20", "2 days"),
+                (child_path, "1", "0", "Paused"),
+                (one_day_path, "1", "20", "1 day"),
+            ]
+            assert rows(table) == expected
+            assert table.item(0, 2).toolTip() == "Today’s remaining allowance: 1"
+            assert not table.item(1, 2).toolTip()
+            assert not table.item(2, 2).toolTip()
+            timeline.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Close).click()
+            assert not timeline.isVisible()
+
+            self.forecast_ranges(forecast)["3 months"].click()
+            self.forecast_control(forecast, QComboBox, "Introduce new cards from").setCurrentText(path)
+            self.forecast_control(forecast, QSpinBox, "Introductions per day").setValue(8)
+            self.forecast_control(forecast, QCheckBox, "Include other decks at saved rates").click()
+            status = self.forecast_control(forecast, QLabel, "Predicted Daily Load status")
+            web = forecast.findChild(StatsWebView)
+            wait_until(lambda: not status.text() and self.forecast_presented(web), "the timeline what-if chart")
+            timeline = open_timeline()
+            assert rows(timeline.findChild(QTableWidget)) == expected
+
+            gui_hooks.collection_will_temporarily_close(col)
+            assert not timeline.isVisible() and not forecast.isVisible()
+            gui_hooks.collection_did_temporarily_close(col)
+        finally:
+            self.dialog.close()
+            if deck is not None:
+                col.decks.remove([deck])
+            col.set_config("fsrs", original_fsrs)
+
     def forecast_chart(self):
         from anki_deck_preset_manager.forecast import read_study_day_clock
         from anki.cards_pb2 import FsrsMemoryState
@@ -2313,6 +2396,9 @@ class DesktopCheck:
             assert not self.forecast_control(chart, QComboBox, "Introduce new cards from").isEnabled()
             assert not self.forecast_control(chart, QCheckBox, "Include other decks at saved rates").isEnabled()
             assert not self.forecast_control(chart, QSpinBox, "Introductions per day").isEnabled()
+            timeline = next(button for button in chart.findChildren(QPushButton)
+                            if button.text() == "New Card Timeline…")
+            assert not timeline.isEnabled()
             assert not self.forecast_presented(chart.findChild(StatsWebView))
             chart.close()
             self.dialog.close()
@@ -2673,6 +2759,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
         try:
             desktop = DesktopCheck(base)
             for name in checks or [
+                "forecast_new_card_timeline",
                 "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
                 "default_layout", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "rollover", "rollover_timer", "deck_layout",

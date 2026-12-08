@@ -59,8 +59,8 @@ switching, and the study-day change notification and fallback timer. It
 also covers removal and rename previews and confirmations, including
 omission of presets whose names already match a source deck path. Forecast
 checks cover the chart and trends, loading and superseded renders, typed
-rate input, refresh after saved-rate and study-cutoff changes, and the
-FSRS-disabled state.
+rate input, refresh after saved-rate and study-cutoff changes, the
+New Card Timeline and its refresh behavior, and the FSRS-disabled state.
 
 To run a named check, pass its name after a new base path. For example, run
 only the fallback timer check with this command.
