@@ -161,6 +161,8 @@ assignments.
 
 ## Predicted Daily Load
 
+Use **Predicted Daily Load** to estimate how many cards you’ll study each
+day and compare new-card policies against a forecast with zero introductions.
 On the `v0.2.0` development branch, choose
 **Tools → Predicted Daily Load…** in the manager. Select **1 month**,
 **3 months**, **6 months**, **9 months**, or **12 months** to show 31, 90,
@@ -168,13 +170,14 @@ On the `v0.2.0` development branch, choose
 **1 month**. Enable FSRS in Anki's Deck Options to use the chart.
 [Install the development version](#install-locally)
 
-The chart uses Anki’s Future Due bars to show distinct cards per day
-across ordinary decks. Each bar shows previously studied cards, first
-introductions, and follow-ups studied under the selected scenario. Due
-cards that exceed a daily limit or are buried wait for another study
-day. Bars represent one study day at 1 and 3 months, two at 6 months,
-and five at 9 and 12 months. Grouped bars show daily averages. Hover over a
-bar for dates and counts, or focus the chart and use the arrow keys.
+The chart uses Anki’s Future Due bars to show projected study across
+ordinary decks. It counts each card once per study day even if you answer
+it several times. Each bar shows cards you’ve studied before the
+forecast starts, those first introduced that day, and follow-ups
+on cards introduced earlier in the forecast. Bars represent one study day
+at 1 and 3 months, two at 6 months, and five at 9 and 12 months. Grouped
+bars show daily averages. Hover over a bar for dates and counts, or focus
+the chart and use the arrow keys.
 
 The **No-new trend** fits a separate projection with zero introductions.
 The **Scenario total trend** fits the total projected count for each study
@@ -202,14 +205,61 @@ message until the new chart is ready. Use Anki's Deck Options to change saved
 new-card rates. The forecast refreshes when Anki reports those changes and
 when the study day rolls over.
 
-The forecast assumes one study session per top-level deck per day in
-Anki’s deck order and uses Py-FSRS with
-each card’s owning deck settings. It draws **Good** with probability
-equal to the deck’s desired retention and **Again** otherwise. The estimate
-uses projected intervals without Anki’s fuzz or load balancing and can
-vary with study order, timing, and recall. Cards without usable memory data
-contribute their first eligible answer only. Forecasting leaves saved
-rates, card scheduling, and review history intact.
+### How the forecast works
+
+Both projections start from the same snapshot of your current collection.
+The forecast uses eligible cards, their due dates and FSRS memory data,
+deck options, and study already completed today. Today’s bar estimates
+the study still ahead, starting when the snapshot was taken and using the
+remaining daily limits. Due cards that exceed those limits carry forward
+until there is room to study them.
+
+The forecast assumes one session per top-level deck and its subdecks
+each day, in Anki’s deck order. It uses Py-FSRS with each card’s owning
+deck settings, drawing **Good** with probability equal to the deck’s
+desired retention and **Again** otherwise. The estimate uses projected
+intervals without Anki’s fuzz or load balancing and can vary with study
+order, timing, and recall. Cards without usable memory data contribute
+their first eligible answer only.
+
+### How sibling burying affects the forecast
+
+Siblings are cards from the same note, such as the forward and reverse
+cards for a vocabulary word. The forecast uses the three
+[burying options in Anki’s Deck Options](https://docs.ankiweb.net/manual/deck-options#burying)
+to decide which kinds of siblings can be deferred.
+
+- **Bury new siblings** applies to siblings that are still new.
+- **Bury review siblings** applies to siblings in the review queue.
+- **Bury interday learning siblings** applies to learning and relearning
+  siblings whose step crossed a study-day boundary.
+
+When gathering cards for a session, the forecast checks intraday learning
+and relearning cards first, then interday learning and relearning cards,
+reviews, and new cards. Within each group, card order can affect which
+sibling is deferred. At the session’s burying check, each card contributes
+the switches from its own deck’s preset for siblings considered after it.
+Those switches can apply even if an earlier sibling in the same session
+caused the card to be skipped at that check. Intraday learning and
+relearning cards can trigger the switches, which only defer siblings in
+the other three groups.
+
+A simulated answer can also defer a sibling still waiting in a later
+top-level deck’s session. This applies to siblings in the same queue or a
+later queue in the gather order. Those siblings are skipped before the
+later session checks their preset switches. For example, a review answer
+can defer a new sibling in a later session if **Bury new siblings** is on
+in the answered card’s preset.
+
+Simulated burying clears at the next study-day boundary. Deferred cards
+keep their due dates or new-card positions and can be considered again
+subject to the usual order and limits. For cards already buried in Anki,
+manually or as siblings, the forecast uses Anki’s last recorded unbury
+day to estimate when it can consider them again, usually on the next study
+day. If the burying period has already passed, it can consider them today.
+
+Running the forecast leaves Anki’s presets, saved rates, card scheduling,
+buried status, and review history intact.
 
 ## Development
 
