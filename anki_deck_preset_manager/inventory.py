@@ -12,6 +12,14 @@ class Limit:
     this_deck: int | None
     today: int | None
 
+    @property
+    def recurring(self) -> int:
+        return self.preset if self.this_deck is None else self.this_deck
+
+    @property
+    def effective_today(self) -> int:
+        return self.recurring if self.today is None else self.today
+
 
 @dataclass(frozen=True)
 class AssignedDeck:

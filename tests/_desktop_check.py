@@ -1302,6 +1302,201 @@ class DesktopCheck:
                 ? detail.textContent : "";
         })()""")
 
+    def open_new_card_timeline(self):
+        tools = self.dialog.findChild(QMenuBar).actions()[1].menu()
+        next(action for action in tools.actions() if action.text() == "New Card Timeline…").trigger()
+        return wait_until(lambda: next(
+            (window for window in self.mw.app.topLevelWidgets()
+             if window.isVisible() and window.windowTitle() == "New Card Timeline"),
+            None,
+        ), "New Card Timeline")
+
+    def forecast_new_card_timeline(self):
+        col = self.mw.col
+        original_fsrs = col.get_config("fsrs")
+        col.set_config("fsrs", False)
+        self.open_inventory(count=len(col.decks.all_config()))
+        roots = []
+        try:
+            timeline = self.open_new_card_timeline()
+            labels = timeline.findChildren(QLabel)
+
+            def status_is(message):
+                return any(label.isVisible() and label.text() == message for label in labels)
+
+            wait_until(lambda: status_is("Enable FSRS in Anki’s Deck Options to see New Card Timeline."),
+                       "the timeline-specific FSRS requirement")
+            assert not any(window.isVisible() and window.windowTitle() == "Predicted Daily Load"
+                           for window in self.mw.app.topLevelWidgets())
+            assert self.open_new_card_timeline() is timeline
+            assert sum(window.isVisible() and window.windowTitle() == "New Card Timeline"
+                       for window in self.mw.app.topLevelWidgets()) == 1
+
+            col.set_config("fsrs", True)
+            gui_hooks.operation_did_execute(OpChanges(config=True), None)
+            wait_until(lambda: status_is("No new cards to introduce"), "the empty timeline")
+            caveat = next(label.text().lower() for label in labels if "burying" in label.text())
+            assert all(phrase in caveat for phrase in
+                       ("daily study", "parent limits", "review limits", "sibling burying"))
+            table = timeline.findChild(QTableWidget)
+            assert table.editTriggers() == QTableWidget.EditTrigger.NoEditTriggers
+            assert [table.horizontalHeaderItem(i).text() for i in range(table.columnCount())] == [
+                "Deck", "New cards remaining", "New cards per day", "Days to introduce",
+            ]
+
+            alpha = "timeline alpha"
+            child = f"{alpha}::Child"
+            beta = "Timeline Beta"
+            zeta = "Timeline Zeta"
+            for path, count, rate in ((alpha, 10, 2), (child, 2, 0), (beta, 2, 10), (zeta, 19, 2)):
+                limits = {"newLimit": rate}
+                if path == alpha:
+                    limits["newLimitToday"] = {"limit": 1, "today": col.sched.today}
+                did = add_deck(col, path, DEFAULT_DECK_CONF_ID, **limits)
+                if path != child:
+                    roots.append(did)
+                for _ in range(count):
+                    note = col.new_note(col.models.by_name("Basic"))
+                    note["Front"] = f"Timeline card {col.note_count()}"
+                    note["Back"] = "Answer"
+                    col.add_note(note, did)
+            gui_hooks.operation_did_execute(OpChanges(deck=True, card=True), None)
+            wait_until(table.isVisible, "the refreshed timeline")
+
+            def rows():
+                return list(zip(*(text_rows(table, i) for i in range(table.columnCount())), strict=True))
+
+            expected = [
+                (alpha, "10", "2", "6 days"),
+                (child, "2", "0", "Paused"),
+                (beta, "2", "10", "1 day"),
+                (zeta, "19", "2", "10 days"),
+            ]
+            assert rows() == expected, rows()
+            assert table.item(0, 2).toolTip() == "Today’s remaining allowance: 1"
+            assert not table.item(1, 2).toolTip()
+
+            chart = self.open_forecast()
+            assert all(button.text() != "New Card Timeline…" for button in chart.findChildren(QPushButton))
+            web = chart.findChild(StatsWebView)
+            sources = self.forecast_control(chart, QComboBox, "Introduce new cards from")
+            wait_until(sources.isEnabled, "chart and timeline open independently")
+            sources.setCurrentText(alpha)
+            self.forecast_control(chart, QSpinBox, "Introductions per day").setValue(8)
+            self.forecast_ranges(chart)["3 months"].click()
+            status = self.forecast_control(chart, QLabel, "Predicted Daily Load status")
+            wait_until(lambda: not status.text() and self.forecast_presented(web), "the timeline what-if chart")
+            assert timeline.isVisible() and rows() == expected
+            chart.close()
+            assert timeline.isVisible()
+
+            header = table.horizontalHeader()
+
+            def click_header(column):
+                point = header.rect().center()
+                point.setX(header.sectionViewportPosition(column) + header.sectionSize(column) // 2)
+                QTest.mouseClick(header.viewport(), Qt.MouseButton.LeftButton, pos=point)
+
+            assert header.sortIndicatorSection() == 0
+            assert header.sortIndicatorOrder() == Qt.SortOrder.AscendingOrder
+            click_header(0)
+            assert text_rows(table) == [zeta, beta, child, alpha]
+            click_header(0)
+            assert rows() == expected
+
+            for column, values in ((1, ["2", "2", "10", "19"]), (2, ["0", "2", "2", "10"]),
+                                   (3, ["1 day", "6 days", "10 days", "Paused"])):
+                click_header(column)
+                assert text_rows(table, column) == values
+                click_header(column)
+                assert text_rows(table, column) == values[::-1]
+
+            zeta_deck = col.decks.get_legacy(roots[-1])
+            zeta_deck["newLimitToday"] = {"limit": 17, "today": col.sched.today}
+            col.decks.update_dict(zeta_deck)
+            gui_hooks.operation_did_execute(OpChanges(deck=True), None)
+            wait_until(lambda: table.isVisible() and text_rows(table) == [child, alpha, zeta, beta],
+                       "the refreshed timeline in descending days order")
+            assert header.sortIndicatorSection() == 3
+            assert header.sortIndicatorOrder() == Qt.SortOrder.DescendingOrder
+            assert table.item(2, 2).toolTip() == "Today’s remaining allowance: 17"
+
+            zeta_deck["newLimitToday"]["today"] = col.sched.today - 1
+            col.decks.update_dict(zeta_deck)
+            gui_hooks.day_did_change()
+            wait_until(lambda: table.isVisible() and text_rows(table) == [child, zeta, alpha, beta],
+                       "the expired override in descending days order")
+            assert header.sortIndicatorSection() == 3
+            assert header.sortIndicatorOrder() == Qt.SortOrder.DescendingOrder
+            assert table.item(1, 3).text() == "10 days"
+            assert not table.item(1, 2).toolTip()
+
+            gui_hooks.collection_will_temporarily_close(col)
+            assert not timeline.isVisible() and not self.dialog.isVisible()
+            gui_hooks.collection_did_temporarily_close(col)
+        finally:
+            self.dialog.close()
+            if roots:
+                col.decks.remove(roots)
+            col.set_config("fsrs", original_fsrs)
+
+    def new_card_timeline_window_controls(self):
+        self.open_inventory(count=len(self.mw.col.decks.all_config()))
+        timeline = self.open_new_card_timeline()
+        try:
+            assert timeline.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint
+            size = timeline.size()
+            timeline.resize(size.width() + 80, size.height() + 55)
+            assert timeline.width() == size.width() + 80
+            assert timeline.height() == size.height() + 55
+
+            def enter_full_screen_button(window):
+                return next(button for button in window.findChildren(QPushButton)
+                            if button.text() == "Full Screen")
+
+            anki_full_screen = self.mw.isFullScreen()
+
+            def toggle_with_key(key):
+                self.mw.app.setActiveWindow(timeline)
+                QTest.keyClick(timeline.focusWidget() or timeline, key)
+                assert self.mw.isFullScreen() == anki_full_screen
+
+            timeline.showMaximized()
+            assert timeline.isMaximized()
+            full_screen = enter_full_screen_button(timeline)
+            full_screen.click()
+            assert timeline.isFullScreen() and full_screen.text() == "Exit Full Screen"
+            full_screen.click()
+            assert not timeline.isFullScreen() and timeline.isMaximized()
+
+            toggle_with_key(Qt.Key.Key_F11)
+            assert timeline.isFullScreen()
+            toggle_with_key(Qt.Key.Key_F11)
+            assert not timeline.isFullScreen() and timeline.isMaximized()
+            timeline.showNormal()
+            assert not timeline.isMaximized()
+
+            toggle_with_key(Qt.Key.Key_F11)
+            assert timeline.isFullScreen()
+            toggle_with_key(Qt.Key.Key_Escape)
+            assert timeline.isVisible() and not timeline.isFullScreen() and not timeline.isMaximized()
+            assert full_screen.text() == "Full Screen"
+            closed = []
+            timeline.finished.connect(closed.append)
+            toggle_with_key(Qt.Key.Key_Escape)
+            assert closed
+
+            reopened = self.open_new_card_timeline()
+            assert reopened is not timeline
+            enter_full_screen_button(reopened).click()
+            assert reopened.isFullScreen()
+            reopened_finished = []
+            reopened.finished.connect(reopened_finished.append)
+            self.dialog.close()
+            assert reopened_finished
+        finally:
+            self.dialog.close()
+
     def forecast_chart(self):
         from anki_deck_preset_manager.forecast import read_study_day_clock
         from anki.cards_pb2 import FsrsMemoryState
@@ -2673,6 +2868,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
         try:
             desktop = DesktopCheck(base)
             for name in checks or [
+                "forecast_new_card_timeline", "new_card_timeline_window_controls",
                 "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
                 "default_layout", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "rollover", "rollover_timer", "deck_layout",

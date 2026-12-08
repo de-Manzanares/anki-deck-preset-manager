@@ -179,6 +179,29 @@ start of the next Anki study day. The inventory closes when you close your
 profile. Reopen it in another profile to see that profile's presets and
 assignments.
 
+## New Card Timeline
+
+Choose **Tools → New Card Timeline…** in Deck Preset Manager. Enable FSRS
+in Anki's Deck Options to use the timeline. The table lists ordinary decks
+with eligible new cards, their remaining counts, their saved daily rates,
+and the study days needed to introduce those cards. Each row uses the full
+deck path and counts only cards owned by that deck.
+
+The daily rate uses the **This deck** limit when set and otherwise uses the
+**Preset** limit. Hover over the rate when today's remaining allowance differs
+from that rate. The estimate starts with today's allowance, including any
+active **Today only** limit and introductions already made today. If more
+cards remain and the saved daily rate is zero, the row shows **Paused**.
+
+Click a column heading to sort by it, then click again to reverse the order.
+The timeline keeps its sort when Anki's collection or study day changes.
+Predicted Daily Load's what-if controls have no effect on the timeline.
+Resize or maximize the window, or use **Full Screen** or **F11** to toggle
+full screen. **Escape** exits full screen before closing the window.
+
+The estimate assumes daily study at the listed pace. Shared parent limits,
+review limits, and sibling burying can delay introductions.
+
 ## Predicted Daily Load
 
 Use **Predicted Daily Load** to estimate how many cards you’ll study each

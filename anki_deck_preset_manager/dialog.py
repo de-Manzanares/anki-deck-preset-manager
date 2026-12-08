@@ -53,6 +53,7 @@ from .new_card_rates import (
     read_zero_preview,
     zero_new_card_rates,
 )
+from .new_card_timeline_dialog import TITLE as TIMELINE_TITLE, NewCardTimelineDialog
 from .rate_widgets import ZERO_TITLE, DeckRateEditor, ZeroRatePreview
 from .removal import (
     RemovalPreview,
@@ -324,14 +325,14 @@ class PresetManager:
     def _day_changed(self) -> None:
         if self._dialog is not None:
             self._dialog.refresh()
-            self._dialog.refresh_forecast()
+            self._dialog.refresh_study_estimates()
 
     def _operation_executed(self, changes: OpChanges, initiator: object | None) -> None:
         if self._profile_active and self._dialog is not None:
             if changes.deck or changes.deck_config:
                 self._dialog.collection_changed(initiator)
             if changes.deck or changes.deck_config or changes.card or changes.config:
-                self._dialog.refresh_forecast()
+                self._dialog.refresh_study_estimates()
 
     def _open(self) -> None:
         col = self._mw.col
@@ -379,6 +380,7 @@ class PresetDialog(QDialog):
         self._ascending = True
         self._native_options: DeckOptionsDialog | None = None
         self._forecast: ForecastDialog | None = None
+        self._timeline: NewCardTimelineDialog | None = None
         self._forecast_saved_rates = False
         self._rate_editor: DeckRateEditor | None = None
         self._rate_item: QTableWidgetItem | QTreeWidgetItem | None = None
@@ -410,6 +412,7 @@ class PresetDialog(QDialog):
         self._zero_rates = tools.addAction(f"{ZERO_TITLE}…", self._preview_zero_rates)
         self._zero_rates.setEnabled(False)
         tools.addAction(f"{FORECAST_TITLE}…", self._open_forecast)
+        tools.addAction(f"{TIMELINE_TITLE}…", self._open_timeline)
 
         self._search = QLineEdit()
         self._search.setPlaceholderText("Preset name or deck path")
@@ -509,9 +512,28 @@ class PresetDialog(QDialog):
     def _forecast_closed(self) -> None:
         self._forecast = None
 
+    def _open_timeline(self) -> None:
+        col = self._col
+        if col is None or self._mw.col is not col:
+            return
+        if self._timeline is None:
+            self._timeline = NewCardTimelineDialog(self, self._mw, col)
+            self._timeline.finished.connect(self._timeline_closed)
+        self._timeline.show()
+        self._timeline.raise_()
+        self._timeline.activateWindow()
+
+    def _timeline_closed(self) -> None:
+        self._timeline = None
+
     def refresh_forecast(self) -> None:
         if self._forecast is not None:
             self._forecast.refresh()
+
+    def refresh_study_estimates(self) -> None:
+        self.refresh_forecast()
+        if self._timeline is not None:
+            self._timeline.refresh()
 
     def _saved_rates_changed(self, feedback: str) -> None:
         self._tool_feedback = feedback
@@ -563,6 +585,8 @@ class PresetDialog(QDialog):
         self._visible_decks = ()
         if self._forecast is not None:
             self._forecast.close()
+        if self._timeline is not None:
+            self._timeline.close()
         if self._zero_preview is not None:
             self._zero_preview.reject()
         if self._removal_preview is not None:

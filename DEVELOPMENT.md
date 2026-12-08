@@ -60,7 +60,8 @@ also covers removal and rename previews and confirmations, including
 omission of presets whose names already match a source deck path. Forecast
 checks cover the chart and trends, loading and superseded renders, typed
 rate input, refresh after saved-rate and study-cutoff changes, and the
-FSRS-disabled state.
+FSRS-disabled state. New Card Timeline checks cover standalone access,
+FSRS availability, sorting and refresh, and its window controls.
 
 To run a named check, pass its name after a new base path. For example, run
 only the fallback timer check with this command.

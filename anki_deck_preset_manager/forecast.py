@@ -443,10 +443,7 @@ def capture_forecast_snapshot(col: Collection, *, now: int | None = None) -> For
     )
 
 def _remaining(limit: Limit, day: int, studied: int) -> int:
-    if day == 0 and limit.today is not None:
-        return limit.today - studied
-    regular = limit.this_deck if limit.this_deck is not None else limit.preset
-    return regular - (studied if day == 0 else 0)
+    return limit.effective_today - studied if day == 0 else limit.recurring
 
 
 def _daily_limits(snapshot, paths, overrides, saved_rates, day):

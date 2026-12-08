@@ -460,6 +460,78 @@ class ForecastTest(unittest.TestCase):
         self.assertEqual([day.introductions.cards for day in result.by_deck[self.first]], [1, 0, 1])
         self.assertEqual(snapshot.decks[self.first].scheduled_cards, ())
 
+    def test_new_card_timeline_lists_eligible_owning_decks_in_collection_order(self):
+        from anki_deck_preset_manager.forecast_view import new_card_timeline
+
+        close_name = add_deck(self.col, "French Club", self.shared)
+        self._card(close_name)
+        self._card(self.first)
+        self._card(self.first, queue=QUEUE_TYPE_SIBLING_BURIED, due=0)
+        self._card(self.first, queue=QUEUE_TYPE_SUSPENDED, due=0)
+        self._card(self.first, queue=QUEUE_TYPE_REV, due=self.today)
+        reset = self._card(self.first)
+        self._log(reset, 1)
+        self._card(self.child)
+        borrowed = self._card(self.second)
+        filtered = self.col.decks.new_deck_legacy(filtered=True)
+        filtered["name"] = "Timeline temporary study"
+        filtered["terms"][0][0] = "deck:Spanish"
+        filtered_id = self.col.decks.add_deck_legacy(filtered).id
+        self.col.sched.rebuild_filtered_deck(filtered_id)
+        self.assertEqual(self.col.get_card(borrowed).odid, self.second)
+        before = self._collection_state()
+
+        rows = new_card_timeline(self._capture())
+
+        expected = {self.first: 2, self.child: 1, close_name: 1}
+        self.assertEqual(
+            [(row.deck, row.remaining) for row in rows],
+            [(deck.name, expected[deck.id]) for deck in self.col.decks.all_names_and_ids()
+             if deck.id in expected],
+        )
+        self.assertEqual(self._collection_state(), before)
+
+    def test_new_card_timeline_estimates_introduction_days_at_saved_rates(self):
+        from anki_deck_preset_manager.forecast_view import new_card_timeline
+
+        preset = self.col.decks.get_config(self.shared)
+        preset["new"]["perDay"] = 20
+        self.col.decks.update_config(preset)
+        for _ in range(53):
+            self._card(self.first)
+
+        cases = (
+            # Deck limit, Today only, override active, studied, studied today, expected row.
+            (None, None, False, 0, True, (20, 20, 3)),
+            (20, None, False, 15, True, (20, 5, 4)),
+            (10, 8, True, 3, True, (10, 5, 6)),
+            (10, 8, True, 12, True, (10, 0, 7)),
+            (None, 1, False, 19, False, (20, 20, 3)),
+            (None, None, False, -5, True, (20, 25, 3)),
+            (None, 60, True, 7, True, (20, 53, 1)),
+            (0, None, False, 0, True, (0, 0, None)),
+            (0, 53, True, 0, True, (0, 53, 1)),
+            (0, 53, True, 1, True, (0, 52, None)),
+        )
+        for deck_limit, temporary, active, studied, today, expected in cases:
+            with self.subTest(deck_limit=deck_limit, temporary=temporary, studied=studied):
+                deck = self.col._backend.get_deck(self.first)
+                deck.normal.ClearField("new_limit")
+                deck.normal.ClearField("new_limit_today")
+                if deck_limit is not None:
+                    deck.normal.new_limit = deck_limit
+                if temporary is not None:
+                    deck.normal.new_limit_today.limit = temporary
+                    deck.normal.new_limit_today.today = self.today if active else self.today - 1
+                deck.common.new_studied = studied
+                deck.common.last_day_studied = self.today if today else self.today - 1
+                self.col._backend.update_deck(deck)
+
+                row, = new_card_timeline(self._capture())
+
+                self.assertEqual(row.remaining, 53)
+                self.assertEqual((row.per_day, row.remaining_today, row.days), expected)
+
     def test_older_saved_weights_are_converted_and_latest_preset_model_takes_precedence(self):
         config = self.col.decks.get_config(self.shared)
         parts = Scheduler().parameters
