@@ -13,12 +13,18 @@
   presets, protects the built-in Default preset, and uses a single native
   Undo step. [Deck Options](README.md#edit-in-anki-deck-options) ·
   [Remove unused presets](README.md#remove-unused-presets)
-- In the development checkout, **Tools → Rename Presets from Deck Names…**
-  previews proposed names for used presets in the current profile. It groups
-  source decks by direct assignment, protects the built-in Default preset, and
-  applies confirmed renames in one native Undo step.
+- On the local `v0.2.0` development branch, **Tools → Rename Presets from
+  Deck Names…** previews names for used presets. It suggests full paths
+  from the highest assigned deck in each branch, omits presets whose names
+  already match a source path exactly, and protects the built-in Default
+  preset. Confirmed renames apply in one native Undo step.
   [Rename presets from deck names](README.md#rename-presets-from-deck-names)
-- The GitHub release for `v0.1.0` provides versioned source. Its tagged code
+- The development branch also includes **Tools → Predicted Daily Load…**.
+  The chart compares FSRS study workloads across five horizons, with
+  controls for a top-level deck's introduction rate and the saved rates
+  of other decks. [User guide](README.md#predicted-daily-load) ·
+  [Forecast implementation and checks](#predicted-daily-load)
+- The last GitHub release, `v0.1.0`, provides versioned source. Its tagged code
   passed the collection suite, Desktop acceptance, and a locally built
   archive installation on Anki Desktop `26.09.5`.
   [GitHub release](https://github.com/de-Manzanares/anki-deck-preset-manager/releases/tag/v0.1.0)
@@ -102,79 +108,47 @@ and separate tips for first introductions and later follow-ups.
 
 ### Controls and loading
 
-The Desktop acceptance checks cover the following behavior.
+The chart starts at the current Anki study day. It offers 31, 90, 180, 270,
+and 365 days, with a 31-day default and grouped daily averages on the three
+longest horizons. It accepts a nonnegative introduction cap across a
+selected top-level deck and its subdecks. With no source selected, the
+saved-rate option applies across all ordinary decks. Regular scheduled
+study stays in scope across the collection. The user guide describes the
+limit and scenario controls. [Predicted Daily Load](README.md#predicted-daily-load)
 
-1. **Introduction sources.** Choose **None** or one top-level ordinary
-   deck. **Include other decks at saved rates** adds every other ordinary
-   top-level deck and its subdecks at their saved new-card limits. With
-   **None** selected, it uses saved limits for every ordinary deck.
-   Scheduled cards across all ordinary decks remain in scope.
+The no-new and scenario-total trends fit the original daily counts over the
+selected horizon, including zeros, using ordinary least squares. The legend
+shows signed weekly slopes in cards per study day per week, rounded to one
+decimal place. The chart draws one line and legend entry when both fits
+coincide. It uses the cards-per-day axis for bars and trend lines.
 
-   Verify direct and descendant stock, including an empty root,
-   deep descendants, and different owning presets. Check the selected
-   root stays selected with the box checked and an unavailable source
-   returns to **None** after refresh.
+A valid typed rate applies after one second or on Enter. A rate-only update
+keeps the previous complete chart visible and suspends chart readouts
+until the current result is drawn. Loading covers collection read,
+projection, and renderer readiness. Superseded results and render
+acknowledgements cannot publish a frame. A result identical to the
+acknowledged chart state can reuse the current chart. Failures for the
+active request appear in the status area.
 
-2. **Introductions per day.** The nonnegative rate starts at zero and
-   caps introductions across the selected root and its subdecks.
-   Apply remaining Today counters, stricter Today-only limits,
-   descendant limits, review capacity, and sibling burying. A zero rate
-   prevents introductions in the selected root. Use the no-new baseline
-   when neither the selected scenario nor the other decks introduce
-   cards. Check that a typed rate applies one second after the last edit,
-   or immediately with Enter while the forecast remains open. Verify that
-   changing a saved rate through Anki updates the forecast and that running
-   a forecast leaves settings and review history intact.
+The default Desktop acceptance run exercises the following behavior.
 
-3. **Forecast horizons.** Offer inline **1 month**, **3 months**,
-   **6 months**, **9 months**, and **12 months** radio choices for 31, 90,
-   180, 270, and 365 study days. Default to **1 month**. Each range starts
-   today according to Anki's study-day boundary. Show one bar per day at 1 and 3 months,
-   two-day average bars at 6 months, and five-day average bars at
-   9 and 12 months. Hover or use the arrow keys to inspect each bar's dates
-   and workload. Use Anki's Future Due title to locate the native section
-   and set the forecast heading independently.
+- Chart rendering for all five horizons, including grouped averages,
+  resize, pointer and keyboard readouts, a separate ordinary Stats chart,
+  and forecast isolation from saved settings, card state, and review history.
+- Source choices, including descendant stock under an empty root, saved
+  rates with and without a selected source, refresh after source deletion,
+  and reset of the scenario controls on reopening.
+- Separate and coinciding trend fits, trends extending above bars, clipping
+  at zero, and slopes based on original daily counts in grouped views.
+- Delayed capture, projection, and paint acknowledgements, plus stale
+  results, chart retention while typing, and recovery from capture,
+  projection, and rendering failures.
+- Rate edits applied by debounce or Enter, refresh after a native saved-rate
+  edit and study-cutoff changes, profile isolation, and the FSRS-disabled
+  state.
 
-   Verify the first and last dates at all five horizons, including
-   around rollover. Check that the average counts in grouped bars agree
-   with the left axis and detail. Confirm the **Predicted Daily Load**
-   heading after the first render and after changing the horizon. Open
-   ordinary Anki Stats and verify that its Future Due chart is intact.
-
-4. **Loading and chart readiness.** Show a visible loading indicator while
-   the current request is pending, computing, or waiting for the native
-   renderer to report that the chart is ready. Apply results and render
-   acknowledgements only for the latest request in the current profile
-   session. If the mounted chart already has the same acknowledged data, it
-   is ready immediately. On failure, clear loading and show the error for the
-   current request.
-
-   Verify by delaying computation and then delaying the native chart
-   acknowledgement. The indicator stays visible during typing and through
-   both waits. Keep the previous complete chart visible for a rate-only
-   edit and suspend its pointer and keyboard readouts.
-   Complete requests out of order after changing the controls or switching
-   profiles and verify that only the current request can update the chart
-   or clear its loading state. Exercise repeat data, computation failure,
-   and render failure.
-
-5. **Daily workload trends.** Draw ordinary least-squares lines for the
-   independent zero-new workload and the scenario total, including
-   introductions and follow-ups. Fit the
-   original daily counts over the selected horizon, including zero days
-   and days shown in grouped bars. Use the left cards-per-day axis. In the
-   legend, show each signed weekly slope to one decimal place. The slope is
-   measured in cards per study day per week. Show one line and slope when
-   the fits coincide. Keep the native cumulative plot and its right axis out
-   of the forecast.
-
-   Verify sparse, coinciding, and zero-count fits, and check that equal slopes
-   with distinct intercepts still have two labels. Check that the lines
-   follow the day's position on the horizontal axis, stay visible above the
-   tallest bar when the fit extends higher, and clip at zero. Verify that
-   slope values use the original fits when drawing clips a line or groups
-   the bars. Hold the current chart acknowledgement and confirm the
-   previous fit stays visible during a rate-only update.
+The fast suite covers the simulator, scenario limits, and trend calculations
+on pinned Anki. [Developer verification](DEVELOPMENT.md#verify)
 
 ### Planned follow-ups
 
@@ -257,9 +231,10 @@ card-day. Individual days differed because the schedulers can assign
 different intervals. The fixture does not establish accuracy for other
 histories or predict anyone's actual answer patterns.
 
-Validate against more saved cutoffs and compare distinct daily cards and
-answer totals at both ranges. Use only the card state, settings, and
-scheduling grades present at each cutoff to initialize the forecast.
+Further validation should compare distinct daily cards and answer totals
+against more saved cutoffs at multiple forecast horizons. Use only the card
+state, settings, and scheduling grades present at each cutoff to initialize
+the forecast.
 Use later answers to score it. Account for differences in actual
 introductions and study timing before interpreting errors or changing how
 grades are drawn.

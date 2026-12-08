@@ -3,23 +3,35 @@
 Deck Preset Manager shows which decks in your current Anki Desktop profile
 use each saved preset. A preset is a named set of deck options that multiple
 decks can share. Use the add-on to find unused presets, see which decks share
-settings, rename used presets from deck names, remove unused presets, and open
-Anki's Deck Options for a specific deck.
+settings, remove unused presets, and open Anki's Deck Options for a specific
+deck. The `v0.2.0` development branch also lets you rename presets from deck
+names and compare projected study workloads with and without new cards.
 
 ## Install locally
 
-Deck Preset Manager `0.1.0` was verified on Anki Desktop `26.09.5`,
-including installation from a locally built archive. The GitHub release
-provides the tagged source. [Deck Preset Manager v0.1.0](https://github.com/de-Manzanares/anki-deck-preset-manager/releases/tag/v0.1.0)
+**Development.** Use the local checkout of the `v0.2.0` branch. Run
+`git worktree list` to find it if it is already checked out. If the branch
+exists locally and has no checkout, run `git switch v0.2.0` from the
+repository root. The pinned development target is Anki Desktop `26.09.5`.
+[Rename presets from deck names](#rename-presets-from-deck-names) ·
+[Predicted Daily Load](#predicted-daily-load)
+
+**Released version.** The last release is `v0.1.0`. To install it, use the
+tagged source or check out the tag with `git switch --detach v0.1.0`. That
+release was verified on Anki Desktop `26.09.5`, including installation from
+a locally built archive.
+[Deck Preset Manager v0.1.0](https://github.com/de-Manzanares/anki-deck-preset-manager/releases/tag/v0.1.0)
 
 ### Copy the add-on folder
 
 1. In Anki, open **Tools → Add-ons**. With no add-on selected, click
    **View Files** to open the add-ons folder.
-2. Copy the entire `anki_deck_preset_manager` folder from this repository into
-   the add-ons folder. The resulting path should end in
+2. Quit Anki. If you already installed Deck Preset Manager, move the old
+   add-on folder out of `addons21` before copying the new one.
+3. Copy the entire `anki_deck_preset_manager` folder from your chosen
+   checkout into the add-ons folder. The resulting path should end in
    `addons21/anki_deck_preset_manager/__init__.py`.
-3. Restart Anki, open a profile, and choose **Tools → Deck Preset Manager**.
+4. Restart Anki, open a profile, and choose **Tools → Deck Preset Manager**.
 
 To uninstall, quit Anki, remove the copied `anki_deck_preset_manager` folder,
 and reopen Anki. Your presets and deck assignments are stored in your Anki
@@ -27,8 +39,13 @@ collection.
 
 ### Install a locally built archive
 
-Check out the `v0.1.0` tag in Git and follow the archive build instructions
-in that checkout's `RELEASE-GUIDELINES.md`.
+Run the archive recipe from the root of the checkout you want to install.
+For development, use the [recipe on the `v0.2.0` branch](RELEASE-GUIDELINES.md#build-the-archive).
+For the release, check out the `v0.1.0` tag and use that checkout's
+`RELEASE-GUIDELINES.md`. The development branch currently reports
+`__version__ = "0.1.0"`, so identify your development build by its source
+commit as well as its version.
+
 If you already copied the source folder into Anki, remove that copy while
 Anki is closed before installing the archive. In Anki, open
 **Tools → Add-ons → Install from file...**, select the built `.ankiaddon`,
@@ -74,13 +91,12 @@ The removal preserves deck assignments and other preset settings.
 
 ## Rename presets from deck names
 
-To use this feature, install the development checkout by copying its add-on
-folder. [Copy the add-on folder](#copy-the-add-on-folder)
-
-In the manager, choose **Tools → Rename Presets from Deck Names…**. The
-preview covers used presets in the current profile, regardless of your
-search or selected row. Anki's built-in Default preset is protected even if
-renamed. Unused presets are omitted.
+On the `v0.2.0` development branch, choose
+**Tools → Rename Presets from Deck Names…** in the manager. The preview
+covers used presets in the current profile, regardless of your search or
+selected row. Anki's built-in Default preset is protected even if renamed.
+Unused presets are omitted.
+[Install the development version](#install-locally)
 
 A source is an ordinary deck directly assigned to the preset with no ancestor
 assigned to that same preset. Empty decks can be sources. The preview
@@ -145,12 +161,12 @@ assignments.
 
 ## Predicted Daily Load
 
-The development checkout includes **Tools → Predicted Daily Load…** in the
-manager. Use the **1 month**, **3 months**, **6 months**, **9 months**, or
-**12 months** radio button to show 31, 90, 180, 270, or 365 study days,
-including today. The chart defaults to **1 month**. Enable FSRS in Anki’s
-Deck Options to use the chart.
-[Copy the add-on folder](#copy-the-add-on-folder)
+On the `v0.2.0` development branch, choose
+**Tools → Predicted Daily Load…** in the manager. Select **1 month**,
+**3 months**, **6 months**, **9 months**, or **12 months** to show 31, 90,
+180, 270, or 365 study days, including today. The chart defaults to
+**1 month**. Enable FSRS in Anki's Deck Options to use the chart.
+[Install the development version](#install-locally)
 
 The chart uses Anki’s Future Due bars to show distinct cards per day
 across ordinary decks. Each bar shows previously studied cards, first
@@ -161,10 +177,12 @@ and five at 9 and 12 months. Grouped bars show daily averages. Hover over a
 bar for dates and counts, or focus the chart and use the arrow keys.
 
 The **No-new trend** fits a separate projection with zero introductions.
-The **Scenario total trend** fits the total height of the bars. Both use
-every study day, including zero-count days. Each slope in the legend measures
-the weekly change in cards per study day. The tooltip also shows the
-projected workload without new cards for that date or group of dates. The
+The **Scenario total trend** fits the total projected count for each study
+day. Both use every study day, including zero-count days, even when the bars
+show grouped averages. Each slope in the legend measures the weekly change
+in cards per study day. When the fitted lines coincide, the chart shows a
+single line and slope. The tooltip also shows the projected workload
+without new cards for that date or group of dates. The
 no-new projection can differ from the previously studied segment when
 introductions and their follow-ups change which cards fit in the scenario.
 
@@ -177,11 +195,12 @@ from the other top-level decks and their subdecks at their saved rates.
 With **None** selected, the checkbox includes every ordinary top-level
 deck at its saved rates. The chart still projects scheduled study across
 all ordinary decks when the box is off. The box starts unchecked and the
-rate starts at zero each time the chart opens. A typed rate applies one
-second after the last edit, or immediately when you press Enter. During a
-rate-only update, the previous chart stays visible with a loading message
-until the new chart is ready. Use Anki’s Deck Options to change saved
-new-card rates.
+rate starts at zero each time the chart opens. A valid typed rate applies
+one second after the last edit, or immediately when you press Enter. During
+a rate-only update, the previous complete chart stays visible with a loading
+message until the new chart is ready. Use Anki's Deck Options to change saved
+new-card rates. The forecast refreshes when Anki reports those changes and
+when the study day rolls over.
 
 The forecast assumes one study session per top-level deck per day in
 Anki’s deck order and uses Py-FSRS with

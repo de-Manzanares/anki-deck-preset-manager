@@ -2,8 +2,8 @@
 
 Anki Desktop `26.09.5` is the pinned development target. For collection APIs,
 hooks, and native Deck Options, see the [Anki development reference](ANKI-DEVELOPMENT.md).
-To try a source checkout in Desktop, follow the
-[source installation steps](README.md#copy-the-add-on-folder).
+To try the `v0.2.0` development branch in Desktop, follow the
+[local installation steps](README.md#install-locally).
 
 ## Set up the test environment
 
@@ -16,9 +16,10 @@ python -m pip install "anki==26.9.5" "aqt[qt]==26.9.5"
 ```
 
 For a separate Anki Desktop `26.09.4` compatibility check, use another
-Python environment with `anki==26.9.4` and `aqt[qt]==26.9.4`. Run the
-collection and Desktop checks in that environment and record the results
-against the revision you tested.
+Python environment with `anki==26.9.4` and `aqt[qt]==26.9.4`. The Desktop
+harness accepts both `26.09.4` and `26.09.5`. Run the fast suite and Desktop
+acceptance in that environment and record the results against the revision
+you tested.
 
 The Desktop check requires `xvfb-run`, `Xvfb`, `xauth`, and `xdpyinfo` on your
 `PATH`. On Debian and Ubuntu, install them with the following command.
@@ -32,8 +33,10 @@ sudo apt install xvfb xauth x11-utils
 Run these commands from the repository root in the selected environment.
 
 - **Fast suite.** Temporary collections exercise direct assignments,
-  daily limits, and preset removal, including undo, redo, and FSRS handling.
-  The tests import `aqt` and Qt without launching Desktop.
+  daily limits, preset removal and rename, and FSRS workload simulation.
+  The suite checks rename eligibility, stale previews, and native Undo and
+  Redo. It also checks forecast scenarios, projection limits, and trend
+  fits. The tests import `aqt` and Qt without launching Desktop.
 
   ```sh
   python -m unittest discover -s tests -v
@@ -52,9 +55,15 @@ before opening Anki if it cannot start or connect to that display.
 
 It covers the inventory, search and sorting, both deck layouts and their
 persistence across restarts, native Deck Options, refreshes and profile
-switching, the study-day change notification and fallback timer, and the
-removal preview and confirmation. To exercise only the fallback timer, use
-a new base path.
+switching, and the study-day change notification and fallback timer. It
+also covers removal and rename previews and confirmations, including
+omission of presets whose names already match a source deck path. Forecast
+checks cover the chart and trends, loading and superseded renders, typed
+rate input, refresh after saved-rate and study-cutoff changes, and the
+FSRS-disabled state.
+
+To run a named check, pass its name after a new base path. For example, run
+only the fallback timer check with this command.
 
 ```sh
 python -m tests.desktop_check /path/to/new/disposable/base rollover_timer
@@ -122,10 +131,11 @@ balancing, and leech actions. Individual bars can vary with answer timing,
 scheduler differences, and how study is spread across decks. See the
 [model validation and limits](PLAN.md#fsrs-forecast-validation).
 
-Run the forecast tests with the [pinned environment](#set-up-the-test-environment).
+Run the simulator, scenario, and trend-fit tests with the
+[pinned environment](#set-up-the-test-environment).
 
 ```sh
-python -m unittest tests.test_forecast tests.test_forecast_view -v
+python -m unittest tests.test_forecast tests.test_forecast_view tests.test_forecast_chart -v
 ```
 
 The saved-cutoff backtest reopens a disposable collection saved before

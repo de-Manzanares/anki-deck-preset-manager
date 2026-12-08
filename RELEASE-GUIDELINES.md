@@ -1,9 +1,10 @@
 # Release Deck Preset Manager
 
-The GitHub release for `v0.1.0` provides the tagged source. Its locally
-built archive passed installation checks on Anki Desktop `26.09.5`. For
-future releases, list a Desktop version as supported after the candidate
-passes the release checks on that version.
+The last GitHub release, `v0.1.0`, provides the tagged source. Its locally
+built archive passed installation checks on Anki Desktop `26.09.5`. The local
+`v0.2.0` branch is development work. To prepare a release candidate from it,
+follow the versioning and verification steps below. List a Desktop version as
+supported after the candidate passes the release checks on that version.
 [Deck Preset Manager v0.1.0](https://github.com/de-Manzanares/anki-deck-preset-manager/releases/tag/v0.1.0)
 
 ## Choose distribution channels
@@ -45,11 +46,14 @@ passes the release checks on that version.
 To rebuild `v0.1.0`, check out the tag and use the archive recipe in that
 checkout's release guide.
 
-For a new candidate, run this recipe from the root of its clean Git checkout.
-Set `release_version` to the candidate's committed `__version__`. The build
-compares the versions and writes a ZIP with a fixed entry order, timestamps,
-and permissions in a fresh temporary directory. Review the file list when the
-add-on gains runtime files or requires additional notices.
+For a development or release-candidate build, run this recipe from the root
+of its clean Git checkout. Set `release_version` to that checkout's committed
+`__version__`. The development branch currently uses `0.1.0`, so its archive
+filename matches a locally rebuilt `v0.1.0` archive. Record the source commit
+with each build. The recipe compares the versions and writes a ZIP with a
+fixed entry order, timestamps, and permissions in a fresh temporary directory.
+Review the file list when the add-on gains runtime files or requires
+additional notices.
 
 ```sh
 set -eu
