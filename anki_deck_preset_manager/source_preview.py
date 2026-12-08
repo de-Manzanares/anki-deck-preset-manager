@@ -3,30 +3,33 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING
 
 from anki.errors import Interrupted
 from aqt.operations import CollectionOp, QueryOp
 
 from aqt.qt import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QPlainTextEdit, QPushButton, QSignalBlocker, Qt, QVBoxLayout, QWidget,
+    QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
+    QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QSignalBlocker,
+    Qt, QVBoxLayout, QWidget,
 )
 
 from .inventory import Inventory, Preset
 from .source_fit import (
-    TARGET_CHANGED, DeckScope, SourceFit, SourceSelection, StaleSourceScope,
-    StaleTargetDeck, available_targets, fit_sources, save_source_fit,
+    TARGET_CHANGED, DeckScope, SourceFit, StaleSourceScope, StaleTargetDeck,
+    available_targets, fit_sources, save_source_fit, source_scope,
 )
 
 if TYPE_CHECKING:
     from anki.collection import Collection, OpChanges
+    from anki.decks import DeckConfigId
     from aqt.main import AnkiQt
 
 
 SOURCE_PREVIEW_TITLE = "Preview Preset Sources"
 SOURCE_ID = Qt.ItemDataRole.UserRole
+PRESET_NAME = Qt.ItemDataRole.UserRole + 1
 LEAVE_UNASSIGNED = "Leave unassigned"
 
 
@@ -63,7 +66,12 @@ class SourcePreview(QDialog):
         self, parent: QDialog, inventory: Inventory, mw: AnkiQt, col: Collection,
         refresh_inventory: Callable[[], None],
     ) -> None:
-        super().__init__(parent)
+        super().__init__(
+            parent,
+            Qt.WindowType.Window
+            | Qt.WindowType.WindowMinMaxButtonsHint
+            | Qt.WindowType.WindowCloseButtonHint,
+        )
         self._mw = mw
         self._refresh_inventory = refresh_inventory
         self._col: Collection | None = col
@@ -78,24 +86,28 @@ class SourcePreview(QDialog):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.resize(720, 520)
 
-        self._decks = QListWidget()
         self._presets = QListWidget()
         self._contributing = QListWidget()
+        self._contributing.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self._empty = QLabel("No contributing decks.")
-        self._descendants = QCheckBox("Include subdecks of selected decks")
         self._empty.setWordWrap(True)
-
-        selectors = QHBoxLayout()
-        deck_choices = QVBoxLayout()
-        self._add_list(deck_choices, self._decks, "Source decks")
-        deck_choices.addWidget(self._descendants)
-        selectors.addLayout(deck_choices, 1)
-        preset_choices = QVBoxLayout()
-        self._add_list(preset_choices, self._presets, "Source presets")
-        selectors.addLayout(preset_choices, 1)
+        self._no_matches = QLabel("No presets match your search.")
+        self._search = QLineEdit()
+        self._search.setAccessibleName("Search presets")
+        self._search.setPlaceholderText("Preset name")
+        search_label = QLabel("&Search")
+        search_label.setBuddy(self._search)
+        self._select_all = QPushButton("Select all")
+        self._select_all.setAutoDefault(False)
+        search_row = QHBoxLayout()
+        search_row.addWidget(search_label)
+        search_row.addWidget(self._search, 1)
+        search_row.addWidget(self._select_all)
 
         layout = QVBoxLayout(self)
-        layout.addLayout(selectors, 2)
+        layout.addLayout(search_row)
+        self._add_list(layout, self._presets, "Source presets")
+        layout.addWidget(self._no_matches)
         self._add_list(layout, self._contributing, "Contributing decks")
         layout.addWidget(self._empty)
 
@@ -150,15 +162,18 @@ class SourcePreview(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
         self._close_button = buttons.button(QDialogButtonBox.StandardButton.Close)
+        self._close_button.setAutoDefault(False)
         self._fit_button = buttons.addButton("Fit FSRS", QDialogButtonBox.ButtonRole.ActionRole)
+        self._fit_button.setAutoDefault(False)
         self._fit_button.clicked.connect(self._start_fit)
         self._cancel_button = buttons.addButton("Cancel Fit", QDialogButtonBox.ButtonRole.ActionRole)
+        self._cancel_button.setAutoDefault(False)
         self._cancel_button.clicked.connect(self._cancel_fit)
         layout.addWidget(buttons)
 
-        self._decks.itemChanged.connect(self._update_contributions)
+        self._search.textChanged.connect(self._filter_presets)
+        self._select_all.clicked.connect(self._check_visible_presets)
         self._presets.itemChanged.connect(self._update_contributions)
-        self._descendants.toggled.connect(self._update_contributions)
         self._name.textChanged.connect(self._update_controls)
         self._target.currentIndexChanged.connect(self._update_controls)
         self.set_inventory(inventory)
@@ -174,42 +189,50 @@ class SourcePreview(QDialog):
     def set_inventory(self, inventory: Inventory) -> None:
         self._inventory = inventory
         self._target_refresh_pending = False
-        self._fill(self._decks, ((deck.id, deck.path) for deck in inventory.source_decks))
-        self._fill(self._presets, _preset_choices(inventory.presets))
+        checked = self._checked_presets()
+        names = {preset.id: preset.name for preset in inventory.presets}
+        with QSignalBlocker(self._presets):
+            self._presets.clear()
+            for preset_id, label in _preset_choices(inventory.presets):
+                item = QListWidgetItem(label)
+                item.setData(SOURCE_ID, preset_id)
+                item.setData(PRESET_NAME, names[preset_id])
+                item.setCheckState(
+                    Qt.CheckState.Checked if preset_id in checked else Qt.CheckState.Unchecked
+                )
+                self._presets.addItem(item)
+        self._filter_presets()
         self._update_contributions()
 
-    @staticmethod
-    def _checked(view: QListWidget) -> set[int]:
-        return {
-            item.data(SOURCE_ID)
-            for row in range(view.count())
-            if (item := view.item(row)).checkState() == Qt.CheckState.Checked
-        }
+    def _preset_items(self) -> Iterator[QListWidgetItem]:
+        return (self._presets.item(row) for row in range(self._presets.count()))
 
-    def _fill(self, view: QListWidget, choices: Iterable[tuple[int, str]]) -> None:
-        checked = self._checked(view)
-        with QSignalBlocker(view):
-            view.clear()
-            for source_id, name in choices:
-                item = QListWidgetItem(name)
-                item.setData(SOURCE_ID, source_id)
-                item.setCheckState(
-                    Qt.CheckState.Checked if source_id in checked else Qt.CheckState.Unchecked
-                )
-                view.addItem(item)
-
-    def _selection(self) -> SourceSelection:
-        return SourceSelection(
-            frozenset(self._checked(self._decks)),
-            frozenset(self._checked(self._presets)),
-            self._descendants.isChecked(),
+    def _checked_presets(self) -> frozenset[DeckConfigId]:
+        return frozenset(
+            item.data(SOURCE_ID) for item in self._preset_items()
+            if item.checkState() == Qt.CheckState.Checked
         )
 
+    def _filter_presets(self) -> None:
+        query = self._search.text().strip().casefold()
+        for item in self._preset_items():
+            item.setHidden(query not in item.data(PRESET_NAME).casefold())
+        self._update_controls()
+
+    def _check_visible_presets(self) -> None:
+        with QSignalBlocker(self._presets):
+            for item in self._preset_items():
+                if not item.isHidden():
+                    item.setCheckState(Qt.CheckState.Checked)
+        self._update_contributions()
+
     def _update_contributions(self) -> None:
-        selection = self._selection()
-        self._scope = selection.scope(self._inventory.source_decks)
+        self._scope = source_scope(self._inventory.source_decks, self._checked_presets())
         self._contributing.clear()
-        self._contributing.addItems([path for _, path in self._scope])
+        for _, path in self._scope:
+            item = QListWidgetItem(path)
+            item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            self._contributing.addItem(item)
         self._empty.setVisible(not self._scope)
         if self._draft is not None and not self._matches(self._draft):
             self._discard_result()
@@ -237,7 +260,7 @@ class SourcePreview(QDialog):
             self._target.setCurrentIndex(index)
 
     def _matches(self, draft: SourceFit) -> bool:
-        return draft.scope == self._scope and draft.selection == self._selection()
+        return draft.scope == self._scope and draft.preset_ids == self._checked_presets()
 
     def _discard_result(self) -> None:
         self._draft = None
@@ -245,9 +268,10 @@ class SourcePreview(QDialog):
 
     def _update_controls(self) -> None:
         busy = self._fitting or self._saving
-        self._decks.setEnabled(not busy)
         self._presets.setEnabled(not busy)
-        self._descendants.setEnabled(not busy)
+        any_visible = any(not item.isHidden() for item in self._preset_items())
+        self._select_all.setEnabled(not busy and any_visible)
+        self._no_matches.setVisible(not any_visible)
         self._fit_button.setEnabled(not busy and bool(self._scope))
         self._cancel_button.setVisible(self._fitting)
         self._cancel_button.setEnabled(not self._fit_cancelled)
@@ -276,12 +300,12 @@ class SourcePreview(QDialog):
         self._fit_cancelled = False
         self._status.setText("Fitting FSRS parameters…")
         self._update_controls()
-        selection = self._selection()
+        preset_ids = self._checked_presets()
         scope = self._scope
 
         def run(active_col: Collection | None) -> SourceFit:
             if not self._fit_cancelled and active_col is col and self._col is col and col.db is not None:
-                return fit_sources(col, selection, scope)
+                return fit_sources(col, preset_ids, scope)
             raise RuntimeError("The fit was cancelled or the collection is unavailable.")
 
         QueryOp(parent=self, op=run, success=self._show_fit).failure(

@@ -22,8 +22,9 @@ from aqt.operations.collection import redo, undo
 from aqt.operations.deck import remove_decks, rename_deck, update_deck_configs
 from aqt.profiles import ProfileManager
 from aqt.qt import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QItemSelectionModel, QLabel, QLineEdit,
-    QListWidget, QMenuBar, QPalette, QPlainTextEdit, QPushButton, QTableWidget, QTimer, QTreeWidget, Qt,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QItemSelectionModel,
+    QLabel, QLineEdit, QListWidget, QMenuBar, QPalette, QPlainTextEdit, QPushButton, QTableWidget,
+    QTimer, QTreeWidget, Qt,
 )
 from PyQt6.QtTest import QTest
 
@@ -113,15 +114,30 @@ class DesktopCheck:
 
     def window_controls(self):
         self.open_inventory()
-        flags = self.dialog.windowFlags()
-        assert flags & Qt.WindowType.WindowMinimizeButtonHint
-        assert flags & Qt.WindowType.WindowMaximizeButtonHint
-        assert flags & Qt.WindowType.WindowCloseButtonHint
-        assert not self.dialog.isModal()
+        self.check_window_transitions(self.dialog)
         initial = self.dialog.size()
         self.dialog.resize(initial.width() + 50, initial.height() + 40)
         assert self.dialog.size() != initial
         self.dialog.close()
+
+    @staticmethod
+    def check_window_transitions(window, assert_preserved=lambda: None):
+        flags = window.windowFlags()
+        assert flags & Qt.WindowType.WindowMinimizeButtonHint
+        assert flags & Qt.WindowType.WindowMaximizeButtonHint
+        assert flags & Qt.WindowType.WindowCloseButtonHint
+        assert not window.isModal()
+        window.showMinimized()
+        wait_until(window.isMinimized, "window to minimize")
+        assert_preserved()
+        window.showNormal()
+        wait_until(lambda: not window.isMinimized(), "window to restore after minimize")
+        window.showMaximized()
+        wait_until(window.isMaximized, "window to maximize")
+        assert_preserved()
+        window.showNormal()
+        wait_until(lambda: not window.isMaximized(), "window to restore after maximize")
+        assert_preserved()
 
     def review_limits(self):
         self.open_inventory(layout="flat")
@@ -703,12 +719,20 @@ class DesktopCheck:
         before_configs = {config["id"]: config for config in col.decks.all_config()}
         self.open_inventory(count=len(before_configs))
         picker = self.open_source_picker()
-        decks = rows(picker, "Source decks")
+        assert {view.accessibleName() for view in picker.findChildren(QListWidget)} == {
+            "Source presets", "Contributing decks",
+        }
+        assert not picker.findChildren(QCheckBox)
         presets = rows(picker, "Source presets")
         contributions = rows(picker, "Contributing decks")
-        descendants = picker.findChild(QCheckBox)
-        assert not descendants.isChecked()
-        assert "Filtered" not in by_name(decks)
+        assert contributions.selectionMode() == QAbstractItemView.SelectionMode.NoSelection
+        search = next(edit for edit in picker.findChildren(QLineEdit)
+                      if edit.accessibleName() == "Search presets")
+        select_all = next(button for button in picker.findChildren(QPushButton)
+                          if button.text() == "Select all")
+
+        def visible_presets():
+            return [name for name, item in by_name(presets).items() if not item.isHidden()]
         empty = next(
             label for label in picker.findChildren(QLabel)
             if label.text() == "No contributing decks."
@@ -717,6 +741,7 @@ class DesktopCheck:
 
         check(presets, "Unassigned")
         assert empty.isVisible() and contributions.count() == 0
+        check(presets, "Unassigned", False)
         for label, path in (
             ("Shared Classes — Art", "Art"),
             (f"Shared Classes — Math (ID {math})", "Math"),
@@ -732,47 +757,71 @@ class DesktopCheck:
             assert empty.isVisible() and contributions.count() == 0
             check(presets, label, False)
 
-        check(decks, "Languages")
-        assert list(by_name(contributions)) == ["Languages"]
-        assert not empty.isVisible()
-        descendants.click()
-        branches = ["Languages", "Languages::French", "Languages::French::Vocabulary"]
-        assert list(by_name(contributions)) == branches
-        check(decks, "Languages", False)
-
+        search.setText("aRt")
+        assert visible_presets() == [], "Search should ignore generated deck context"
+        search.setText("sHaReD cLaSsEs")
+        assert visible_presets() == [
+            "Shared Classes — Art",
+            f"Shared Classes — Math (ID {math})",
+            f"Shared Classes — Math (ID {literal_name})",
+        ]
+        search.clear()
         check(presets, "Default")
         assert list(by_name(contributions)) == ["Languages", extra_path]
-        check(decks, "Languages")
-        check(decks, "Languages::French::Vocabulary")
-        check(presets, "Language Review")
-        assert contributions.count() == len(branches) + 1
-        assert list(by_name(contributions)) == [*branches, extra_path]
-        descendants.click()
-        assert list(by_name(contributions)) == [*branches, extra_path]
-        check(presets, "Language Review", False)
-        assert list(by_name(contributions)) == [branches[0], branches[2], extra_path]
+        for item in by_name(contributions).values():
+            assert not item.flags() & (Qt.ItemFlag.ItemIsEditable | Qt.ItemFlag.ItemIsUserCheckable)
+        search.setText("  rEvIeW  ")
+        assert visible_presets() == ["Language Review", "Travel Review"]
+        select_all.click()
+        all_contributions = [
+            "Languages", "Languages::French", "Languages::French::Vocabulary",
+            "Trips", "Trips::Phrases", extra_path,
+        ]
+        assert list(by_name(contributions)) == all_contributions
+        search.setText("no matching preset")
+        assert visible_presets() == [] and not select_all.isEnabled()
+        assert list(by_name(contributions)) == all_contributions
+        search.clear()
+        actual_checks = {
+            name for name, item in by_name(presets).items()
+            if item.checkState() == Qt.CheckState.Checked
+        }
+        assert actual_checks == {"Default", "Language Review", "Travel Review"}
+        self.check_window_transitions(
+            picker, lambda: self.assert_source_paths(contributions, all_contributions),
+        )
+        picker.showMaximized()
+        assert self.open_source_picker() is picker and picker.isMaximized()
+        picker.showMinimized()
+        wait_until(picker.isMinimized, "picker to minimize before reopening")
+        assert self.open_source_picker() is picker
+        wait_until(lambda: not picker.isMinimized(), "Tools to restore the existing picker")
+        picker.showNormal()
 
         assert {deck["id"]: deck for deck in col.decks.all()} == before_decks
         assert {config["id"]: config for config in col.decks.all_config()} == before_configs
 
-        check(decks, extra_path)
+        check(presets, "Language Review", False)
+        check(presets, "Travel Review", False)
+        search.setText("Review")
         renamed = "Trips::Review Vocabulary"
         rename_deck(parent=self.mw, deck_id=extra, new_name=renamed).run_in_background()
-        wait_until(lambda: renamed in by_name(decks), "renamed source in the open picker")
-        assert by_name(decks)[renamed].checkState() == Qt.CheckState.Checked
-        assert renamed in by_name(contributions)
+        wait_until(lambda: renamed in by_name(contributions), "renamed source in the open picker")
+        assert by_name(presets)["Default"].isHidden()
+        assert by_name(presets)["Default"].checkState() == Qt.CheckState.Checked
+        assert visible_presets() == ["Language Review", "Travel Review"]
         remove_decks(parent=self.mw, deck_ids=[extra], deck_name=renamed).run_in_background()
-        wait_until(lambda: renamed not in by_name(decks), "deleted source removed from picker")
-        assert list(by_name(contributions)) == [branches[0], branches[2]]
+        wait_until(lambda: renamed not in by_name(contributions), "deleted source removed from picker")
+        assert list(by_name(contributions)) == ["Languages"]
 
-        for view in (decks, presets):
-            for item in by_name(view).values():
-                item.setCheckState(Qt.CheckState.Unchecked)
+        search.clear()
+        check(presets, "Default", False)
+        previous_count = presets.count()
         nested_name = f"Shared Classes — Math (ID {math})"
         nested = col.decks.add_config_returning_id(nested_name)
         add_deck(col, "Geometry", nested)
         gui_hooks.operation_did_execute(OpChanges(deck=True, deck_config=True), None)
-        wait_until(lambda: "Geometry" in by_name(decks), "new source in the open picker")
+        wait_until(lambda: presets.count() == previous_count + 1, "new preset in the open picker")
         assert len(by_name(presets)) == presets.count(), "Generated ID labels must stay distinct"
         for label, path in (
             (f"Shared Classes — Math (ID {math})", "Math"),
@@ -789,13 +838,20 @@ class DesktopCheck:
 
         self.open_inventory(count=1)
         picker = self.open_source_picker()
-        assert list(by_name(rows(picker, "Source decks"))) == ["Other Profile Deck"]
         assert list(by_name(rows(picker, "Source presets"))) == ["Default"]
         assert rows(picker, "Contributing decks").count() == 0
-        picker.close()
+        check(rows(picker, "Source presets"), "Default")
+        assert list(by_name(rows(picker, "Contributing decks"))) == ["Other Profile Deck"]
+        finished = []
+        picker.finished.connect(finished.append)
         self.dialog.close()
+        assert finished
 
         self.switch_profile("Inventory Test")
+
+    @staticmethod
+    def assert_source_paths(view, paths):
+        assert [view.item(index).text() for index in range(view.count())] == paths
 
     def source_fit(self):
         from anki_deck_preset_manager import source_fit, source_preview
@@ -804,7 +860,8 @@ class DesktopCheck:
         self.mw.pm.create(profile)
         self.switch_profile(profile)
         col = self.mw.col
-        biology = add_deck(col, "Biology", DEFAULT_DECK_CONF_ID)
+        biology_preset = col.decks.add_config_returning_id("Biology source")
+        biology = add_deck(col, "Biology", biology_preset)
         chemistry_preset = col.decks.add_config_returning_id("Chemistry source")
         chemistry = add_deck(col, "Chemistry", chemistry_preset)
         biology_child = add_deck(col, "Biology::Spring", DEFAULT_DECK_CONF_ID)
@@ -831,7 +888,11 @@ class DesktopCheck:
         fit = buttons["Fit FSRS"]
         cancel = buttons["Cancel Fit"]
         save = buttons["Save Preset"]
-        name = picker.findChild(QLineEdit)
+        name = next(edit for edit in picker.findChildren(QLineEdit)
+                    if edit.accessibleName() == "Preset name")
+        search = next(edit for edit in picker.findChildren(QLineEdit)
+                      if edit.accessibleName() == "Search presets")
+        select_all = buttons["Select all"]
         params = picker.findChild(QPlainTextEdit)
         targets = next(
             (combo for combo in picker.findChildren(QComboBox) if combo.accessibleName() == "Target deck"),
@@ -839,20 +900,14 @@ class DesktopCheck:
         )
         assert targets is not None, "A fitted preset needs an optional target deck picker"
         assert not fit.isEnabled() and not save.isVisible()
-        deck_list = next(
-            view for view in picker.findChildren(QListWidget) if view.accessibleName() == "Source decks"
-        )
-        for row in range(deck_list.count()):
-            item = deck_list.item(row)
-            if item.text() == "Biology":
-                item.setCheckState(Qt.CheckState.Checked)
         presets = next(
             view for view in picker.findChildren(QListWidget)
             if view.accessibleName() == "Source presets"
         )
-        next(presets.item(row) for row in range(presets.count())
-             if presets.item(row).text() == "Chemistry source").setCheckState(Qt.CheckState.Checked)
+        search.setText("sOuRcE")
+        select_all.click()
         assert fit.isEnabled()
+        search.clear()
         scope = next(
             view for view in picker.findChildren(QListWidget)
             if view.accessibleName() == "Contributing decks"
@@ -889,10 +944,35 @@ class DesktopCheck:
             "Leave unassigned", "Biology::Spring", "Chemistry::Spring", "Default",
         ]
         name.setText("Name retained while choosing")
-        for label in ("Biology::Spring", "Chemistry::Spring", "Leave unassigned"):
+        for label in ("Biology::Spring", "Chemistry::Spring"):
             targets.setCurrentText(label)
             assert targets.currentText() == label
             assert params.toPlainText() == weights_text and name.text() == "Name retained while choosing"
+
+        def check_fit_preserved():
+            self.assert_source_paths(scope, ["Biology", "Chemistry"])
+            assert params.toPlainText() == weights_text
+            assert name.text() == "Name retained while choosing"
+            assert targets.currentText() == "Chemistry::Spring"
+            assert save.isEnabled()
+
+        search.setText("cHeMiStRy")
+        select_all.click()
+        check_fit_preserved()
+        search.setText("not a preset")
+        assert not select_all.isEnabled()
+        check_fit_preserved()
+        self.check_window_transitions(picker, check_fit_preserved)
+        assert params.isVisible()
+
+        search.setText("Default")
+        select_all.click()
+        assert not params.isVisible() and not save.isEnabled()
+        search.clear()
+        next(presets.item(row) for row in range(presets.count())
+             if presets.item(row).text() == "Default").setCheckState(Qt.CheckState.Unchecked)
+        fit.click()
+        wait_until(params.isVisible, "fit after restoring source checks")
         name.setText("Default")
         save.click()
         wait_until(save.isEnabled, "rejected duplicate name to allow editing")
@@ -959,16 +1039,17 @@ class DesktopCheck:
         col = self.mw.col
         assert preset_ids() == before | {new_id, assigned_id}
 
-        small = add_deck(col, "Small class", DEFAULT_DECK_CONF_ID)
+        small_preset = col.decks.add_config_returning_id("Small source")
+        small = add_deck(col, "Small class", small_preset)
         add_deck(col, "Leave unassigned", DEFAULT_DECK_CONF_ID)
         add_review_history(col, small, long_interval_recall=0.20, cards=1, reviews=2)
-        self.open_inventory(count=len(before) + 2)
+        self.open_inventory(count=len(before) + 3)
         picker = self.open_source_picker()
-        deck_list = next(
-            view for view in picker.findChildren(QListWidget) if view.accessibleName() == "Source decks"
+        presets = next(
+            view for view in picker.findChildren(QListWidget) if view.accessibleName() == "Source presets"
         )
-        next(deck_list.item(row) for row in range(deck_list.count())
-             if deck_list.item(row).text() == "Small class").setCheckState(Qt.CheckState.Checked)
+        next(presets.item(row) for row in range(presets.count())
+             if presets.item(row).text() == "Small source").setCheckState(Qt.CheckState.Checked)
         next(button for button in picker.findChildren(QPushButton)
              if button.text() == "Fit FSRS").click()
         wait_until(
@@ -976,7 +1057,7 @@ class DesktopCheck:
                         for label in picker.findChildren(QLabel)),
             "the retained-default disclosure",
         )
-        assert preset_ids() == before | {new_id, assigned_id}
+        assert preset_ids() == before | {new_id, assigned_id, small_preset}
         targets = next(
             combo for combo in picker.findChildren(QComboBox) if combo.accessibleName() == "Target deck"
         )

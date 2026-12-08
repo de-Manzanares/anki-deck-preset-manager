@@ -16,22 +16,10 @@ from .inventory import SourceDeck, source_decks_for
 DeckScope = tuple[tuple[DeckId, str], ...]
 
 
-@dataclass(frozen=True)
-class SourceSelection:
-    deck_ids: frozenset[DeckId]
-    preset_ids: frozenset[DeckConfigId]
-    include_descendants: bool = False
-
-    def scope(self, decks: tuple[SourceDeck, ...]) -> DeckScope:
-        prefixes = ()
-        if self.include_descendants:
-            prefixes = tuple(f"{deck.path}::" for deck in decks if deck.id in self.deck_ids)
-        return tuple(
-            (deck.id, deck.path)
-            for deck in decks
-            if deck.id in self.deck_ids or deck.preset_id in self.preset_ids
-            or deck.path.startswith(prefixes)
-        )
+def source_scope(
+    decks: tuple[SourceDeck, ...], preset_ids: frozenset[DeckConfigId],
+) -> DeckScope:
+    return tuple((deck.id, deck.path) for deck in decks if deck.preset_id in preset_ids)
 
 
 class StaleSourceScope(ValueError):
@@ -51,17 +39,17 @@ def available_targets(decks: tuple[SourceDeck, ...], scope: DeckScope) -> tuple[
 
 
 def _check_scope(
-    decks: tuple[SourceDeck, ...], selection: SourceSelection, scope: DeckScope,
+    decks: tuple[SourceDeck, ...], preset_ids: frozenset[DeckConfigId], scope: DeckScope,
 ) -> None:
     if not scope:
         raise ValueError("Choose at least one contributing deck.")
-    if selection.scope(decks) != scope:
+    if source_scope(decks, preset_ids) != scope:
         raise StaleSourceScope("The source decks changed. Review the current scope and fit it again.")
 
 
 @dataclass(frozen=True)
 class SourceFit:
-    selection: SourceSelection
+    preset_ids: frozenset[DeckConfigId]
     scope: DeckScope
     defaults: DeckConfig.Config
     parameters: tuple[float, ...]
@@ -71,8 +59,10 @@ class SourceFit:
         return self.parameters == tuple(self.defaults.fsrs_params_6)
 
 
-def fit_sources(col: Collection, selection: SourceSelection, scope: DeckScope) -> SourceFit:
-    _check_scope(source_decks_for(col.decks.all()), selection, scope)
+def fit_sources(
+    col: Collection, preset_ids: frozenset[DeckConfigId], scope: DeckScope,
+) -> SourceFit:
+    _check_scope(source_decks_for(col.decks.all()), preset_ids, scope)
     defaults = col.decks.get_deck_configs_for_update(scope[0][0]).defaults.config
     cutoff = defaults.ignore_revlogs_before_date
     cutoff_ms = int(
@@ -96,7 +86,7 @@ def fit_sources(col: Collection, selection: SourceSelection, scope: DeckScope) -
         or any(not isfinite(parameter) for parameter in parameters)
     ):
         raise ValueError("Anki did not return usable FSRS parameters.")
-    return SourceFit(selection, scope, defaults, parameters)
+    return SourceFit(preset_ids, scope, defaults, parameters)
 
 
 def _check_save_safety(
@@ -132,7 +122,7 @@ def save_source_fit(
         raise ValueError("Enter a nonempty preset name without control characters.")
     decks = col.decks.all()
     ordinary = source_decks_for(decks)
-    _check_scope(ordinary, draft.selection, draft.scope)
+    _check_scope(ordinary, draft.preset_ids, draft.scope)
     if target is not None and target not in available_targets(ordinary, draft.scope):
         raise StaleTargetDeck(TARGET_CHANGED)
     options = col.decks.get_deck_configs_for_update(target.id if target else draft.scope[0][0])

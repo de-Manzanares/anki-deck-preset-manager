@@ -653,7 +653,6 @@ class PresetDialog(QDialog):
         ready = (
             not self._loading and not self._removing and not self._renaming
             and self._removal_preview is None and self._rename_preview is None
-            and self._source_preview is None
         )
         self._preview_sources.setEnabled(ready and self._inventory is not None)
         self._remove_unused.setEnabled(ready and bool(self._unused_presets))
@@ -665,13 +664,20 @@ class PresetDialog(QDialog):
         col = self._col
         if col is None or self._mw.col is not col or not self._preview_sources.isEnabled():
             return
+        if self._source_preview is not None:
+            preview = self._source_preview
+            if preview.isMinimized():
+                preview.setWindowState(preview.windowState() & ~Qt.WindowState.WindowMinimized)
+            preview.raise_()
+            preview.activateWindow()
+            return
         if self._inventory is None:
             return
         preview = SourcePreview(self, self._inventory, self._mw, col, self.request_refresh)
         self._source_preview = preview
         preview.finished.connect(self._close_source_preview)
         self._update_tool_actions()
-        preview.open()
+        preview.show()
 
     def _close_source_preview(self) -> None:
         self._source_preview = None

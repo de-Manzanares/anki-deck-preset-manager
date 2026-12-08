@@ -11,7 +11,7 @@ from anki.decks import DEFAULT_DECK_CONF_ID
 from anki.errors import Interrupted
 
 from anki_deck_preset_manager.inventory import SourceDeck, read_inventory
-from anki_deck_preset_manager.source_fit import SourceSelection, fit_sources, save_source_fit
+from anki_deck_preset_manager.source_fit import fit_sources, save_source_fit, source_scope
 from tests.fixtures import add_deck
 from tests.fsrs_fixture import add_review_history, fit_fsrs
 
@@ -27,7 +27,8 @@ class SourceFitTest(unittest.TestCase):
         source_preset = col.decks.add_config("Chemistry source")
         source_preset["fsrsParams5"] = [1.0] * 19
         col.decks.update_config(source_preset)
-        biology = add_deck(col, "Biology", DEFAULT_DECK_CONF_ID)
+        biology_preset = col.decks.add_config_returning_id("Biology source")
+        biology = add_deck(col, "Biology", biology_preset)
         child = add_deck(col, "Biology::Excluded", DEFAULT_DECK_CONF_ID)
         chemistry = add_deck(col, "Chemistry", source_preset["id"])
         add_review_history(col, biology, long_interval_recall=0.30)
@@ -57,7 +58,7 @@ class SourceFitTest(unittest.TestCase):
         }.items():
             col.set_config(key, value)
 
-        selection = SourceSelection(frozenset({biology, chemistry}), frozenset({source_preset["id"]}))
+        selection = frozenset({biology_preset, source_preset["id"]})
         shown = self.scope(selection)
         self.assertEqual(shown, ((biology, "Biology"), (chemistry, "Chemistry")))
         defaults = col.decks.get_deck_configs_for_update(biology).defaults.config
@@ -161,7 +162,8 @@ class SourceFitTest(unittest.TestCase):
             save_source_fit(self.col, draft, "Failed save")
         self.assertEqual(self.preset_ids(), before)
 
-        add_deck(self.col, "Small class::New child", DEFAULT_DECK_CONF_ID)
+        preset_id, = selection
+        add_deck(self.col, "Small class::New child", preset_id)
         with patch.object(self.col._backend, "compute_fsrs_params") as native:
             with self.assertRaisesRegex(ValueError, "source decks changed"):
                 fit_sources(self.col, selection, shown)
@@ -169,7 +171,7 @@ class SourceFitTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "source decks changed"):
             save_source_fit(self.col, draft, "Stale")
         self.assertEqual(self.preset_ids(), before)
-        self.assertEqual(self.col.decks.get_legacy(deck)["conf"], DEFAULT_DECK_CONF_ID)
+        self.assertEqual(self.col.decks.get_legacy(deck)["conf"], preset_id)
 
     def test_save_rechecks_selected_preset_membership_and_refuses_to_repair_assignments(self):
         col = self.col
@@ -177,7 +179,7 @@ class SourceFitTest(unittest.TestCase):
         other = add_deck(col, "Other", DEFAULT_DECK_CONF_ID)
         preset_id = col.decks.add_config_returning_id("Own group")
         col.decks.set_config_id_for_deck_dict(col.decks.get_legacy(deck), preset_id)
-        selection = SourceSelection(frozenset(), frozenset({preset_id}))
+        selection = frozenset({preset_id})
         draft = fit_sources(col, selection, self.scope(selection))
         before = self.preset_ids()
 
@@ -202,6 +204,7 @@ class SourceFitTest(unittest.TestCase):
         today = col.sched.today
         self.assertGreater(today, 1)
         source, selection, shown = self.small_source()
+        source_preset, = selection
         draft = fit_sources(col, selection, shown)
         col.set_config("fsrs", True)
 
@@ -253,7 +256,7 @@ class SourceFitTest(unittest.TestCase):
         self.assertEqual({key: after[0][key] for key in before[0]}, before[0])
         self.assertEqual(
             {deck["id"]: deck["conf"] for deck in col.decks.all() if deck["id"] in {source, child, unrelated}},
-            {source: DEFAULT_DECK_CONF_ID, child: old["id"], unrelated: old["id"]},
+            {source: source_preset, child: old["id"], unrelated: old["id"]},
         )
 
         before_normal.config_id = preset_id
@@ -311,7 +314,8 @@ class SourceFitTest(unittest.TestCase):
 
         added = add_deck(col, "Another target", DEFAULT_DECK_CONF_ID)
         added_target = self.target(added)
-        col.decks.rename(added, "Small class::Another target")
+        preset_id, = selection
+        col.decks.set_config_id_for_deck_dict(col.decks.get_legacy(added), preset_id)
         with self.assertRaisesRegex(ValueError, "source decks changed"):
             save_source_fit(col, draft, "Target became a source", target=added_target)
         self.assertEqual(self.preset_ids(), before)
@@ -320,13 +324,14 @@ class SourceFitTest(unittest.TestCase):
         return next(deck for deck in read_inventory(self.col).source_decks if deck.id == deck_id)
 
     def small_source(self):
-        deck = add_deck(self.col, "Small class", DEFAULT_DECK_CONF_ID)
+        preset = self.col.decks.add_config_returning_id("Small source")
+        deck = add_deck(self.col, "Small class", preset)
         add_review_history(self.col, deck, long_interval_recall=0.20, cards=1, reviews=2)
-        selection = SourceSelection(frozenset({deck}), frozenset(), include_descendants=True)
+        selection = frozenset({preset})
         return deck, selection, self.scope(selection)
 
     def scope(self, selection):
-        return selection.scope(read_inventory(self.col).source_decks)
+        return source_scope(read_inventory(self.col).source_decks, selection)
 
     def preset_ids(self):
         return {config["id"] for config in self.col.decks.all_config()}

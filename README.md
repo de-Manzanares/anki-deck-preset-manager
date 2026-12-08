@@ -50,13 +50,14 @@ and restart. Open a profile and choose **Tools → Deck Preset Manager**.
 
 ## Preview preset sources
 
-In the manager, choose **Tools → Preview Preset Sources…**. Check any
-ordinary decks, presets, or both. A selected deck contributes only itself
-unless you check **Include subdecks of selected decks**. A selected preset
-contributes every ordinary deck directly assigned to it.
+In the manager, choose **Tools → Preview Preset Sources…** and check the
+presets you want to use. **Search** filters by preset name and ignores case.
+**Select all** checks the visible results. Searching keeps your existing
+checks, including those hidden by the filter.
 
-**Contributing decks** lists each included deck once, by full path. Filtered
-decks are excluded as sources.
+**Contributing decks** lists the full paths of the ordinary decks directly
+assigned to the checked presets. Filtered decks and decks assigned to other
+presets are excluded.
 
 Click **Fit FSRS** to have Anki fit its default FSRS settings using eligible
 reviews from the contributing decks. Review the resulting parameters alongside
