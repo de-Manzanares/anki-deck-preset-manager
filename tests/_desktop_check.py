@@ -681,9 +681,22 @@ class DesktopCheck:
             state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
             by_name(view)[name].setCheckState(state)
 
+        profile = "Source Picker Test"
+        self.mw.pm.create(profile)
+        self.switch_profile(profile)
         col = self.mw.col
+        add_example(col)
+
         extra_path = "Trips::Vocabulary"
         extra = add_deck(col, extra_path, DEFAULT_DECK_CONF_ID)
+        art = col.decks.add_config_returning_id("Shared Classes")
+        math = col.decks.add_config_returning_id("Shared Classes")
+        literal_name = col.decks.add_config_returning_id("Shared Classes — Math")
+        for path, preset in (("Art", art), ("Math", math), ("Science", literal_name)):
+            add_deck(col, path, preset)
+        unused_duplicates = [
+            col.decks.add_config_returning_id("Unused Classes") for _ in range(2)
+        ]
         before_decks = {deck["id"]: deck for deck in col.decks.all()}
         before_configs = {config["id"]: config for config in col.decks.all_config()}
         self.open_inventory(count=len(before_configs))
@@ -702,6 +715,21 @@ class DesktopCheck:
 
         check(presets, "Unassigned")
         assert empty.isVisible() and contributions.count() == 0
+        for label, path in (
+            ("Shared Classes — Art", "Art"),
+            (f"Shared Classes — Math (ID {math})", "Math"),
+            (f"Shared Classes — Math (ID {literal_name})", "Science"),
+        ):
+            assert label in by_name(presets), "Same-named presets need visible deck context"
+            check(presets, label)
+            assert list(by_name(contributions)) == [path]
+            check(presets, label, False)
+        for preset_id in unused_duplicates:
+            label = f"Unused Classes — No assigned decks (ID {preset_id})"
+            check(presets, label)
+            assert empty.isVisible() and contributions.count() == 0
+            check(presets, label, False)
+
         check(decks, "Languages")
         assert list(by_name(contributions)) == ["Languages"]
         assert not empty.isVisible()

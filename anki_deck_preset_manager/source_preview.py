@@ -1,5 +1,6 @@
 """Read-only picker for the ordinary decks that contribute to a source selection."""
 
+from collections import Counter
 from collections.abc import Iterable
 
 from aqt.qt import (
@@ -7,11 +8,33 @@ from aqt.qt import (
     QListWidgetItem, QSignalBlocker, Qt, QVBoxLayout,
 )
 
-from .inventory import Inventory
+from .inventory import Inventory, Preset
 
 
 SOURCE_PREVIEW_TITLE = "Preview Preset Sources"
 SOURCE_ID = Qt.ItemDataRole.UserRole
+
+
+def _preset_choices(presets: tuple[Preset, ...]) -> list[tuple[int, str]]:
+    name_counts = Counter(preset.name.casefold() for preset in presets)
+    choices = []
+    for preset in sorted(presets, key=lambda preset: (preset.name.casefold(), preset.id)):
+        label = preset.name
+        if name_counts[label.casefold()] > 1:
+            if preset.decks:
+                label += f" — {preset.decks[0].path}"
+                if len(preset.decks) > 1:
+                    label += f" (+{len(preset.decks) - 1} more)"
+            else:
+                label += f" — No assigned decks (ID {preset.id})"
+        choices.append((preset.id, label))
+
+    # A preset's actual name can match another row's generated label.
+    label_counts = Counter(label.casefold() for _, label in choices)
+    return [
+        (preset_id, f"{label} (ID {preset_id})" if label_counts[label.casefold()] > 1 else label)
+        for preset_id, label in choices
+    ]
 
 
 class SourcePreview(QDialog):
@@ -61,8 +84,7 @@ class SourcePreview(QDialog):
     def set_inventory(self, inventory: Inventory) -> None:
         self._inventory = inventory
         self._fill(self._decks, ((deck.id, deck.path) for deck in inventory.source_decks))
-        presets = sorted(inventory.presets, key=lambda preset: (preset.name.casefold(), preset.id))
-        self._fill(self._presets, ((preset.id, preset.name) for preset in presets))
+        self._fill(self._presets, _preset_choices(inventory.presets))
         self._update_contributions()
 
     @staticmethod
