@@ -292,6 +292,10 @@ class DesktopCheck:
         preset_rate = col.decks.get_config(preset_id)["new"]["perDay"]
         peer_name = "Languages::French::Vocabulary"
         peer = col.decks.get_legacy(col.decks.id_for_name(peer_name))
+        shared_paths = {
+            deck["name"] for deck in col.decks.all() if not deck["dyn"] and deck["conf"] == preset_id
+        }
+        assert {path, peer_name} <= shared_paths
         # Isolate the persistent limit in the chart by expiring the fixture's Today-only rate.
         col.decks.update_dict({**original_deck, "newLimitToday": None})
         cards = []
@@ -316,7 +320,10 @@ class DesktopCheck:
 
         def open_flat():
             wait_until(self.options_button().isEnabled, "the updated inventory before opening the rate editor")
-            click_cell(self.details, self.details.visualItemRect(self.details.item(0, 1)).center())
+            row = text_rows(self.details).index(path)
+            item = self.details.item(row, 1)
+            self.details.scrollToItem(item)
+            click_cell(self.details, self.details.visualItemRect(item).center())
             return wait_until(editor, "the inline Flat editor")
 
         def apply(field, value):
@@ -335,7 +342,8 @@ class DesktopCheck:
         assert field.text() == str(preset_rate)
         affected = self.forecast_control(self.dialog, QListWidget, "Decks using this preset")
         assert affected.isVisible()
-        assert [affected.item(index).text() for index in range(affected.count())] == [path, peer_name]
+        shown_paths = [affected.item(index).text() for index in range(affected.count())]
+        assert shown_paths == sorted(shared_paths, key=str.casefold), shown_paths
         apply(field, "")
         assert editor() is field
         scope.setCurrentText("Today only")
@@ -415,7 +423,10 @@ class DesktopCheck:
         settings.findChild(QComboBox).setCurrentText("Nested")
         settings.close()
         tree = self.dialog.findChild(QTreeWidget)
-        context = tree.topLevelItem(0)
+        context = next(
+            tree.topLevelItem(index) for index in range(tree.topLevelItemCount())
+            if tree.topLevelItem(index).text(0) == "Languages"
+        )
 
         def click_tree_rate(item):
             point = tree.visualItemRect(item).center()
@@ -425,7 +436,10 @@ class DesktopCheck:
         click_tree_rate(context)
         assert not editor()
         tree.expandAll()
-        click_tree_rate(context.child(0))
+        french = next(context.child(index) for index in range(context.childCount())
+                      if context.child(index).text(0) == "French")
+        tree.scrollToItem(french)
+        click_tree_rate(french)
         apply(wait_until(editor, "the inline Nested editor"), "")
         wait_until(
             lambda: col.decks.get_legacy(did)["newLimit"] is None and not editor()
