@@ -92,3 +92,115 @@ confirmed change into a single undo step where Anki supports it.
   their deck assignments. Explore using Anki's custom optimization search
   for the combined scope. Leave the policy for subsequent manual or
   scheduled reoptimization open. [Anki manual on FSRS parameters](https://docs.ankiweb.net/manual/deck-options#fsrs-parameters)
+
+## New-card workload forecast
+
+Show how introducing new cards changes the projected workload over a
+user-selected number of Anki study days. Start from a read-only snapshot of
+the active collection's due dates, review history, deck and preset assignments,
+and unseen cards. Keep all simulated answers and due-date changes in memory.
+
+### Build the forecast
+
+1. For each preset, pool the history of cards in all decks using that preset
+   at the start of the run. For each card, count real graded answers that
+   affect scheduling in chronological order, including each same-day answer.
+   Exclude manual rescheduling and practice that leaves scheduling unchanged.
+   For each completed answer count, turn the recorded next intervals into an
+   empirical probability distribution by dividing the frequency of each
+   interval by the number of observations at that count. Preserve sub-day
+   delays so the simulation can schedule same-day repeats. Freeze these
+   distributions for the whole run.
+   [Anki statistics](https://docs.ankiweb.net/manual/stats#today) ·
+   [Anki 26.09.5 review-log fields and helpers](https://github.com/ankitects/anki/blob/26.09.5/rslib/src/revlog/mod.rs#L32-L122)
+2. Seed previously studied cards with their actual due dates and completed
+   answer counts. Start each introduced card with zero completed answers and
+   simulate its first answer on its introduction day. Process due events in
+   order within the forecast. Each simulated answer increments that card's
+   count, draws a delay from its preset's distribution for the new count, and
+   schedules the next answer. Process a repeat that falls on the same study
+   day before advancing to the next day. Use only real answers to build the
+   distributions, even as simulated cards accumulate answers.
+
+### Controls and chart
+
+- **Introduce new cards.** Choose no decks, selected decks, or all decks.
+  Introduce unseen cards from the chosen decks at their daily new-card rates,
+  limited by each deck's remaining supply. Introduce each card only once.
+- **Show workload for.** Choose one deck or the whole collection. This
+  filters the displayed forecast independently of which decks introduce cards.
+  Both controls leave the preset history pools unchanged.
+- **Forecast length.** Choose how many study days to project.
+
+Use the projected workload with zero introductions as the base of each day's
+bar. Build that baseline by simulating forward from the current due dates.
+Stack colored tips for workload from the selected introductions and show
+first introductions and follow-ups separately in the day detail. Use the
+same simulated workload for previously studied cards in the base and the
+comparison so the tips isolate the added cohort.
+
+The proposed bar unit is distinct cards per study day. A new card counts once
+as an introduction on its first day, even if it takes several answers that
+day. On later days it can count once per day as a follow-up. Keep every
+answer event in the simulation and decide separately whether to show answer
+totals in the day detail.
+
+### Worked example
+
+French and Spanish share a preset. Its pooled first-answer history has two
+one-day intervals and one two-day interval, so the one-day draw has probability
+two thirds. Its second-answer history yields a three-day delay. The user
+introduces new cards from French and views the whole collection. One unseen
+French card gets its first answer on Monday and draws one day. Its second
+answer is due Tuesday and draws three days, placing its third answer on Friday.
+That card adds one introduction to Monday's bar and one follow-up to both
+Tuesday's and Friday's bars. The base on each day still includes the work
+projected from previously studied French and Spanish cards.
+
+### Implementation stages
+
+1. Read an active-collection snapshot and verify which review-log entries
+   represent graded answers that affect scheduling. Build per-preset interval
+   distributions and test their counts and probabilities with a small fixture.
+2. Build the forward simulation with controlled draws in tests. Verify the
+   zero-introduction baseline, same-day repeats, and daily introduction rates
+   when decks have more or fewer unseen cards than their rates allow.
+   Backtest daily counts over short horizons by forecasting from historical
+   cutoffs using only the real history available at each cutoff, then compare
+   the forecasts with the days that followed.
+3. Add independent scope and length controls, stacked bars, and per-day detail.
+   Verify the forecast in a disposable Anki Desktop profile, including that
+   the forecast leaves real due dates and review history intact.
+
+### Acceptance criteria
+
+- Two qualifying historical answers on the same study day contribute to two
+  successive answer counts. Two simulated answers on a card's introduction
+  day advance its count twice and the day's tip shows one introduced card.
+- A fixture with two one-day delays and one two-day delay at the same answer
+  count yields probabilities of two thirds and one third. Running simulated
+  answers leaves those probabilities unchanged.
+- With the example's draws, a Monday introduction produces follow-ups on
+  Tuesday and Friday. A forecast ending Thursday omits Friday.
+- With two decks sharing a preset, both sets of eligible history contribute
+  even when only one deck introduces cards or is shown. Selecting one deck
+  to introduce cards adds tips only for its cards, and switching the view
+  between one deck and the collection leaves the introductions unchanged.
+- With zero introductions, the chart shows only the simulated workload from
+  previously studied cards, including their projected later due dates.
+- A deck with two unseen cards and a daily rate of five introduces both on
+  its first forecast day and introduces none on later days. Its scheduled
+  follow-ups still appear.
+
+### Open decisions
+
+- Choose a fallback for sparse or missing answer counts and decide how to
+  handle incomplete histories, including cards imported with partial records
+  or moved between presets.
+- Decide whether a parent deck selection includes its descendants for each
+  scope and how to handle filtered decks and overlapping selections.
+- Decide how to apply native deck and preset limits, today's overrides,
+  parent limits, review caps, and overdue work. Verify the intended rules
+  against Anki when defining how much work the chart projects on each day.
+- Choose a default and maximum forecast length, and decide how to communicate
+  uncertainty when longer forecasts require many simulated answers.
