@@ -138,7 +138,7 @@
             [data-forecast-trend="baseline"] { stroke-dasharray: 5 4; }
             .forecast-trends [data-forecast-trend="total"] { stroke: #aa49a6; }
             .forecast-trend-baseline { color: CanvasText; }
-            .forecast-trend-total { color: #aa49a6; }
+            .forecast-trend-total .forecast-trend-swatch { color: #aa49a6; }
             .forecast-trend-swatch {
                 display: inline-block;
                 vertical-align: 0.2em;

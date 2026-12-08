@@ -132,19 +132,20 @@ The Desktop acceptance checks cover the following behavior.
    save a shared preset rate and set or clear overrides for one deck or
    multiple decks.
 
-3. **One- and three-month views.** Offer inline **1 month** (31 study days,
-   the default) and **3 months** (90 study days) radio choices. Both start today
-   according to Anki's study-day boundary. Hover over a bar or focus the chart
-   and use the arrow keys to inspect the date and load breakdown on the chart.
-   Use the native Future Due title for section lookup and set the visible
-   forecast heading independently.
+3. **Forecast horizons.** Offer inline **1 month**, **3 months**,
+   **6 months**, and **9 months** radio choices for 31, 90, 180, and 270
+   study days. Default to **1 month**. Each range starts today according
+   to Anki's study-day boundary. Show one bar per day at 1 and 3 months,
+   two-day average bars at 6 months, and five-day average bars at
+   9 months. Hover or use the arrow keys to inspect each bar's dates and
+   workload. Use Anki's Future Due title to locate the native section
+   and set the forecast heading independently.
 
-   Verify that the default shows study-day offsets 0–30 and switching to
-   **3 months** shows offsets 0–89. Confirm that the chart displays
-   **Predicted Daily Load** after the first render and after changing the
-   horizon. Check that the native axes, study-day labels, and bar details
-   agree at both horizons, including around rollover. Open ordinary Anki
-   Stats and verify that its Future Due heading is intact.
+   Verify the first and last dates at all four horizons, including
+   around rollover. Check that the average counts in grouped bars agree
+   with the left axis and detail. Confirm the **Predicted Daily Load**
+   heading after the first render and after changing the horizon. Open
+   ordinary Anki Stats and verify that its Future Due chart is intact.
 
 4. **Loading and chart readiness.** Show a visible loading indicator while
    the current request is pending, computing, or waiting for the native
@@ -161,16 +162,18 @@ The Desktop acceptance checks cover the following behavior.
    or clear its loading state. Exercise repeat data, computation failure,
    and render failure.
 
-5. **Average daily workload.** Show the projected daily card count alongside
-   the no-new-card baseline and their ratio. Average over all 31 or 90 study
-   days, including zero days. Use the same distinct card counts as the bars.
-   With a zero baseline, show the projected average and **No baseline for
-   comparison**. Show the summary once the current chart is ready.
+5. **Daily workload trends.** Draw ordinary least-squares lines for the
+   baseline and the total, including introductions and follow-ups. Fit the
+   original daily counts over the selected horizon, including zero days
+   and days shown in grouped bars. Use the left cards-per-day axis. Show
+   one labeled line when the fits coincide. Keep the native cumulative
+   plot and its right axis out of the forecast.
 
-   Verify the displayed comparison against both horizons, including sparse
-   counts and a zero baseline. Verify that the multiplier is computed before
-   rounding the averages. Hold the current chart acknowledgement and confirm
-   the previous summary remains hidden while loading and after a render error.
+   Verify sparse, coinciding, and zero-count fits. Check that the lines
+   follow the day's position on the horizontal axis, stay visible above
+   the tallest bar when the fit extends higher, and clip at zero. Hold the
+   current chart acknowledgement and confirm the previous fit stays hidden
+   while loading and after a render error.
 
 ### Planned follow-ups
 

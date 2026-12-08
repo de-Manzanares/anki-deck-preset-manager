@@ -1197,6 +1197,7 @@ class DesktopCheck:
                             total: binding.reduce((sum, datum) => sum + datum[1], 0),
                             x: Number(bar.getAttribute('x')),
                             width: Number(bar.getAttribute('width')),
+                            screenWidth: bar.getBoundingClientRect().width,
                             height: Number(bar.getAttribute('height')),
                             native: bar.getAttribute('fill'),
                             stops: gradient ? [...gradient.children].map(stop => [
@@ -1295,7 +1296,9 @@ class DesktopCheck:
         width = web.width()
         dialog.resize(dialog.width() + 100, dialog.height() + 100)
         wait_until(lambda: web.width() > width, "native forecast resized")
-        resized = native_days(90, resizing=True)
+        resized = native_days(
+            90, lambda bars: bars[0]["screenWidth"] > long["bars"][0]["screenWidth"] + .1, resizing=True,
+        )
         assert resized["legendVisible"] and resized["lastTickVisible"]
 
         for label, horizon, bucket_width, first_counts, last_counts, group_totals in (
@@ -1327,7 +1330,11 @@ class DesktopCheck:
         width = web.width()
         dialog.resize(dialog.width() - 80, dialog.height() - 25)
         wait_until(lambda: web.width() < width, "grouped forecast resized")
-        assert native_days(270, bucket_width=5, resizing=True)["legendVisible"]
+        resized_grouped = native_days(
+            270, lambda bars: bars[0]["screenWidth"] < grouped["bars"][0]["screenWidth"] - .1,
+            bucket_width=5, resizing=True,
+        )
+        assert resized_grouped["legendVisible"] and resized_grouped["lastTickVisible"]
 
         ranges["3 months"].click()
         rate.setValue(0)
