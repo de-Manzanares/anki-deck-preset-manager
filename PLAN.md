@@ -104,22 +104,27 @@ and separate tips for first introductions and later follow-ups.
 
 The Desktop acceptance checks cover the following behavior.
 
-1. **Whole collection and one introduction source.** Choose **None** or one
-   top-level ordinary deck. Its unseen cards and those of its ordinary
-   subdecks share a single pool. Take cards from the root and then its
-   descendants in path order. Each card uses its owning preset and the
-   effective desired retention of its deck.
+1. **Introduction sources.** Choose **None** or one top-level ordinary deck,
+   or check **All top-level decks**. Each root pools its own unseen cards
+   and those of its ordinary subdecks. Draw from the root and then its
+   descendants in path order. In all-deck mode the roots take turns in
+   source list order, continuing across study days and skipping exhausted
+   pools. Each card uses its owning preset and the effective desired
+   retention of its deck.
 
    Verify with a parent, child, deeper descendant, similarly named root,
    and filtered deck. Selecting the parent draws unseen stock from the
    parent and both descendants. Verify that an empty root still draws
    from its descendants and that cards from a subdeck with a different
    preset follow that preset's FSRS settings. Scheduled work from
-   unrelated ordinary decks still contributes to the baseline.
+   unrelated ordinary decks still contributes to the baseline. Check that
+   all-deck mode starts off and disables the picker while active. Unchecking
+   it restores the prior source, or **None** if that deck was removed.
 
 2. **Introductions per day.** The scenario uses a nonnegative whole-number
-   rate that starts at zero and applies once to the combined unseen-card pool.
-   With no source or a zero rate, the chart shows the no-new-card baseline.
+   rate that starts at zero and applies once across the selected source or
+   all the roots together. With no source selected and all-deck mode off, or
+   with a zero rate, the chart shows the no-new-card baseline.
    The rate stays in the dialog. The separate **Edit New-Card Rates…** manager
    action saves shared preset rates and single- or multiple-deck overrides.
 
@@ -165,15 +170,18 @@ The Desktop acceptance checks cover the following behavior.
 5. **Daily workload trends.** Draw ordinary least-squares lines for the
    baseline and the total, including introductions and follow-ups. Fit the
    original daily counts over the selected horizon, including zero days
-   and days shown in grouped bars. Use the left cards-per-day axis. Show
-   one labeled line when the fits coincide. Keep the native cumulative
-   plot and its right axis out of the forecast.
+   and days shown in grouped bars. Use the left cards-per-day axis. In the
+   legend, show each signed weekly slope to one decimal place in cards/day
+   per week. Show one line and slope when the fits coincide. Keep the native
+   cumulative plot and its right axis out of the forecast.
 
-   Verify sparse, coinciding, and zero-count fits. Check that the lines
-   follow the day's position on the horizontal axis, stay visible above
-   the tallest bar when the fit extends higher, and clip at zero. Hold the
-   current chart acknowledgement and confirm the previous fit stays hidden
-   while loading and after a render error.
+   Verify sparse, coinciding, and zero-count fits, and check that equal slopes
+   with distinct intercepts still have two labels. Check that the lines
+   follow the day's position on the horizontal axis, stay visible above the
+   tallest bar when the fit extends higher, and clip at zero. Verify that
+   slope values use the original fits when drawing clips a line or groups
+   the bars. Hold the current chart acknowledgement and confirm the previous
+   fit stays hidden while loading and after a render error.
 
 ### Planned follow-ups
 
