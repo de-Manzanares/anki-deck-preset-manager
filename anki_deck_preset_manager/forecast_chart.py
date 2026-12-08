@@ -12,6 +12,7 @@ from google.protobuf.message import Message
 
 
 TITLE = "Predicted Daily Load"
+RENDER_TIMEOUT_MS = 8000
 ChartDays = tuple[tuple[int, int, int], ...]
 
 
@@ -81,7 +82,7 @@ class ForecastChart(StatsWebView):
 
         self._generation += 1
         self._rendering = (request, days)
-        self._ready_timeout.start(8000)
+        self._ready_timeout.start(RENDER_TIMEOUT_MS)
         payload = {
             "generation": self._generation,
             "days": days,
@@ -97,6 +98,7 @@ class ForecastChart(StatsWebView):
         prefs = GraphPreferences(browser_links_supported=False, future_due_show_backlog=False)
         payload["nativeTitle"] = tr.statistics_future_due_title()
         payload["title"] = TITLE
+        payload["renderTimeoutMs"] = RENDER_TIMEOUT_MS
         payload["preferences"] = b64encode(prefs.SerializeToString()).decode("ascii")
         scripts = self.page().scripts()
         if self._script is not None:

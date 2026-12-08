@@ -1134,6 +1134,10 @@ class DesktopCheck:
                         .getBoundingClientRect().bottom <= window.innerHeight,
                     lastTickVisible: [...svg.querySelectorAll(".x-ticks .tick text")]
                         .every(label => label.getBoundingClientRect().bottom <= window.innerHeight),
+                    settled: ![svg, ...svg.querySelectorAll("*")].some(node => node.__transition),
+                    nativeRanges: [...svg.querySelectorAll("g.hover-columns rect")].map(hover => [
+                        hover.__data__[0].x0, hover.__data__[0].x1,
+                    ]),
                     ticks: [...svg.querySelectorAll('.y-ticks .tick text')].map(x => Number(x.textContent)),
                     bars: [...svg.querySelectorAll('g.bars rect[data-forecast-day]')].map(bar => {
                         const binding = bar.__data__;
@@ -1143,6 +1147,7 @@ class DesktopCheck:
                             range: [binding.x0, binding.x1],
                             total: binding.reduce((sum, datum) => sum + datum[1], 0),
                             width: Number(bar.getAttribute('width')),
+                            height: Number(bar.getAttribute('height')),
                             native: bar.getAttribute('fill'),
                             stops: gradient ? [...gradient.children].map(stop => [
                                 Number(stop.getAttribute('offset')),
@@ -1153,10 +1158,11 @@ class DesktopCheck:
                 };
             })()""")
 
-        def native_days(length, expected=None):
+        def native_days(length, expected=None, *, resizing=False):
             def ready():
                 current = graph()
                 if (current and len(current["bars"]) == length and current["ticks"]
+                        and (not resizing or current["settled"])
                         and (expected is None or expected(current["bars"]))):
                     return current
 
@@ -1164,6 +1170,8 @@ class DesktopCheck:
             assert (data["path"], data["title"]) == ("/graphs", "Predicted Daily Load")
             assert [bar["range"] for bar in data["bars"]] == [[i, i + 1] for i in range(length)]
             assert all(bar["width"] > 0 for bar in data["bars"])
+            assert data["settled"], "Loading cleared before the native bar and axis transitions ended."
+            assert max(end for _, end in data["nativeRanges"]) == length
             return data
 
         check_counts("3 baseline · 0 introductions · 0 follow-ups · 3 total")
@@ -1183,6 +1191,8 @@ class DesktopCheck:
         projected = native_days(31, lambda bars: bool(bars[1]["stops"]))
         peak = projected["bars"][1]
         assert peak["total"] == 5 and max(projected["ticks"]) >= 5
+        last = projected["bars"][-1]
+        assert last["total"] == 6 and abs(peak["height"] / last["height"] - 5 / 6) < 0.015
         assert len(peak["stops"]) == 6 and peak["native"] == peak["stops"][0][1]
         assert [stop[0] for stop in peak["stops"]] == [0, .4, .4, .6, .6, 1]
         assert len({stop[1] for stop in peak["stops"]}) == 3
@@ -1207,17 +1217,39 @@ class DesktopCheck:
         width = web.width()
         dialog.resize(dialog.width() + 100, dialog.height() + 100)
         wait_until(lambda: web.width() > width, "native forecast resized")
-        resized = native_days(90)
+        resized = native_days(90, resizing=True)
         assert resized["legendVisible"] and resized["lastTickVisible"]
 
         rate.setValue(0)
         empty_tips = native_days(90, lambda bars: not any(bar["stops"] for bar in bars))
         assert empty_tips["bars"][30]["total"] == empty_tips["bars"][31]["total"] == 3
         assert empty_tips["bars"][89]["total"] == 3
+        # The first 31 totals are identical. Old 90-day bins must not satisfy readiness.
+        self.eval_web(web, """(() => {
+            const fetchForecast = window.fetch;
+            const held = window.forecastFetches = [];
+            window.fetch = (input, options) => {
+                const url = new URL(input instanceof Request ? input.url : input, location.href);
+                if (url.pathname !== "/_anki/graphs") return fetchForecast(input, options);
+                return new Promise(resolve => held.push(() => resolve(fetchForecast(input, options))));
+            };
+            window.finishForecastFetch = () => {
+                window.fetch = fetchForecast;
+                held.forEach(release => release());
+            };
+        })()""")
         duration.setCurrentText("1 month")
+        wait_until(lambda: self.eval_web(web, 'Boolean(window.forecastFetches.length)'),
+                   "the held native graph fetch")
+        QTest.qWait(350)
+        assert not self.eval_web(
+            web, 'document.documentElement.hasAttribute("data-forecast-presented")',
+        ), "The previous 90-day bars cannot satisfy the current render."
+        self.eval_web(web, "window.finishForecastFetch()")
         short = native_days(31)
         assert short["documentStart"] == initial["documentStart"]
         assert short["bars"][-1]["total"] == 3
+        assert short["bars"][-1]["width"] > resized["bars"][-1]["width"]
         assert day.maximum() == day.value() == 31
 
         def check_ordinary_stats():

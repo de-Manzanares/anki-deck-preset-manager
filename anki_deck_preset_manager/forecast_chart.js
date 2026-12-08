@@ -8,7 +8,7 @@
     if (location.pathname !== "/graphs") return;
 
     let { days, generation, graphs } = forecastPayload;
-    const { preferences, nativeTitle, title } = forecastPayload;
+    const { preferences, nativeTitle, title, renderTimeoutMs } = forecastPayload;
     const fetchNative = window.fetch.bind(window);
     window.fetch = (input, options) => {
         const url = new URL(input instanceof Request ? input.url : input, location.href);
@@ -140,10 +140,11 @@
         const card = heading?.closest(".graphs-container > *");
         const svg = card?.querySelector("svg:has(g.bars)");
         const bars = svg?.querySelector("g.bars");
+        const hoverColumns = svg?.querySelector("g.hover-columns");
         // GraphRange.AllTime in the pinned bundled Future Due component.
         const all = card?.querySelector('input[type="radio"][value="3"]');
         const search = document.getElementById("statisticsSearchText");
-        if (!bars || !all || !search) return;
+        if (!bars || !hoverColumns || !all || !search) return;
 
         mountObserver.disconnect();
         heading.textContent = title;
@@ -152,6 +153,7 @@
         svg.prepend(defs);
         let pending = false;
         let ready = false;
+        let deadline = performance.now() + renderTimeoutMs;
 
         function colorBars() {
             pending = false;
@@ -182,11 +184,20 @@
                 bar.style.fill = `url(#${id})`;
                 bar.dataset.forecastGradient = id;
             }
-            if (mapped === days.length && !ready) {
-                ready = true;
-                document.documentElement.dataset.forecastReady = generation;
-                bridge(`forecast-ready:${generation}`);
+            if (ready || performance.now() >= deadline) return;
+            // Native bars may retain zero-height exit nodes. The live hover columns track
+            // the chart's current domain, even when old and new ranges share the same totals.
+            const dayEnds = Array.from(hoverColumns.children, column => column.__data__?.[0]?.x1 ?? 0);
+            const rightBoundary = Math.max(0, ...dayEnds);
+            // A D3 data rebind may not trigger the mutation observer. Check through the transition.
+            if (mapped !== days.length || rightBoundary !== days.length
+                || svg.__transition || [...svg.querySelectorAll("*")].some(element => element.__transition)) {
+                queueColoring();
+                return;
             }
+            ready = true;
+            document.documentElement.dataset.forecastReady = generation;
+            bridge(`forecast-ready:${generation}`);
         }
 
         function queueColoring() {
@@ -217,6 +228,7 @@
         window.updateForecast = payload => {
             ({ days, generation, graphs } = payload);
             ready = false;
+            deadline = performance.now() + renderTimeoutMs;
             pointedDay = undefined;
             delete document.documentElement.dataset.forecastReady;
             defs.replaceChildren();
