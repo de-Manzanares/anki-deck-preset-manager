@@ -92,10 +92,12 @@ deck. Cards in the new queue with prior graded scheduling history are outside
 the unseen stock. Observed answer counts use the available history, which can
 be incomplete for imported cards.
 
-Each answer draws from the card's frozen preset distribution at its new
-completed answer count. Draws use only positive delays. If the count has no
-usable delay, the current answer is included and a projection gap records the
-card, preset, deck, relative study day, and completed answer count.
+Each answer draws a positive delay from the card's frozen preset distribution
+at its new completed answer count. If that count has no positive delay, use
+the closest count with a positive delay in the same preset, choosing the lower
+count on a tie. The card advances by one answer each time. If the preset has
+no usable delay, include the current answer and omit later returns for that
+card. The simulator records this case in its internal diagnostics.
 
 Run the forecast tests, including the saved-cutoff backtest, with the pinned
 environment from [Set up the test environment](#set-up-the-test-environment).

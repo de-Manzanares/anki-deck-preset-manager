@@ -1,5 +1,6 @@
 """Capture and simulate a read-only projection of Anki study workload."""
 
+from bisect import bisect_left
 from collections import Counter, defaultdict, deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -20,7 +21,12 @@ from anki.consts import (
 )
 from anki.decks import DeckConfigId, DeckId
 
-from .review_history import AnswerDistribution, SCHEDULING_ANSWER_SQL, read_interval_distributions
+from .review_history import (
+    AnswerDistribution,
+    IntervalFrequency,
+    SCHEDULING_ANSWER_SQL,
+    read_interval_distributions,
+)
 
 
 _SECONDS_PER_DAY = 86_400
@@ -183,19 +189,44 @@ def capture_forecast_snapshot(col: Collection, *, now: int | None = None) -> For
     return ForecastSnapshot(clock, MappingProxyType(decks), MappingProxyType(distributions))
 
 
+@dataclass(frozen=True)
+class _UsableDelays:
+    by_count: Mapping[int, tuple[IntervalFrequency, ...]]
+    counts: tuple[int, ...]
+
+    @classmethod
+    def from_history(cls, history: Mapping[int, AnswerDistribution]) -> "_UsableDelays":
+        by_count = {}
+        for count, distribution in history.items():
+            usable = tuple(
+                interval for interval in distribution.intervals
+                if interval.amount > 0 and interval.frequency > 0
+            )
+            if usable:
+                by_count[count] = usable
+        return cls(by_count, tuple(sorted(by_count)))
+
+    def for_answer(self, answer_count: int) -> tuple[IntervalFrequency, ...]:
+        if not self.counts:
+            return ()
+        index = bisect_left(self.counts, answer_count)
+        # Exact matches have zero distance. Otherwise, favor the lower
+        # neighbor when both sides are equally close.
+        if index == len(self.counts) or (
+            index > 0
+            and answer_count - self.counts[index - 1] <= self.counts[index] - answer_count
+        ):
+            index -= 1
+        return self.by_count[self.counts[index]]
+
+
 def _draw_next_time(
-    distribution: AnswerDistribution | None,
+    intervals: tuple[IntervalFrequency, ...],
     generator: Random,
     clock: StudyDayClock,
     answered_at: int,
     day: int,
 ) -> int | None:
-    if distribution is None:
-        return None
-    intervals = [
-        interval for interval in distribution.intervals
-        if interval.amount > 0 and interval.frequency > 0
-    ]
     if not intervals:
         return None
     # Integer frequencies represent the probability ratios exactly, including
@@ -230,6 +261,10 @@ def simulate_forecast(
     existing_rng = Random(seed)
     introduced_rng = Random(seed ^ 1)
     forecast_end = clock.start_at(horizon)
+    usable_delays = {
+        preset_id: _UsableDelays.from_history(history)
+        for preset_id, history in snapshot.distributions.items()
+    }
     due = [
         _DueAnswer(
             max(card.due_at, clock.captured_at), card.card_id, deck_id, card.completed_answers + 1,
@@ -273,8 +308,8 @@ def simulate_forecast(
                 seen.add(event.card_id)
 
             preset_id = snapshot.decks[event.deck_id].preset_id
-            distribution = snapshot.distributions[preset_id].get(event.answer_count)
-            next_at = _draw_next_time(distribution, generator, clock, event.at, day)
+            intervals = usable_delays[preset_id].for_answer(event.answer_count)
+            next_at = _draw_next_time(intervals, generator, clock, event.at, day)
             if next_at is None:
                 gaps.append(ProjectionGap(
                     event.deck_id, event.card_id, preset_id, day, event.answer_count,

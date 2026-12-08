@@ -118,11 +118,14 @@ changes in memory.
    actual due dates, interpreted according to their Anki queues. Start each
    introduced card with zero completed answers and simulate its first answer
    on its introduction day. Process due events in order within the forecast.
-   Each simulated answer increments that card's count, draws a delay from its
-   preset's distribution for the new count, and schedules the next answer.
-   Use Anki's study-day boundary to determine which repeats to process before
-   advancing to the next day. Use only real answers to build the distributions,
-   even as simulated cards accumulate answers.
+   Each simulated answer advances that card's count by one, draws a positive
+   delay from its preset's distribution for the new count, and schedules the
+   next answer. If the new count has no positive delay, draw from the closest
+   count with a positive delay in the same preset, choosing the lower count
+   on a tie. With no usable delay anywhere in the preset, include the current
+   answer and omit later returns for that card. Use Anki's study-day boundary
+   to process repeats before advancing to the next day. Use only real answers
+   to build the distributions.
 
 ### Controls and chart
 
@@ -145,7 +148,8 @@ The proposed bar unit is distinct cards per study day. A new card counts once
 as an introduction on its first day, even if it takes several answers that
 day. On later days it can count once per day as a follow-up. Keep every
 answer event in the simulation and decide separately whether to show answer
-totals in the day detail.
+totals in the day detail. Missing usable preset history is recorded only in
+internal diagnostics, with no chart alert.
 
 ### Worked example
 
@@ -197,9 +201,8 @@ projected from previously studied French and Spanish cards.
 
 ### Open decisions
 
-- Choose a fallback for sparse or missing answer counts and decide how to
-  handle incomplete histories, including cards imported with partial records
-  or moved between presets.
+- Decide how to handle incomplete histories, including cards imported with
+  partial records or moved between presets.
 - Decide whether a parent deck selection includes its descendants for each
   scope and how to handle filtered decks and overlapping selections.
 - Decide how to apply native deck and preset limits, today's overrides,

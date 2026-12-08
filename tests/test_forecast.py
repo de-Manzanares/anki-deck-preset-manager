@@ -133,8 +133,8 @@ class ForecastTest(unittest.TestCase):
         self.assertEqual(snapshot.distributions[self.shared][1].sample_size, 2)
 
     def test_existing_workload_retains_seeded_draws_across_intro_selection(self):
-        self._training(self.first, 1, 1, 90, 90)
-        self._training(self.second, 3, 3, 90, 90)
+        self._training(self.first, 1, 0, 1, 90)
+        self._training(self.second, 3, 0, 3, 90)
         for index in range(12):
             card = self._card(self.second, queue=QUEUE_TYPE_REV, due=self.today)
             self._log(card, 1 if index % 2 else 3)
@@ -172,27 +172,82 @@ class ForecastTest(unittest.TestCase):
         self.assertEqual([day.existing.cards for day in forecast.by_deck[self.child]], [0, 1, 1, 0, 0])
         self.assertEqual(forecast.gaps, ())
 
-    def test_unsupported_interval_only_stops_that_card_after_counting_answer(self):
-        self._training(self.first, 1, 0, 1)
-        self._training(self.child, 1, 1, 90)
-        self._training(self.child, 0)
-        stopped = self._card(self.first)
-        self._card(self.second, queue=QUEUE_TYPE_REV, due=self.today)
-        self._card(self.child)
-        unknown = self._card(1)
+    def test_exact_usable_bucket_takes_precedence_over_neighbors(self):
+        self._training(self.first, 1, 0, 3)
+        self._training(self.second, 1, 2, 3)
+        card = self._card(self.first, queue=QUEUE_TYPE_REV, due=self.today)
+        self._log(card, 1)
 
-        forecast = simulate_forecast(self._capture(), 4, {self.first: 1, self.child: 1, 1: 1})
+        snapshot = self._capture()
+        forecast = simulate_forecast(snapshot, 4, {}, seed=1)
+
+        self.assertEqual(
+            [day.existing.cards for day in forecast.by_deck[self.first]],
+            [1, 0, 1, 0],
+        )
+        self.assertEqual(
+            [(entry.amount, entry.frequency) for entry in snapshot.distributions[self.shared][2].intervals],
+            [(0, 1), (2, 1)],
+        )
+        self.assertEqual(forecast.gaps, ())
+
+    def test_nearest_usable_count_selects_delay_without_changing_answer_ordinal(self):
+        cases = (
+            ("Closer lower", (2, 0, 0, 11), 2, [0, 2]),
+            ("Closer upper", (12, 0, 0, 3, 17), 3, [0, 3, 6]),
+            ("Only upper", (0, 3, 17), 1, [0, 3, 6]),
+            ("Tie picks lower", (2, 0, 11), 2, [0, 2]),
+        )
+        for name, intervals, first_answer, expected_days in cases:
+            with self.subTest(name=name):
+                preset = self.col.decks.add_config_returning_id(name)
+                deck = add_deck(self.col, name, preset)
+                self._training(deck, *intervals)
+                card = self._card(deck, queue=QUEUE_TYPE_REV, due=self.today)
+                self._log(card, *intervals[:first_answer - 1])
+
+                forecast = simulate_forecast(self._capture(), 8, {})
+
+                self.assertEqual(
+                    [index for index, day in enumerate(forecast.by_deck[deck]) if day.existing.cards],
+                    expected_days,
+                )
+                self.assertEqual(forecast.gaps, ())
+
+    def test_tail_fallback_repeats_inside_horizon_without_recording_gaps(self):
+        self._training(self.second, 2)
+        self._card(self.first)
+
+        forecast = simulate_forecast(self._capture(), 5, {self.first: 1})
 
         self.assertEqual(self._counts(forecast, self.first), [
-            (0, 1, 0, 1), (0, 0, 1, 1), (0, 0, 0, 0), (0, 0, 0, 0),
+            (0, 1, 0, 1), (0, 0, 0, 0), (0, 0, 1, 1), (0, 0, 0, 0), (0, 0, 1, 1),
         ])
-        self.assertEqual([day.existing.cards for day in forecast.by_deck[self.second]], [1, 1, 0, 0])
-        self.assertEqual([day.follow_ups.cards for day in forecast.by_deck[self.child]], [0, 1, 1, 0])
-        self.assertEqual([
+        self.assertEqual(forecast.gaps, ())
+
+    def test_preset_without_usable_history_counts_only_current_answer(self):
+        self._training(self.second, 1)
+        self._training(self.child, 0)
+        self._card(self.first)
+        zero_only = self._card(self.child)
+        no_history_intro = self._card(1)
+        no_history_review = self._card(1, queue=QUEUE_TYPE_REV, due=self.today)
+
+        forecast = simulate_forecast(self._capture(), 3, {self.first: 1, self.child: 1, 1: 1})
+
+        self.assertEqual(self._counts(forecast, self.first), [
+            (0, 1, 0, 1), (0, 0, 1, 1), (0, 0, 1, 1),
+        ])
+        self.assertEqual(self._counts(forecast, self.child), [(0, 1, 0, 1), (0, 0, 0, 0), (0, 0, 0, 0)])
+        self.assertEqual(self._counts(forecast, 1), [(1, 1, 0, 2), (0, 0, 0, 0), (0, 0, 0, 0)])
+        self.assertEqual({
             (gap.card_id, gap.deck_id, gap.preset_id, gap.day, gap.answer_count)
-            for gap in forecast.gaps if gap.card_id in {stopped, unknown}
-        ], [(unknown, 1, 1, 0, 1), (stopped, self.first, self.shared, 1, 2)])
-        self.assertEqual(len(forecast.gaps), 3)
+            for gap in forecast.gaps
+        }, {
+            (zero_only, self.child, self.other, 0, 1),
+            (no_history_intro, 1, 1, 0, 1),
+            (no_history_review, 1, 1, 0, 1),
+        })
 
     def test_capture_freezes_training_and_card_state_without_writes(self):
         borrowed = self._card(self.second, queue=QUEUE_TYPE_REV, due=self.today)
