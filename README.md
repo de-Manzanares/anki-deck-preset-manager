@@ -138,9 +138,13 @@ while the preview is open, review the refreshed details and confirm again.
 Move any filtered deck out of the branch first so all decks that move can
 use the new preset.
 
-Anki clones the selected deck's preset, fits FSRS using the branch's review
-history, and assigns the fitted preset to the entire branch. FSRS must be
-enabled, and the branch needs usable review history. The move preserves
+Anki clones the selected deck's preset, fits FSRS, and assigns the new
+preset to the entire branch. The fit uses the review history of unsuspended
+branch cards, including branch cards temporarily in filtered decks. The new
+preset uses Anki's default optimizer search. The source preset keeps its
+settings, including any custom optimizer search. The result reports whether
+FSRS saved new weights or retained the current ones. FSRS must be enabled,
+and the branch needs usable review history. The move preserves
 card and deck IDs, review history, existing due dates and intervals, and
 deck-specific limits. The fitted settings apply to future reviews. Decks
 outside the branch keep their presets. Cancel closes the preview without
@@ -179,11 +183,13 @@ See **Maximum reviews/day** in Anki's Deck Options.
 
 On the `v0.2.0` development branch, double-click **New cards per day** for
 an assigned deck in either layout, or select the deck and press **F2**.
-Enter a whole number from 0 to 9,999 for **This deck**, or leave the field
-blank to inherit the preset. Click **Save** or press **Enter**. Use
-**Cancel** or **Esc** to dismiss the editor. An active **Today only** limit
-takes precedence until the next study day. Anki’s **Undo** restores the
-previous deck override. [Install the development version](#install-locally)
+Choose **Preset**, **This deck**, or **Today only** to see that scope’s saved
+value. A **Preset** edit shows the decks using it. Existing deck and
+Today-only overrides keep their precedence. Enter a whole number from 0 to
+9,999, or leave either override blank to clear it. Click **Save** or press
+**Enter** to save the selected scope. Use **Cancel** or **Esc** to dismiss the
+editor. A **Today only** limit expires when Anki’s next study day begins.
+Anki’s **Undo** restores the previous value. [Install the development version](#install-locally)
 
 ## Set new cards to zero for the profile
 
@@ -222,11 +228,12 @@ from that rate. The estimate starts with today's allowance, including any
 active **Today only** limit and introductions already made today. If more
 cards remain and the saved daily rate is zero, the row shows **Paused**.
 
-Click a column heading to sort by it, then click again to reverse the order.
-The timeline keeps its sort when Anki's collection or study day changes.
-Predicted Daily Load's what-if controls have no effect on the timeline.
-Resize or maximize the window, or use **Full Screen** or **F11** to toggle
-full screen. **Escape** exits full screen before closing the window.
+Click a column heading to sort by it. Click it again to change direction.
+In descending **Days to introduce** order, ties show the deck with more
+remaining cards first, and **Paused** decks appear last. The timeline keeps
+its sort when Anki's collection or study day changes. Predicted Daily Load's
+what-if controls have no effect on the timeline. Use the window controls to
+resize, maximize, or restore the timeline.
 
 The estimate assumes daily study at the listed pace. Shared parent limits,
 review limits, and sibling burying can delay introductions.
@@ -254,9 +261,10 @@ the chart and use the arrow keys.
 The **No-new trend** fits a separate projection with zero introductions.
 The **Scenario total trend** fits the total projected count for each study
 day. Both use every study day, including zero-count days, even when the bars
-show grouped averages. Each slope in the legend measures the weekly change
-in cards per study day. When the fitted lines coincide, the chart shows a
-single line and slope. The tooltip also shows the projected workload
+show grouped averages. The legend shows each line’s equation in the form
+`y = mx + b`, where `x` is weeks from today, `y` is projected cards per study
+day, and `b` is the fitted value today. When both fits coincide, the chart
+shows one line and equation. The tooltip also shows the projected workload
 without new cards for that date or group of dates. The
 no-new projection can differ from the previously studied segment when
 introductions and their follow-ups change which cards fit in the scenario.

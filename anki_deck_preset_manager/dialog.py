@@ -57,6 +57,7 @@ from .move import (
     read_move_preview,
 )
 from .new_card_rates import (
+    RateScope,
     StaleDeckRate,
     StaleZeroPreview,
     ZeroPreview,
@@ -211,9 +212,14 @@ class _MovePreview(QDialog):
         choice = previous or snapshot.default_choice
         layout = QVBoxLayout(self)
         intro = QLabel(
-            f"Anki will copy “{snapshot.source.name}”, fit FSRS using review history from this "
-            "branch, and assign the new preset to all decks listed below."
+            f"Anki will copy “{snapshot.source.name}”, fit FSRS using review history from "
+            "this branch’s unsuspended cards, and assign the new preset to all decks listed below."
         )
+        if snapshot.source.config.param_search:
+            intro.setText(
+                intro.text() + " The new preset will use Anki’s default optimizer search. "
+                "The source preset keeps its custom search."
+            )
         intro.setTextFormat(Qt.TextFormat.PlainText)
         intro.setWordWrap(True)
         layout.addWidget(intro)
@@ -468,6 +474,7 @@ class PresetDialog(QDialog):
         self._refresh_timer.setSingleShot(True)
         self._refresh_timer.timeout.connect(self.refresh)
         self._presets: tuple[Preset, ...] = ()
+        self._study_day = 0
         self._unused_presets: tuple[Preset, ...] = ()
         self._visible_presets: list[Preset] = []
         self._visible_decks: tuple[AssignedDeck, ...] = ()
@@ -568,6 +575,11 @@ class PresetDialog(QDialog):
         self._deck_views.hide()
         self._deck_status = QLabel()
         self._deck_status.setWordWrap(True)
+        self._deck_status.setTextFormat(Qt.TextFormat.PlainText)
+        self._rate_affected = QListWidget()
+        self._rate_affected.setAccessibleName("Decks using this preset")
+        self._rate_affected.setMaximumHeight(100)
+        self._rate_affected.hide()
         self._open_options = QPushButton("Open Deck Options")
         self._open_options.setEnabled(False)
         self._open_options.hide()
@@ -585,6 +597,7 @@ class PresetDialog(QDialog):
         detail_controls.addWidget(self._open_options)
         detail_controls.addWidget(self._move_deck)
         detail_layout.addLayout(detail_controls)
+        detail_layout.addWidget(self._rate_affected)
 
         split = QSplitter(Qt.Orientation.Horizontal)
         split.addWidget(self._preset_table)
@@ -761,6 +774,7 @@ class PresetDialog(QDialog):
         if not self._accept_refresh_result():
             return
         self._presets = inventory.presets
+        self._study_day = inventory.study_day
         self._unused_presets = unused_presets(inventory.presets)
         preferred = self._select_after_move
         self._select_after_move = None
@@ -906,7 +920,11 @@ class PresetDialog(QDialog):
                 self._moving = False
                 self._select_after_move = result.preset_id
                 path = snapshot.choice(choice).deck_name
-                self._tool_feedback = f"Moved “{path}” to the top level."
+                fit = (
+                    "FSRS saved new weights for this branch." if result.weights_changed
+                    else "FSRS retained the current weights for this branch."
+                )
+                self._tool_feedback = f"Moved “{path}” to the top level. {fit}"
                 self.request_refresh()
 
         def failed(error: Exception) -> None:
@@ -1361,7 +1379,7 @@ class PresetDialog(QDialog):
             or self._rate_editor is not None or self._saving_rate or self._zeroing
         ):
             return
-        editor = self._rate_editor = DeckRateEditor(deck.new.this_deck)
+        editor = self._rate_editor = DeckRateEditor(deck.new)
         self._rate_item = item
         if isinstance(item, QTableWidgetItem):
             self._deck_table.setCellWidget(item.row(), NEW_RATE_COLUMN, editor)
@@ -1373,12 +1391,25 @@ class PresetDialog(QDialog):
         width = max(header.sectionSize(NEW_RATE_COLUMN), editor.minimumSizeHint().width())
         header.setSectionResizeMode(NEW_RATE_COLUMN, QHeaderView.ResizeMode.Interactive)
         header.resizeSection(NEW_RATE_COLUMN, width)
-        today = "" if deck.new.today is None else f" The Today only limit of {deck.new.today} takes precedence."
-        hint = f"This deck · Leave blank to use the preset rate of {deck.new.preset}.{today}"
-        self._deck_status.setText(hint)
-        editor.validation_changed.connect(lambda message: self._deck_status.setText(message or hint))
+        study_day = self._study_day
+        self._rate_affected.addItems([row.path for row in preset.decks])
+
+        def show_scope(message: str = "") -> None:
+            scope = editor.scope
+            self._rate_affected.setVisible(scope is RateScope.PRESET)
+            hint = {
+                RateScope.PRESET: f"Decks using “{preset.name}”. Existing overrides still apply.",
+                RateScope.THIS_DECK: f"Leave blank to use the preset rate of {deck.new.preset}.",
+                RateScope.TODAY_ONLY: "Leave blank to use the recurring rate. Expires at Anki’s next study day.",
+            }[scope]
+            self._deck_status.setText(message or hint)
+
+        show_scope()
+        editor.validation_changed.connect(show_scope)
         editor.canceled.connect(self._stop_deck_rate_edit)
-        editor.submitted.connect(lambda rate: self._save_deck_rate(preset.id, deck, rate))
+        editor.submitted.connect(
+            lambda scope, rate: self._save_deck_rate(preset, deck, scope, rate, study_day)
+        )
         self._update_tool_actions()
         self._update_options_button()
         editor.field.setFocus()
@@ -1391,6 +1422,8 @@ class PresetDialog(QDialog):
         self._rate_editor = None
         self._rate_item = None
         editor.hide()
+        self._rate_affected.hide()
+        self._rate_affected.clear()
         if isinstance(item, QTableWidgetItem):
             self._deck_table.removeCellWidget(item.row(), NEW_RATE_COLUMN)
             self._deck_table.resizeRowToContents(item.row())
@@ -1406,10 +1439,12 @@ class PresetDialog(QDialog):
         self._update_tool_actions()
         self._update_options_button()
 
-    def _save_deck_rate(self, preset_id: DeckConfigId, deck: AssignedDeck, rate: int | None) -> None:
+    def _save_deck_rate(
+        self, preset: Preset, deck: AssignedDeck, scope: RateScope, rate: int | None, study_day: int,
+    ) -> None:
         col = self._col
         self._stop_deck_rate_edit()
-        if col is None or col is not self._mw.col or rate == deck.new.this_deck:
+        if col is None or col is not self._mw.col or rate == scope.saved_rate(deck.new):
             return
         self._saving_rate = True
         self._update_tool_actions()
@@ -1418,12 +1453,17 @@ class PresetDialog(QDialog):
         def perform(active_col: Collection | None) -> OpChanges:
             if self._closed or active_col is not col or col.db is None:
                 raise RuntimeError("The collection is unavailable.")
-            return edit_deck_rate(col, preset_id, deck, rate)
+            return edit_deck_rate(col, preset, deck, scope, rate, study_day=study_day)
 
         def succeeded(_changes: OpChanges) -> None:
             if self._col is col and self._mw.col is col:
                 self._saving_rate = False
-                self._saved_rates_changed("Saved the deck’s new-card limit.")
+                feedback = {
+                    RateScope.PRESET: "Saved the preset’s new-card limit.",
+                    RateScope.THIS_DECK: "Saved the deck’s new-card limit.",
+                    RateScope.TODAY_ONLY: "Saved today’s new-card limit.",
+                }[scope]
+                self._saved_rates_changed(feedback)
 
         def failed(error: Exception) -> None:
             if self._col is not col or self._mw.col is not col:

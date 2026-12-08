@@ -23,8 +23,79 @@ class NewCardRatesTest(unittest.TestCase):
             for deck in preset.decks if deck.id == self.example.french
         )
 
-    def test_edit_preserves_today_and_other_settings_and_can_undo(self):
+    def edit(self, scope, rate, *, inventory=None):
         from anki_deck_preset_manager.new_card_rates import edit_deck_rate
+
+        inventory = inventory or read_inventory(self.col)
+        preset = next(preset for preset in inventory.presets if preset.id == self.example.language)
+        deck = next(deck for deck in preset.decks if deck.id == self.example.french)
+        return edit_deck_rate(self.col, preset, deck, scope, rate, study_day=inventory.study_day)
+
+    def test_shared_edit_changes_only_preset_rate_and_rejects_drift_in_affected_decks(self):
+        from anki_deck_preset_manager.new_card_rates import RateScope, StaleDeckRate
+
+        col, example = self.col, self.example
+        original = col._backend.get_deck_config(example.language)
+        saved_decks = {row.id: col._backend.get_deck(row.id) for row in col.decks.all_names_and_ids()}
+        saved_presets = {row["id"]: col._backend.get_deck_config(row["id"])
+                         for row in col.decks.all_config() if row["id"] != example.language}
+
+        for invalid in (None, -1, 10_000):
+            with self.assertRaises(ValueError):
+                self.edit(RateScope.PRESET, invalid)
+        self.assertTrue(self.edit(RateScope.PRESET, 0).deck_config)
+        stored = col._backend.get_deck_config(example.language)
+        self.assertEqual(stored.config.new_per_day, 0)
+        self.assertEqual(self.assigned().new.effective_today, 5)
+        stored.config.new_per_day = original.config.new_per_day
+        stored.mtime_secs, stored.usn = original.mtime_secs, original.usn
+        self.assertEqual(stored, original)
+        self.assertEqual({did: col._backend.get_deck(did) for did in saved_decks}, saved_decks)
+        self.assertEqual(
+            {pid: col._backend.get_deck_config(pid) for pid in saved_presets}, saved_presets,
+        )
+        col.undo()
+        self.assertEqual(col._backend.get_deck_config(example.language), original)
+
+        inventory = read_inventory(col)
+        add_deck(col, "Newly assigned", example.language)
+        undo = col.undo_status()
+        with self.assertRaises(StaleDeckRate):
+            self.edit(RateScope.PRESET, 35, inventory=inventory)
+        self.assertEqual(col.undo_status(), undo)
+
+    def test_today_only_preserves_recurring_rate_clears_and_expires_on_native_rollover(self):
+        from anki_deck_preset_manager.new_card_rates import RateScope, StaleDeckRate
+
+        col, example = self.col, self.example
+        original = col._backend.get_deck(example.french)
+        preset = col._backend.get_deck_config(example.language)
+        self.assertTrue(self.edit(RateScope.TODAY_ONLY, None).deck)
+        self.assertFalse(col._backend.get_deck(example.french).normal.HasField("new_limit_today"))
+        self.assertEqual(self.assigned().new.effective_today, 15)
+        col.undo()
+        self.assertEqual(col._backend.get_deck(example.french), original)
+        self.assertTrue(self.edit(RateScope.TODAY_ONLY, 0).deck)
+        active = col._backend.get_deck(example.french)
+        self.assertEqual(active.normal.new_limit_today.today, col.sched.today)
+        self.assertEqual(self.assigned().new.effective_today, 0)
+        active.normal.new_limit_today.CopyFrom(original.normal.new_limit_today)
+        active.mtime_secs, active.usn = original.mtime_secs, original.usn
+        self.assertEqual(active, original)
+        self.assertEqual(col._backend.get_deck_config(example.language), preset)
+        inventory = read_inventory(col)
+        today = col.sched.today
+        col.crt -= 86_400
+        col.close()
+        col.reopen()
+        self.assertEqual(col.sched.today, today + 1)
+        self.assertIsNone(self.assigned().new.today)
+        self.assertEqual(self.assigned().new.effective_today, 15)
+        with self.assertRaises(StaleDeckRate):
+            self.edit(RateScope.TODAY_ONLY, 2, inventory=inventory)
+
+    def test_edit_preserves_today_and_other_settings_and_can_undo(self):
+        from anki_deck_preset_manager.new_card_rates import RateScope
 
         col = self.col
         example = self.example
@@ -36,7 +107,7 @@ class NewCardRatesTest(unittest.TestCase):
         for value in (9_999, 0, None):
             with self.subTest(value=value):
                 previous = col.undo_status()
-                changes = edit_deck_rate(col, example.language, self.assigned(), value)
+                changes = self.edit(RateScope.THIS_DECK, value)
                 self.assertTrue(changes.deck)
                 self.assertEqual(self.assigned().new.this_deck, value)
                 self.assertEqual(self.assigned().new.today, 5)
@@ -55,17 +126,17 @@ class NewCardRatesTest(unittest.TestCase):
                 self.assertEqual(col.undo_status().undo, previous.undo)
 
     def test_invalid_unchanged_and_stale_edits_do_not_write(self):
-        from anki_deck_preset_manager.new_card_rates import StaleDeckRate, edit_deck_rate
+        from anki_deck_preset_manager.new_card_rates import RateScope, StaleDeckRate
 
         col = self.col
         example = self.example
-        snapshot = self.assigned()
+        snapshot = read_inventory(col)
         before = col._backend.get_deck(example.french)
         undo = col.undo_status()
         for value in (-1, 1.5, True, 10_000, "20"):
             with self.subTest(value=value), self.assertRaises(ValueError):
-                edit_deck_rate(col, example.language, snapshot, value)
-        self.assertFalse(edit_deck_rate(col, example.language, snapshot, 15).deck)
+                self.edit(RateScope.THIS_DECK, value, inventory=snapshot)
+        self.assertFalse(self.edit(RateScope.THIS_DECK, 15, inventory=snapshot).deck)
         self.assertEqual(col.undo_status(), undo)
         self.assertEqual(col._backend.get_deck(example.french), before)
 
@@ -74,15 +145,15 @@ class NewCardRatesTest(unittest.TestCase):
         col._backend.update_deck(changed)
         undo = col.undo_status()
         with self.assertRaises(StaleDeckRate):
-            edit_deck_rate(col, example.language, snapshot, 6)
+            self.edit(RateScope.THIS_DECK, 6, inventory=snapshot)
         self.assertEqual(col.undo_status(), undo)
         self.assertEqual(self.assigned().new.this_deck, 15)
         self.assertEqual(self.assigned().new.today, 4)
 
     def test_saved_rate_applies_after_rollover(self):
-        from anki_deck_preset_manager.new_card_rates import edit_deck_rate
+        from anki_deck_preset_manager.new_card_rates import RateScope
 
-        edit_deck_rate(self.col, self.example.language, self.assigned(), 40)
+        self.edit(RateScope.THIS_DECK, 40)
         self.assertEqual(self.assigned().new.today, 5)
         self.col.crt -= 86_400
         self.col.close()

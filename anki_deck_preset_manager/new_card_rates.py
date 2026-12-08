@@ -1,18 +1,28 @@
 """Save and clear native daily new-card settings for ordinary decks."""
 
 from dataclasses import dataclass
+from enum import Enum
 
 from anki.collection import Collection, OpChanges
 from anki.decks import DeckConfigId, DeckId
 from anki.decks_pb2 import Deck
 from anki.errors import NotFoundError
 
-from .inventory import AssignedDeck, Limit, deck_limit
+from .inventory import AssignedDeck, Limit, Preset, deck_limit
 from .preset_updates import preset_for_update, save_presets
 
 
 MAX_NEW_CARDS = 9_999
-INVALID_RATE = f"Enter a whole number from 0 to {MAX_NEW_CARDS:,}, or leave it blank."
+INVALID_RATE = f"Enter a whole number from 0 to {MAX_NEW_CARDS:,}."
+
+
+class RateScope(Enum):
+    PRESET = "preset"
+    THIS_DECK = "this_deck"
+    TODAY_ONLY = "today"
+
+    def saved_rate(self, limit: Limit) -> int | None:
+        return getattr(limit, self.value)
 
 
 class StaleDeckRate(Exception):
@@ -31,28 +41,50 @@ def _new_limit(deck: Deck, preset_rate: int, study_day: int) -> Limit:
 
 
 def edit_deck_rate(
-    col: Collection, preset_id: DeckConfigId, expected: AssignedDeck, rate: int | None,
+    col: Collection, preset: Preset, expected: AssignedDeck, scope: RateScope, rate: int | None,
+    *, study_day: int,
 ) -> OpChanges:
     if rate is not None and (type(rate) is not int or not 0 <= rate <= MAX_NEW_CARDS):
         raise ValueError(INVALID_RATE)
 
     try:
         deck = col._backend.get_deck(expected.id)
-        preset = col._backend.get_deck_config(preset_id)
+        config = col._backend.get_deck_config(preset.id)
     except NotFoundError as error:
         raise StaleDeckRate from error
+    today = col._backend.sched_timing_today().days_elapsed
     if (
         not deck.HasField("normal")
         or deck.name != expected.path
-        or deck.normal.config_id != preset_id
-        or preset.id != preset_id
-        or _new_limit(deck, preset.config.new_per_day, col.sched.today) != expected.new
+        or deck.normal.config_id != preset.id
+        or config.id != preset.id
+        or _new_limit(deck, config.config.new_per_day, today) != expected.new
+        or (scope is RateScope.TODAY_ONLY and today != study_day)
     ):
         raise StaleDeckRate
 
-    if rate == expected.new.this_deck:
+    if rate == scope.saved_rate(expected.new):
         return OpChanges()
-    if rate is None:
+    if scope is RateScope.PRESET:
+        if rate is None:
+            raise ValueError(INVALID_RATE)
+        assigned = {
+            (row["id"], row["name"]) for row in col.decks.all()
+            if not row["dyn"] and row["conf"] == preset.id
+        }
+        if config.name != preset.name or assigned != {(row.id, row.path) for row in preset.decks}:
+            raise StaleDeckRate
+        config = preset_for_update(col, preset.id)
+        config.config.new_per_day = rate
+        return save_presets(col, [config])
+
+    if scope is RateScope.TODAY_ONLY:
+        if rate is None:
+            deck.normal.ClearField("new_limit_today")
+        else:
+            deck.normal.new_limit_today.limit = rate
+            deck.normal.new_limit_today.today = today
+    elif rate is None:
         deck.normal.ClearField("new_limit")
     else:
         deck.normal.new_limit = rate

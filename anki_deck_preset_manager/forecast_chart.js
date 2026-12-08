@@ -194,6 +194,9 @@
         const totalTrend = trendKey("total");
         const grouping = document.createElement("span");
         legend.append(grouping);
+        const equationUnits = document.createElement("span");
+        equationUnits.textContent = "x = weeks from today · y = projected cards per study day";
+        legend.append(equationUnits);
         card.append(legend);
         card.dataset.forecastChart = "";
         return [legend, baselineTrend, totalTrend, grouping];
@@ -223,8 +226,8 @@
         svg.append(trends);
         const ticks = svg.querySelector("g.y-ticks");
         const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
-        const slopeFormat = new Intl.NumberFormat(undefined, {
-            minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: "exceptZero",
+        const coefficientFormat = new Intl.NumberFormat(undefined, {
+            maximumFractionDigits: 6, useGrouping: false,
         });
         let pending = false;
         let ready = false;
@@ -253,16 +256,23 @@
         function updateLegend() {
             const [baseline, total] = fits;
             const coincide = baseline.every((value, index) => value === total[index]);
-            const weeklySlope = ([first, last]) => slopeFormat.format((last - first) * 7 / (days.length - 1));
+            function equation([first, last]) {
+                const slope = (last - first) * 7 / (days.length - 1);
+                const m = Number(slope.toFixed(6)) || 0;
+                const b = Number(first.toFixed(6));
+                const sign = b < 0 ? "-" : "+";
+                return `y = ${coefficientFormat.format(m)}x ${sign} ${coefficientFormat.format(Math.abs(b))}`;
+            }
             const baselineLabel = coincide ? "No-new and total trend" : "No-new trend";
-            baselineTrend.lastChild.textContent = `${baselineLabel} (${weeklySlope(baseline)})`;
-            totalTrend.lastChild.textContent = `Scenario total trend (${weeklySlope(total)})`;
+            baselineTrend.lastChild.textContent = `${baselineLabel} · ${equation(baseline)}`;
+            totalTrend.lastChild.textContent = `Scenario total trend · ${equation(total)}`;
             baselineTrend.classList.toggle("forecast-trend-combined", coincide);
             totalTrend.hidden = coincide;
             grouping.hidden = bucketWidth === 1;
             grouping.textContent = grouping.hidden ? "" : `${bucketWidth}-day averages`;
             svg.setAttribute("aria-label", "Predicted Daily Load in cards per study day. "
-                + "Trend slopes are in cards per day per week. Use Left and Right arrow keys to inspect bars.");
+                + "For trend equations, x is weeks from today and y is projected cards per study day. "
+                + "Use Left and Right arrow keys to inspect bars.");
         }
 
         function drawTrends(anchor, firstBar) {

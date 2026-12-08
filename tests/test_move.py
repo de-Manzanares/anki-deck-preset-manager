@@ -10,11 +10,13 @@ from anki.collection import Collection
 from anki.consts import CARD_TYPE_LRN, CARD_TYPE_REV, QUEUE_TYPE_LRN, QUEUE_TYPE_REV
 from anki.deck_config_pb2 import DeckConfig
 from anki.decks import DEFAULT_DECK_CONF_ID
+from anki.scheduler_pb2 import ComputeFsrsParamsResponse
 from anki.search_pb2 import SearchNode
 
 from anki_deck_preset_manager.move import (
     MoveChoice, StaleMove, move_to_top_level, read_move_preview,
 )
+from anki_deck_preset_manager.preset_updates import save_presets
 from tests.fixtures import add_deck, add_move_history
 
 
@@ -216,6 +218,77 @@ class MoveTest(TestCase):
         self.col.redo()
         self.assertEqual(self.content(), after)
         self.assertFalse(self.col.schema_changed())
+
+    def test_move_matches_default_native_optimizer_selection_and_persists_weights(self):
+        col = self.col
+        cards = add_move_history(col, {
+            self.root: 71, self.child: 35, self.grandchild: 2, self.sibling: 110, self.outside: 3,
+        })
+        suspended = cards[self.root][1:]
+        col.sched.suspend_cards(suspended)
+        col.db.executemany(
+            "update revlog set ease = 3 where type = 1 and ease = 1 and id % 5 <> 0 and cid = ?",
+            [(cid,) for cid in cards[self.sibling]],
+        )
+        filtered = self.decks.new_deck_legacy(filtered=True)
+        filtered["name"] = "Temporary Review"
+        filtered_id = self.decks.add_deck_legacy(filtered).id
+        for cid in (cards[self.child][0], cards[self.sibling][0]):
+            held = col.get_card(cid)
+            held.odid, held.did = held.did, filtered_id
+            col.update_card(held)
+
+        source = col._backend.get_deck_config(self.root_preset)
+        defaults = self.decks.get_deck_configs_for_update(self.root).defaults.config.fsrs_params_6
+        source.config.fsrs_params_6[:] = [*defaults[:-1], 0.5]
+        source.config.param_search = "deck:Parent::Bee -is:suspended"
+        save_presets(col, [source])
+        source = col._backend.get_deck_config(self.root_preset)
+        expected_cards = {cards[self.root][0], *cards[self.child], *cards[self.grandchild]}
+
+        def fit(search, current):
+            return col._backend.compute_fsrs_params(
+                search=search, current_params=current, ignore_revlogs_before_ms=0,
+                num_of_relearning_steps=1, health_check=False,
+            )
+
+        eligible = "cid:" + ",".join(map(str, sorted(expected_cards)))
+        expected = fit(eligible, source.config.fsrs_params_6)
+        broader = fit('deck:"Parent::B\\*"', source.config.fsrs_params_6)
+        self.assertGreater(broader.fsrs_items, expected.fsrs_items)
+        self.assertNotEqual(list(broader.params), list(expected.params))
+        self.assertNotEqual(list(source.config.fsrs_params_6), list(expected.params))
+
+        result = move_to_top_level(col, self.preview(), self.choice)
+
+        col.close()
+        col.reopen()
+        clone = col._backend.get_deck_config(result.preset_id)
+        self.assertEqual(list(clone.config.fsrs_params_6), list(expected.params))
+        self.assertTrue(result.weights_changed)
+        self.assertEqual(clone.config.param_search, "")
+        self.assertEqual(col._backend.get_deck_config(source.id), source)
+        self.assertEqual(col.get_card(cards[self.child][0]).did, filtered_id)
+        native_search = 'preset:"B*" -is:suspended'
+        self.assertEqual(set(col.find_cards(native_search)), expected_cards)
+        immediate = fit(native_search, clone.config.fsrs_params_6)
+        self.assertEqual(immediate.fsrs_items, expected.fsrs_items)
+        self.assertEqual(list(immediate.params), list(clone.config.fsrs_params_6))
+
+    def test_move_retains_implicit_defaults_when_native_reports_usable_history(self):
+        source = self.col._backend.get_deck_config(self.root_preset)
+        self.assertFalse(source.config.fsrs_params_6)
+        self.col.set_config("fsrsHealthCheck", True)
+        response = ComputeFsrsParamsResponse(fsrs_items=21)
+
+        with patch.object(self.col._backend, "compute_fsrs_params", return_value=response) as fit:
+            result = move_to_top_level(self.col, self.preview(), self.choice)
+
+        self.assertFalse(result.weights_changed)
+        self.assertEqual(list(fit.call_args.kwargs["current_params"]), [])
+        self.assertTrue(fit.call_args.kwargs["health_check"])
+        clone = self.col._backend.get_deck_config(result.preset_id)
+        self.assertEqual(clone.config, source.config)
 
     def _backend_decks(self):
         return {deck.id: self.col._backend.get_deck(deck.id) for deck in self.decks.all_names_and_ids()}

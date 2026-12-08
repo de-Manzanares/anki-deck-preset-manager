@@ -4,8 +4,10 @@ from dataclasses import replace
 from datetime import datetime
 from math import ceil
 from pathlib import Path
+import re
 import shutil
 import subprocess
+from statistics import linear_regression
 import sys
 from threading import Event
 import time
@@ -23,6 +25,7 @@ from aqt.deckoptions import DeckOptionsDialog
 from aqt.operations.collection import redo, set_preferences, undo
 from aqt.operations.deck import rename_deck, update_deck_configs
 from aqt.profiles import ProfileManager
+from aqt.utils import tr
 from aqt.webview import StatsWebView
 from aqt.qt import (
     QApplication, QCheckBox, QComboBox, QContextMenuEvent, QDialog, QDialogButtonBox,
@@ -261,11 +264,13 @@ class DesktopCheck:
         self.dialog.close()
 
     def edit_deck_rates(self):
+        from anki_deck_preset_manager.inventory import Limit
+        from anki_deck_preset_manager.new_card_rates import RateScope
         from anki_deck_preset_manager.rate_widgets import DeckRateEditor
 
-        imported = DeckRateEditor(15_000)
+        imported = DeckRateEditor(Limit(20, 15_000, None))
         submitted = []
-        imported.submitted.connect(submitted.append)
+        imported.submitted.connect(lambda scope, rate: submitted.append((scope, rate)))
         assert imported.field.text() == "15000"
         save = next(button for button in imported.findChildren(QPushButton) if button.text() == "Save")
         assert not save.isEnabled()
@@ -274,7 +279,7 @@ class DesktopCheck:
         imported.field.clear()
         assert save.isEnabled()
         QTest.keyClick(imported.field, Qt.Key.Key_Return)
-        assert submitted == [None]
+        assert submitted == [(RateScope.THIS_DECK, None)]
 
         col = self.mw.col
         previous_fsrs = col.get_config("fsrs")
@@ -283,6 +288,10 @@ class DesktopCheck:
         did = col.decks.id_for_name(path)
         original_deck = col.decks.get_legacy(did)
         old_limit = original_deck["newLimit"]
+        preset_id = original_deck["conf"]
+        preset_rate = col.decks.get_config(preset_id)["new"]["perDay"]
+        peer_name = "Languages::French::Vocabulary"
+        peer = col.decks.get_legacy(col.decks.id_for_name(peer_name))
         # Isolate the persistent limit in the chart by expiring the fixture's Today-only rate.
         col.decks.update_dict({**original_deck, "newLimitToday": None})
         cards = []
@@ -297,7 +306,7 @@ class DesktopCheck:
         def editor():
             return next(
                 (field for field in self.dialog.findChildren(QLineEdit)
-                 if field.isVisible() and field.accessibleName() == "This deck new cards per day"),
+                 if field.isVisible() and field.accessibleName().endswith("new cards per day")),
                 None,
             )
 
@@ -306,12 +315,61 @@ class DesktopCheck:
             QTest.mouseDClick(view.viewport(), Qt.MouseButton.LeftButton, pos=point)
 
         def open_flat():
+            wait_until(self.options_button().isEnabled, "the updated inventory before opening the rate editor")
             click_cell(self.details, self.details.visualItemRect(self.details.item(0, 1)).center())
             return wait_until(editor, "the inline Flat editor")
 
         def apply(field, value):
             field.setText(value)
             QTest.keyClick(field, Qt.Key.Key_Return)
+
+        self.details.setCurrentCell(text_rows(self.details).index(path), 1)
+        self.mw.app.setActiveWindow(self.dialog)
+        self.details.setFocus()
+        QTest.keyClick(self.details, Qt.Key.Key_F2)
+        field = wait_until(editor, "the editor opened by F2")
+        scope = self.forecast_control(field.parentWidget(), QComboBox, "New-card limit scope")
+        assert [scope.itemText(i) for i in range(scope.count())] == ["Preset", "This deck", "Today only"]
+        assert field.text() == str(old_limit)
+        scope.setCurrentText("Preset")
+        assert field.text() == str(preset_rate)
+        affected = self.forecast_control(self.dialog, QListWidget, "Decks using this preset")
+        assert affected.isVisible()
+        assert [affected.item(index).text() for index in range(affected.count())] == [path, peer_name]
+        apply(field, "")
+        assert editor() is field
+        scope.setCurrentText("Today only")
+        assert not field.text()
+        apply(field, "0")
+        wait_until(lambda: not editor() and col.decks.get_legacy(did)["newLimitToday"] ==
+                   {"limit": 0, "today": col.sched.today}, "the saved current-day override")
+        assert col.decks.get_legacy(did)["newLimit"] == old_limit
+        assert col.decks.get_config(preset_id)["new"]["perDay"] == preset_rate
+        assert col.decks.get_legacy(peer["id"]) == peer
+
+        field = open_flat()
+        scope = self.forecast_control(field.parentWidget(), QComboBox, "New-card limit scope")
+        scope.setCurrentText("Today only")
+        assert field.text() == "0"
+        scope.setCurrentText("Preset")
+        apply(field, str(preset_rate + 1))
+        wait_until(lambda: not editor() and col.decks.get_config(preset_id)["new"]["perDay"] == preset_rate + 1,
+                   "the saved shared preset")
+        assert col.decks.get_legacy(did)["newLimit"] == old_limit
+        assert col.decks.get_legacy(did)["newLimitToday"]["limit"] == 0
+        assert col.decks.get_legacy(peer["id"]) == peer
+        undo(parent=self.mw)
+        wait_until(lambda: col.decks.get_config(preset_id)["new"]["perDay"] == preset_rate,
+                   "the undone shared preset")
+
+        field = open_flat()
+        scope = self.forecast_control(field.parentWidget(), QComboBox, "New-card limit scope")
+        scope.setCurrentText("Today only")
+        assert field.text() == "0"
+        apply(field, "")
+        wait_until(lambda: not editor() and col.decks.get_legacy(did)["newLimitToday"] is None,
+                   "the cleared current-day override")
+        assert col.decks.get_legacy(did)["newLimit"] == old_limit
 
         field = open_flat()
         assert field.text() == str(old_limit)
@@ -1405,32 +1463,37 @@ class DesktopCheck:
             click_header(0)
             assert rows() == expected
 
-            for column, values in ((1, ["2", "2", "10", "19"]), (2, ["0", "2", "2", "10"]),
-                                   (3, ["1 day", "6 days", "10 days", "Paused"])):
+            for column, values in ((1, ["2", "2", "10", "19"]), (2, ["0", "2", "2", "10"])):
                 click_header(column)
                 assert text_rows(table, column) == values
                 click_header(column)
                 assert text_rows(table, column) == values[::-1]
 
+            click_header(3)
+            assert text_rows(table) == [beta, alpha, zeta, child]
+            click_header(3)
+            assert text_rows(table) == [zeta, alpha, beta, child]
+
             zeta_deck = col.decks.get_legacy(roots[-1])
-            zeta_deck["newLimitToday"] = {"limit": 17, "today": col.sched.today}
+            zeta_deck["newLimitToday"] = {"limit": 9, "today": col.sched.today}
             col.decks.update_dict(zeta_deck)
             gui_hooks.operation_did_execute(OpChanges(deck=True), None)
-            wait_until(lambda: table.isVisible() and text_rows(table) == [child, alpha, zeta, beta],
-                       "the refreshed timeline in descending days order")
+            wait_until(lambda: table.isVisible() and text_rows(table) == [zeta, alpha, beta, child],
+                       "the refreshed timeline with tied days in remaining-card order")
+            assert text_rows(table, 3) == ["6 days", "6 days", "1 day", "Paused"]
             assert header.sortIndicatorSection() == 3
             assert header.sortIndicatorOrder() == Qt.SortOrder.DescendingOrder
-            assert table.item(2, 2).toolTip() == "Today’s remaining allowance: 17"
+            assert table.item(0, 2).toolTip() == "Today’s remaining allowance: 9"
 
             zeta_deck["newLimitToday"]["today"] = col.sched.today - 1
             col.decks.update_dict(zeta_deck)
             gui_hooks.day_did_change()
-            wait_until(lambda: table.isVisible() and text_rows(table) == [child, zeta, alpha, beta],
+            wait_until(lambda: table.isVisible() and text_rows(table) == [zeta, alpha, beta, child],
                        "the expired override in descending days order")
             assert header.sortIndicatorSection() == 3
             assert header.sortIndicatorOrder() == Qt.SortOrder.DescendingOrder
-            assert table.item(1, 3).text() == "10 days"
-            assert not table.item(1, 2).toolTip()
+            assert table.item(0, 3).text() == "10 days"
+            assert not table.item(0, 2).toolTip()
 
             gui_hooks.collection_will_temporarily_close(col)
             assert not timeline.isVisible() and not self.dialog.isVisible()
@@ -1451,46 +1514,29 @@ class DesktopCheck:
             assert timeline.width() == size.width() + 80
             assert timeline.height() == size.height() + 55
 
-            def enter_full_screen_button(window):
-                return next(button for button in window.findChildren(QPushButton)
-                            if button.text() == "Full Screen")
-
-            anki_full_screen = self.mw.isFullScreen()
-
-            def toggle_with_key(key):
-                self.mw.app.setActiveWindow(timeline)
-                QTest.keyClick(timeline.focusWidget() or timeline, key)
-                assert self.mw.isFullScreen() == anki_full_screen
-
+            assert all(button.text() != "Full Screen" for button in timeline.findChildren(QPushButton))
+            normal_size = timeline.size()
             timeline.showMaximized()
-            assert timeline.isMaximized()
-            full_screen = enter_full_screen_button(timeline)
-            full_screen.click()
-            assert timeline.isFullScreen() and full_screen.text() == "Exit Full Screen"
-            full_screen.click()
-            assert not timeline.isFullScreen() and timeline.isMaximized()
-
-            toggle_with_key(Qt.Key.Key_F11)
-            assert timeline.isFullScreen()
-            toggle_with_key(Qt.Key.Key_F11)
-            assert not timeline.isFullScreen() and timeline.isMaximized()
+            assert timeline.isMaximized() and not timeline.isFullScreen()
             timeline.showNormal()
-            assert not timeline.isMaximized()
+            assert not timeline.isMaximized() and timeline.size() == normal_size
 
-            toggle_with_key(Qt.Key.Key_F11)
-            assert timeline.isFullScreen()
-            toggle_with_key(Qt.Key.Key_Escape)
-            assert timeline.isVisible() and not timeline.isFullScreen() and not timeline.isMaximized()
-            assert full_screen.text() == "Full Screen"
+            self.mw.app.setActiveWindow(timeline)
+            # Isolate the timeline's own shortcuts from Anki's application-wide F11.
+            action = self.mw.form.actionFullScreen
+            action.setEnabled(False)
+            try:
+                QTest.keyClick(timeline.focusWidget() or timeline, Qt.Key.Key_F11)
+                assert timeline.isVisible() and not timeline.isFullScreen()
+            finally:
+                action.setEnabled(True)
             closed = []
             timeline.finished.connect(closed.append)
-            toggle_with_key(Qt.Key.Key_Escape)
+            QTest.keyClick(timeline.focusWidget() or timeline, Qt.Key.Key_Escape)
             assert closed
 
             reopened = self.open_new_card_timeline()
             assert reopened is not timeline
-            enter_full_screen_button(reopened).click()
-            assert reopened.isFullScreen()
             reopened_finished = []
             reopened.finished.connect(reopened_finished.append)
             self.dialog.close()
@@ -1977,14 +2023,24 @@ class DesktopCheck:
                 assert all(abs(a - b) < .01 for a, b in zip(fit["x"], centered)), fit
                 assert all(abs(a - b) < .02 for a, b in zip(fit["y"], expected)), fit
 
+            def check_equation(state, name, series):
+                weeks = [day / 7 for day in range(len(series))]
+                slope, intercept = linear_regression(weeks, series)
+                entry = next(item for item in state["legend"] if item.startswith(name))
+                match = re.fullmatch(r"y = (-?[0-9.]+)x ([+-]) ([0-9.]+)", entry[len(name) + 3:])
+                assert match is not None, entry
+                assert abs(float(match[1]) - slope) <= 0.000_000_5, entry
+                assert abs(float(f"{match[2]}{match[3]}") - intercept) <= 0.000_000_5, entry
+                return intercept, slope * weeks[-1] + intercept
+
             state = trends()
             assert not any(label.accessibleName() == "Daily workload comparison"
                            for label in dialog.findChildren(QLabel))
             assert state["hidden"] and len(state["fits"]) == 1
             check_values(state["fits"][0], (0, 0), state["centered"])
-            assert "No-new and total trend (0.0)" in state["legend"], state["legend"]
+            check_equation(state, "No-new and total trend", [0] * 31)
             assert not any("cards/day" in entry.lower() for entry in state["legend"])
-            assert "cards per day per week" in self.eval_web(web, """
+            assert "weeks from today" in self.eval_web(web, """
                 document.querySelector("[data-forecast-chart] svg").getAttribute("aria-label")
             """)
 
@@ -1995,9 +2051,11 @@ class DesktopCheck:
             assert (fits["baseline"]["color"], fits["baseline"]["dash"]) != (
                 fits["total"]["color"], fits["total"]["dash"],
             )
-            check_values(fits["baseline"], (453 / 496, 27 / 496), state["centered"])
-            check_values(fits["total"], (273 / 496, 687 / 496), state["centered"])
-            assert "No-new trend (-0.2)" in state["legend"] and "Scenario total trend (+0.2)" in state["legend"]
+            series = project(None, 31, None, 1)
+            baseline = check_equation(state, "No-new trend", series.zero_new)
+            total = check_equation(state, "Scenario total trend", list(map(sum, series.days)))
+            check_values(fits["baseline"], baseline, state["centered"])
+            check_values(fits["total"], total, state["centered"])
 
             rate.setValue(2)
             state = trends()
@@ -2005,12 +2063,13 @@ class DesktopCheck:
             first, last = state["centered"]
             crossing = first + (last - first) * (52 / 360)
             check_values(state["fits"][0], (0, 308 / 31), (crossing, last))
-            assert "No-new and total trend (+2.7)" in state["legend"]
+            assert check_equation(state, "No-new and total trend", [0] * 15 + [8] * 16)[0] < 0
 
             rate.setValue(5)
             state = trends()
             assert len(state["fits"]) == 2
-            assert "No-new trend (+7.0)" in state["legend"] and "Scenario total trend (+7.0)" in state["legend"]
+            check_equation(state, "No-new trend", list(range(31)))
+            check_equation(state, "Scenario total trend", list(range(10, 41)))
 
             self.forecast_ranges(dialog)["9 months"].click()
             rate.setValue(3)
@@ -2018,16 +2077,19 @@ class DesktopCheck:
             rate.setValue(4)
             fifth_day = trends(5)
             assert first_day["barHeight"] == fifth_day["barHeight"] > 0
-            for state, numerator, slope in ((first_day, 1078, "-5.7"), (fifth_day, 1054, "-5.6")):
+            for state, rate_value in ((first_day, 3), (fifth_day, 4)):
                 fit, = state["fits"]
                 assert abs(fit["x"][0] - state["centered"][0]) < .01
-                assert abs(fit["y"][0] - 10_000 * numerator / (270 * 271)) < .001, fit
+                series = project(None, 270, None, rate_value)
+                intercept, end = check_equation(state, "No-new and total trend", series.zero_new)
+                assert abs(fit["y"][0] - intercept) < .001, fit
                 assert abs(fit["y"][1]) < .001, fit
-                assert f"No-new and total trend ({slope})" in state["legend"], state["legend"]
+                first, last = state["centered"]
+                assert abs(fit["x"][1] - (first + (last - first) * intercept / (intercept - end))) < .01
                 assert "5-day averages" in state["legend"]
                 assert not any("cards/day" in entry.lower() for entry in state["legend"])
             rate.setValue(6)
-            assert "No-new and total trend (0.0)" in trends(5)["legend"]
+            check_equation(trends(5), "No-new and total trend", [1] + [0] * 269)
             dialog.close()
 
     def forecast_loading(self):
@@ -2516,6 +2578,8 @@ class DesktopCheck:
             col.set_config("fsrs", True)
 
     def branch_move(self):
+        from anki_deck_preset_manager.preset_updates import save_presets
+
         col = self.mw.col
         decks = col.decks
         presets = {preset["name"]: preset["id"] for preset in decks.all_config()}
@@ -2529,6 +2593,13 @@ class DesktopCheck:
         child = add_deck(col, f"{right_path}::Child", presets["Travel Review"], newLimit=7)
         collision = add_deck(col, "Travel Review", DEFAULT_DECK_CONF_ID)
         col.set_config("fsrs", True, undoable=True)
+        original_source = col._backend.get_deck_config(presets["Language Review"])
+        edited_source = col._backend.get_deck_config(original_source.id)
+        edited_source.config.param_search = f'deck:"{left_path}" -is:suspended'
+        defaults = decks.get_deck_configs_for_update(root).defaults.config.fsrs_params_6
+        edited_source.config.fsrs_params_6[:] = [*defaults[:-1], 0.5]
+        save_presets(col, [edited_source])
+        edited_source = col._backend.get_deck_config(original_source.id)
         add_move_history(col, {root: 8, child: 8})
         for deck_id in (root, child):
             note = col.new_note(col.models.by_name("Basic"))
@@ -2668,6 +2739,7 @@ class DesktopCheck:
         assert self.details.cellWidget(row, 1) is None, "Move must block starting a saved-rate edit"
         assert not self.options_button().isEnabled()
         preview, table, submit, _ = open_preview()
+        assert any("default optimizer search" in label.text() for label in preview.findChildren(QLabel))
         fields = {field.accessibleName(): field for field in preview.findChildren(QLineEdit)}
         fields["New top-level deck name"].setText("Moved Branch")
         assert text_rows(table, 1) == ["Moved Branch", "Moved Branch::Child"]
@@ -2693,7 +2765,34 @@ class DesktopCheck:
         assert decks.name(child) == "Moved Branch::Renamed child"
         clone_id = decks.get_legacy(root)["conf"]
         assert decks.get_legacy(child)["conf"] == clone_id
-        assert len(decks.get_config(clone_id)["fsrsParams6"]) == 21
+        saved = col._backend.get_deck_config(clone_id)
+        assert len(saved.config.fsrs_params_6) == 21
+        assert saved.config.fsrs_params_6 != edited_source.config.fsrs_params_6
+        assert not saved.config.param_search
+        assert col._backend.get_deck_config(original_source.id) == edited_source
+        assert any("FSRS saved new weights" in label.text() for label in self.dialog.findChildren(QLabel))
+
+        native = self.open_options("Moved Branch")
+        optimize = (
+            "[...document.querySelectorAll('button')].find(button => button.textContent.trim() === "
+            + repr(tr.deck_config_optimize_button()) + ")"
+        )
+        wait_until(lambda: self.web_eval(native, f"Boolean({optimize})"), "native Optimize Current Preset")
+        assert self.web_eval(native, """
+            [...document.querySelectorAll('input')].some(input =>
+                input.placeholder === 'preset:"Fitted Branch" -is:suspended' && !input.value
+            )
+        """)
+        self.web_eval(native, f"""
+            window.optimizeMessage = "";
+            window.alert = message => {{ window.optimizeMessage = message; }};
+            ({optimize}).click();
+        """)
+        message = wait_until(lambda: self.web_eval(native, "window.optimizeMessage"),
+                             "the native optimizer retaining the saved weights")
+        assert tr.deck_config_fsrs_params_optimal() in message, message
+        native.close()
+        assert col._backend.get_deck_config(clone_id) == saved
         wait_until(lambda: study_paths("Moved Branch", moved_child),
                    "the moved paths and preserved rate in both study windows")
         undo(parent=self.mw)
@@ -2712,6 +2811,7 @@ class DesktopCheck:
 
         self.dialog.close()
         decks.remove([parent, collision])
+        save_presets(col, [original_source])
         if settings is None:
             col.remove_config("fsrs")
         else:

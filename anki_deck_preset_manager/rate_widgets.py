@@ -2,6 +2,7 @@
 
 from aqt.qt import (
     QAbstractItemView,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QHeaderView,
@@ -10,6 +11,7 @@ from aqt.qt import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSignalBlocker,
     QTableWidget,
     QTableWidgetItem,
     Qt,
@@ -18,7 +20,8 @@ from aqt.qt import (
     pyqtSignal,
 )
 
-from .new_card_rates import INVALID_RATE, MAX_NEW_CARDS, ZeroPreview
+from .inventory import Limit
+from .new_card_rates import INVALID_RATE, MAX_NEW_CARDS, RateScope, ZeroPreview
 
 
 class _RateField(QLineEdit):
@@ -37,16 +40,22 @@ class _RateField(QLineEdit):
 
 
 class DeckRateEditor(QWidget):
-    submitted = pyqtSignal(object)
+    submitted = pyqtSignal(object, object)
     canceled = pyqtSignal()
     validation_changed = pyqtSignal(str)
 
-    def __init__(self, rate: int | None) -> None:
+    def __init__(self, limits: Limit) -> None:
         super().__init__()
-        self.field = _RateField("" if rate is None else str(rate))
-        self.field.setAccessibleName("This deck new cards per day")
-        self.field.setPlaceholderText("Use preset")
-        self.field.setMinimumWidth(self.field.fontMetrics().horizontalAdvance(self.field.placeholderText()) + 14)
+        self._limits = limits
+        self._scope = QComboBox()
+        self._scope.setAccessibleName("New-card limit scope")
+        self._scope.addItem("Preset", RateScope.PRESET)
+        self._scope.addItem("This deck", RateScope.THIS_DECK)
+        self._scope.addItem("Today only", RateScope.TODAY_ONLY)
+        self._scope.setCurrentIndex(self._scope.findData(RateScope.THIS_DECK))
+        self.field = _RateField()
+        self.field.setAccessibleName("Saved new cards per day")
+        self.field.setMinimumWidth(self.field.fontMetrics().horizontalAdvance("Use recurring rate") + 14)
         self._save = QPushButton("Save")
         cancel = QPushButton("Cancel")
         for button in (self._save, cancel):
@@ -54,6 +63,7 @@ class DeckRateEditor(QWidget):
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self._scope)
         layout.addWidget(self.field, 1)
         layout.addWidget(self._save)
         layout.addWidget(cancel)
@@ -62,11 +72,28 @@ class DeckRateEditor(QWidget):
         self.field.textChanged.connect(self._validate)
         self._save.clicked.connect(self._submit)
         cancel.clicked.connect(self.canceled)
+        self._scope.currentIndexChanged.connect(self._show_saved_rate)
+        self._show_saved_rate()
+
+    @property
+    def scope(self) -> RateScope:
+        return self._scope.currentData()
+
+    def _show_saved_rate(self) -> None:
+        rate = self.scope.saved_rate(self._limits)
+        self.field.setPlaceholderText({
+            RateScope.PRESET: "",
+            RateScope.THIS_DECK: "Use preset",
+            RateScope.TODAY_ONLY: "Use recurring rate",
+        }[self.scope])
+        with QSignalBlocker(self.field):
+            self.field.setText("" if rate is None else str(rate))
+            self.field.selectAll()
         self._validate()
 
     def _rate(self) -> int | None:
         text = self.field.text().strip()
-        if not text:
+        if not text and self.scope is not RateScope.PRESET:
             return None
         digits = text.lstrip("0") or "0"
         if text.isascii() and text.isdecimal() and len(digits) <= len(str(MAX_NEW_CARDS)):
@@ -86,7 +113,7 @@ class DeckRateEditor(QWidget):
 
     def _submit(self) -> None:
         if self._save.isEnabled():
-            self.submitted.emit(self._rate())
+            self.submitted.emit(self.scope, self._rate())
 
 
 ZERO_TITLE = "Set New Cards to Zero"

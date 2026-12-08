@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from aqt.operations import QueryOp
 from aqt.qt import (
-    QDialog, QDialogButtonBox, QEvent, QHeaderView, QKeyEvent, QLabel, QTableWidget,
+    QDialog, QDialogButtonBox, QHeaderView, QLabel, QTableWidget,
     QTableWidgetItem, QTimer, Qt, QVBoxLayout, QWidget,
 )
 
@@ -26,12 +26,26 @@ TITLE = "New Card Timeline"
 
 
 class _TimelineItem(QTableWidgetItem):
-    def __init__(self, text: str, order: str | int | float) -> None:
+    def __init__(self, text: str, order: str | int | tuple[int | None, int]) -> None:
         super().__init__(text)
         self.setData(Qt.ItemDataRole.UserRole, order)
 
     def __lt__(self, other: QTableWidgetItem) -> bool:
         return self.data(Qt.ItemDataRole.UserRole) < other.data(Qt.ItemDataRole.UserRole)
+
+
+class _DaysItem(_TimelineItem):
+    def __lt__(self, other: QTableWidgetItem) -> bool:
+        days, remaining = self.data(Qt.ItemDataRole.UserRole)
+        other_days, other_remaining = other.data(Qt.ItemDataRole.UserRole)
+        order = self.tableWidget().horizontalHeader().sortIndicatorOrder()
+        # Qt reverses this comparison for descending sorts. Keep Paused below
+        # numeric estimates in either direction.
+        paused = -inf if order == Qt.SortOrder.DescendingOrder else inf
+        return (
+            (paused if days is None else days, remaining)
+            < (paused if other_days is None else other_days, other_remaining)
+        )
 
 
 class NewCardTimelineDialog(QDialog):
@@ -42,7 +56,6 @@ class NewCardTimelineDialog(QDialog):
             | Qt.WindowType.WindowMinMaxButtonsHint
             | Qt.WindowType.WindowCloseButtonHint,
         )
-        self._maximized_before_full_screen = False
         self._mw = mw
         self._col = col
         self._closed = Event()
@@ -78,9 +91,6 @@ class NewCardTimelineDialog(QDialog):
         caveat.setWordWrap(True)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
-        self._full_screen = buttons.addButton("Full Screen", QDialogButtonBox.ButtonRole.ActionRole)
-        self._full_screen.setAutoDefault(False)
-        self._full_screen.clicked.connect(self._toggle_full_screen)
 
         layout = QVBoxLayout(self)
         layout.addWidget(self._status, 1)
@@ -90,38 +100,6 @@ class NewCardTimelineDialog(QDialog):
         self.resize(740, 380)
         self.finished.connect(self._finish)
         self.refresh()
-
-    def _toggle_full_screen(self) -> None:
-        if not self.isFullScreen():
-            self._maximized_before_full_screen = self.isMaximized()
-            self.showFullScreen()
-        elif self._maximized_before_full_screen:
-            self.showMaximized()
-        else:
-            self.showNormal()
-
-    def event(self, event: QEvent) -> bool:
-        # Anki binds F11 as an application-wide shortcut. Give the active
-        # timeline window the key press before Anki's action can receive it.
-        if (isinstance(event, QKeyEvent) and event.type() == QEvent.Type.ShortcutOverride
-                and event.key() == Qt.Key.Key_F11):
-            event.accept()
-            return True
-        return super().event(event)
-
-    def keyPressEvent(self, event: QKeyEvent) -> None:
-        if event.key() == Qt.Key.Key_F11 or (
-            event.key() == Qt.Key.Key_Escape and self.isFullScreen()
-        ):
-            self._toggle_full_screen()
-            event.accept()
-            return
-        super().keyPressEvent(event)
-
-    def changeEvent(self, event: QEvent) -> None:
-        super().changeEvent(event)
-        if event.type() == QEvent.Type.WindowStateChange:
-            self._full_screen.setText("Exit Full Screen" if self.isFullScreen() else "Full Screen")
 
     def _active(self) -> bool:
         return not self._closed.is_set() and self._mw.col is self._col
@@ -188,10 +166,10 @@ class NewCardTimelineDialog(QDialog):
                 (row.deck, row.deck.casefold()),
                 (str(row.remaining), row.remaining),
                 (str(row.per_day), row.per_day),
-                (days, inf if row.days is None else row.days),
             )
             for column, (text, order) in enumerate(cells):
                 self._table.setItem(row_index, column, _TimelineItem(text, order))
+            self._table.setItem(row_index, 3, _DaysItem(days, (row.days, row.remaining)))
             self._table.item(row_index, 0).setToolTip(row.deck)
             if row.remaining_today != row.per_day:
                 self._table.item(row_index, 2).setToolTip(

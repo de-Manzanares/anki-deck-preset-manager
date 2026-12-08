@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
 from itertools import accumulate, takewhile
 from math import isnan
 from unicodedata import category, normalize
@@ -11,7 +12,6 @@ from anki.collection import Collection, OpChanges
 from anki.deck_config_pb2 import DeckConfig, DeckConfigsForUpdate
 from anki.decks import DeckConfigId, DeckId, UpdateDeckConfigs
 from anki.errors import InvalidInput, NotFoundError
-from anki.search_pb2 import SearchNode
 
 
 MOVE_TITLE = "Move to Top Level"
@@ -78,6 +78,7 @@ class MovePreview:
 class MoveResult:
     changes: OpChanges
     preset_id: DeckConfigId
+    weights_changed: bool
 
 
 class StaleMove(RuntimeError):
@@ -132,29 +133,44 @@ def _validate_current(col: Collection, snapshot: MovePreview, choice: MoveChoice
     return current
 
 
-def _optimize(col: Collection, snapshot: MovePreview, options: DeckConfigsForUpdate) -> tuple[float, ...]:
+def _optimize(
+    col: Collection, snapshot: MovePreview, options: DeckConfigsForUpdate,
+) -> tuple[float, ...] | None:
     settings = snapshot.source.config
     start = settings.ignore_revlogs_before_date
+    current_params = tuple(settings.fsrs_params_6 or settings.fsrs_params_5 or settings.fsrs_params_4)
+    # Match the new preset's default Optimize search before assigning it.
+    # Native did: matches both current and original decks for filtered cards.
+    # Group it so the suspension filter applies to both sets on older Anki.
+    deck_ids = ",".join(str(deck.id) for deck in snapshot.decks)
     try:
         ignore_before_ms = int(
             datetime.fromisoformat(start).replace(tzinfo=timezone.utc).timestamp() * 1000
         ) if start else 0
         response = col._backend.compute_fsrs_params(
-            search=col.build_search_string(SearchNode(deck=snapshot.root.path)),
-            current_params=(
-                settings.fsrs_params_6 or settings.fsrs_params_5 or settings.fsrs_params_4
-                or options.defaults.config.fsrs_params_6
-            ),
+            search=f"(did:{deck_ids}) -is:suspended",
+            current_params=current_params,
             ignore_revlogs_before_ms=ignore_before_ms,
             num_of_relearning_steps=sum(1 for _ in takewhile(
                 lambda minutes: minutes < 1440, accumulate(settings.relearn_steps),
             )),
-            health_check=False,
+            health_check=options.fsrs_health_check,
         )
     except Exception as error:
         raise RuntimeError(f"Unable to optimize FSRS for this branch. {error}") from error
-    if not response.fsrs_items or not response.params:
+    if not response.fsrs_items:
         raise RuntimeError("This branch has too little usable review history to optimize FSRS.")
+    if not response.params:
+        return None
+    # Native Deck Options keeps the current values when their four-decimal
+    # representations match, and does not materialize implicit defaults.
+    precision = Decimal("0.0001")
+    if len(current_params) == len(response.params) and all(
+        Decimal(before).quantize(precision, rounding=ROUND_HALF_UP)
+        == Decimal(after).quantize(precision, rounding=ROUND_HALF_UP)
+        for before, after in zip(current_params, response.params)
+    ):
+        return None
     return tuple(response.params)
 
 
@@ -217,10 +233,12 @@ def move_to_top_level(col: Collection, snapshot: MovePreview, choice: MoveChoice
         if validated.source.config.ignore_revlogs_before_date > cutoff:
             raise RuntimeError("Check the date for ignoring reviews in the source preset’s Deck Options.")
         clone = DeckConfig(name=choice.preset_name, config=validated.source.config)
-        clone.config.fsrs_params_6[:] = weights
+        clone.config.ClearField("param_search")
+        if weights is not None:
+            clone.config.fsrs_params_6[:] = weights
         step = col.add_custom_undo_entry(MOVE_TITLE)
         try:
-            result = _apply_move(col, validated, choice, clone, options, step)
+            result = _apply_move(col, validated, choice, clone, options, step, weights is not None)
         except Exception:
             _discard_failed_undo_step(col, step)
             raise
@@ -260,6 +278,7 @@ def _apply_move(
     clone: DeckConfig,
     options: DeckConfigsForUpdate,
     step: int,
+    weights_changed: bool,
 ) -> MoveResult:
     root_id = preview.root.id
     original_settings = {key: col.get_config(key, _MISSING) for key in _PRESET_SAVE_SETTINGS}
@@ -282,6 +301,9 @@ def _apply_move(
         for entry in col.decks.get_deck_configs_for_update(root_id).all_config
         if entry.config.name == choice.preset_name
     )
+    saved = col._backend.get_deck_config(preset_id).config
+    if saved.fsrs_params_6 != clone.config.fsrs_params_6 or saved.param_search:
+        raise RuntimeError("Anki did not save the new preset’s FSRS weights and optimizer search.")
     col.decks.rename(root_id, choice.deck_name)
     col.merge_undo_entries(step)
     for deck, path in zip(preview.decks, preview.proposed_paths(choice)):
@@ -291,7 +313,7 @@ def _apply_move(
         updated.normal.config_id = preset_id
         col._backend.update_deck(updated)
         changes = col.merge_undo_entries(step)
-    return MoveResult(changes, preset_id)
+    return MoveResult(changes, preset_id, weights_changed)
 
 
 def _discard_failed_undo_step(col: Collection, step: int) -> None:

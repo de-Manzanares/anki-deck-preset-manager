@@ -41,6 +41,7 @@ class Preset:
 class Inventory:
     presets: tuple[Preset, ...]
     day_cutoff: int
+    study_day: int
 
 
 def deck_limit(deck: DeckDict, key: str, preset: int, study_day: int) -> Limit:
@@ -85,4 +86,5 @@ def read_inventory(
             for preset_id, config in configs.items()
         ),
         day_cutoff,
+        study_day,
     )
