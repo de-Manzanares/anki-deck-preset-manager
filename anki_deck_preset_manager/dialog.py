@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
+from html import escape
 from math import ceil
 from time import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
-from anki.decks import DEFAULT_DECK_CONF_ID
 from aqt import gui_hooks
 from aqt.deckoptions import DeckOptionsDialog
 from aqt.operations import CollectionOp, QueryOp
 from aqt.qt import (
     QAbstractItemView,
-    QAction,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -44,6 +43,7 @@ from aqt.qt import (
     QVBoxLayout,
     QWidget,
 )
+from aqt.utils import closeTooltip, tooltip
 
 from .forecast_dialog import TITLE as FORECAST_TITLE, ForecastDialog
 from .inventory import AssignedDeck, Inventory, Limit, Preset, read_inventory
@@ -72,25 +72,28 @@ from .removal import (
     StaleRemoval,
     read_removal_preview,
     remove_unused_presets,
-    unused_presets,
 )
 
 from .rename import RenameChoice, RenamePreview, StaleRename, read_rename_preview, rename_presets
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from anki.collection import Collection, OpChanges
     from anki.decks import DeckConfigId
     from aqt.main import AnkiQt
-    from aqt.qt import QModelIndex, QPoint, QSize
+    from aqt.qt import QAction, QModelIndex, QPoint, QSize
 
 
 TITLE = "Deck Preset Manager"
 RENAME_TITLE = "Rename Presets from Deck Names"
+NO_UNUSED_PRESETS = "No unused presets to remove."
 NO_ELIGIBLE_RENAMES = "No presets are eligible to rename."
 DECK_LAYOUT = "deck_layout"
 DECK_ROLE = Qt.ItemDataRole.UserRole
 MOVE_DECK_ROLE = DECK_ROLE + 1
 NEW_RATE_COLUMN = 1
+Preview = TypeVar("Preview")
 
 
 class _DeckTreeDelegate(QStyledItemDelegate):
@@ -396,18 +399,34 @@ class _RenamePreview(QDialog):
 class PresetManager:
     def __init__(self, mw: AnkiQt) -> None:
         self._mw = mw
-        self._dialog: PresetDialog | None = None
+        self._session: _PresetSession | None = None
         self._profile_active = False
-        self._action = QAction(TITLE, mw)
-        self._action.setEnabled(False)
-        self._action.triggered.connect(self._open)
-        mw.form.menuTools.addAction(self._action)
+        self._menu = mw.form.menuTools.addMenu(TITLE)
+        self._menu.setEnabled(False)
+        self._menu.addAction("Preset Browser…", lambda: self._launch(_PresetSession.open_browser))
+        self._edit_actions = (
+            self._menu.addAction(
+                "Remove Unused Presets…", lambda: self._launch(_PresetSession.preview_unused)
+            ),
+            self._menu.addAction(
+                f"{RENAME_TITLE}…", lambda: self._launch(_PresetSession.preview_rename)
+            ),
+            self._menu.addAction(
+                f"{ZERO_TITLE}…", lambda: self._launch(_PresetSession.preview_zero_rates)
+            ),
+        )
+        self._menu.addAction(f"{FORECAST_TITLE}…", lambda: self._launch(_PresetSession.open_forecast))
+        self._menu.addAction(f"{TIMELINE_TITLE}…", lambda: self._launch(_PresetSession.open_timeline))
         gui_hooks.profile_did_open.append(self._profile_opened)
         gui_hooks.profile_will_close.append(self._profile_closing)
         gui_hooks.collection_will_temporarily_close.append(self._collection_closing)
         gui_hooks.collection_did_temporarily_close.append(self._collection_reopened)
         gui_hooks.day_did_change.append(self._day_changed)
         gui_hooks.operation_did_execute.append(self._operation_executed)
+
+    def _launch(self, launch: Callable[[_PresetSession], None]) -> None:
+        if self._session is not None and self._session.active:
+            launch(self._session)
 
     def _profile_opened(self) -> None:
         self._profile_active = True
@@ -418,47 +437,347 @@ class PresetManager:
         self._collection_closing(self._mw.col)
 
     def _collection_reopened(self, col: Collection | None) -> None:
-        self._action.setEnabled(self._profile_active and col is not None)
+        if self._session is not None:
+            if self._session.owns(col):
+                return
+            self._collection_closing(self._mw.col)
+        if self._profile_active and col is not None and self._mw.col is col:
+            self._session = _PresetSession(self._mw, col, self._edit_actions)
+            self._menu.setEnabled(True)
 
-    def _collection_closing(self, col: Collection | None) -> None:
-        self._action.setEnabled(False)
-        if self._dialog is not None:
-            self._dialog.close()
+    def _collection_closing(self, _col: Collection | None) -> None:
+        self._menu.setEnabled(False)
+        if self._session is not None:
+            self._session.close()
+            self._session = None
 
     def _day_changed(self) -> None:
-        if self._dialog is not None:
-            self._dialog.refresh()
-            self._dialog.refresh_study_estimates()
+        if self._session is not None and self._session.active:
+            self._session.day_changed()
 
     def _operation_executed(self, changes: OpChanges, initiator: object | None) -> None:
-        if self._profile_active and self._dialog is not None:
-            if changes.deck or changes.deck_config:
-                self._dialog.collection_changed(initiator)
-            if changes.deck or changes.deck_config or changes.card or changes.config:
-                self._dialog.refresh_study_estimates()
+        if self._session is not None and self._session.active:
+            self._session.operation_executed(changes, initiator)
 
-    def _open(self) -> None:
-        col = self._mw.col
-        if col is None or not self._action.isEnabled():
-            return
+
+class _PresetSession:
+    """Own the collection-specific windows opened by Anki's Tools submenu."""
+
+    def __init__(self, mw: AnkiQt, col: Collection, edit_actions: tuple[QAction, ...]) -> None:
+        self._mw = mw
+        self._col: Collection | None = col
+        self._edit_actions = edit_actions
+        self._dialog: PresetDialog | None = None
+        self._forecast: ForecastDialog | None = None
+        self._timeline: NewCardTimelineDialog | None = None
+        self._forecast_saved_rates = False
+        self._preview: QDialog | None = None
+        self._pending = False
+        self._update_controls()
+
+    @property
+    def active(self) -> bool:
+        return self._col is not None and self.owns(self._mw.col)
+
+    @property
+    def busy(self) -> bool:
+        return self._pending or self._preview is not None
+
+    def owns(self, col: Collection | None) -> bool:
+        return self._col is not None and self._col is col
+
+    def close(self) -> None:
+        self._col = None
+        closeTooltip()
+        for window in (self._preview, self._forecast, self._timeline, self._dialog):
+            if window is not None:
+                window.close()
+
+    def day_changed(self) -> None:
         if self._dialog is not None:
-            self._dialog.raise_()
-            self._dialog.activateWindow()
             self._dialog.refresh()
-            return
+        self._refresh_study_estimates()
 
-        dialog = PresetDialog(self._mw, col)
-        self._dialog = dialog
-        dialog.finished.connect(self._dialog_closed)
-        dialog.show()
-        dialog.refresh()
+    def operation_executed(self, changes: OpChanges, initiator: object | None) -> None:
+        if self._dialog is not None and (changes.deck or changes.deck_config):
+            self._dialog.collection_changed(initiator)
+        if changes.deck or changes.deck_config or changes.card or changes.config:
+            self._refresh_study_estimates()
+
+    def open_browser(self) -> None:
+        col = self._col
+        if col is None:
+            return
+        if self._dialog is None:
+            self._dialog = PresetDialog(self._mw, col, self)
+            self._dialog.finished.connect(self._dialog_closed)
+        _show_window(self._dialog)
+        self._dialog.refresh()
 
     def _dialog_closed(self) -> None:
         self._dialog = None
+        # New forecasts start at their defaults after the browser closes.
+        # An already-open forecast retains its controls.
+        self._forecast_saved_rates = False
+        self.update_edit_actions()
+
+    def open_forecast(self) -> None:
+        col = self._col
+        if col is None:
+            return
+        if self._forecast is None:
+            self._forecast = ForecastDialog(
+                self._mw, self._mw, col, saved_rates=self._forecast_saved_rates,
+            )
+            self._forecast.finished.connect(self._forecast_closed)
+        _show_window(self._forecast)
+
+    def _forecast_closed(self) -> None:
+        self._forecast = None
+
+    def open_timeline(self) -> None:
+        col = self._col
+        if col is None:
+            return
+        if self._timeline is None:
+            self._timeline = NewCardTimelineDialog(self._mw, self._mw, col)
+            self._timeline.finished.connect(self._timeline_closed)
+        _show_window(self._timeline)
+
+    def _timeline_closed(self) -> None:
+        self._timeline = None
+
+    def _refresh_study_estimates(self) -> None:
+        if self._forecast is not None:
+            self._forecast.refresh()
+        if self._timeline is not None:
+            self._timeline.refresh()
+
+    def use_saved_rates(self) -> None:
+        self._forecast_saved_rates = True
+        if self._forecast is not None:
+            self._forecast.show_saved_rates()
+
+    def _can_edit(self) -> bool:
+        return self.active and not self.busy and (self._dialog is None or not self._dialog.busy)
+
+    def update_edit_actions(self) -> None:
+        if self.active:
+            ready = self._can_edit()
+            for action in self._edit_actions:
+                action.setEnabled(ready)
+
+    def _update_controls(self) -> None:
+        self.update_edit_actions()
+        if self._dialog is not None:
+            self._dialog.update_deck_controls()
+
+    def _start_preview(
+        self,
+        read: Callable[[Collection], Preview],
+        ready: Callable[[Preview], None],
+        failed: Callable[[Exception], None],
+    ) -> None:
+        if not self._can_edit():
+            return
+        closeTooltip()
+        self._pending = True
+        self._update_controls()
+
+        def load(active_col: Collection | None) -> Preview:
+            return read(self._require_collection(active_col))
+
+        def loaded(snapshot: Preview) -> None:
+            if self.active:
+                self._pending = False
+                ready(snapshot)
+                self._update_controls()
+
+        def report(error: Exception) -> None:
+            if self.active:
+                self._pending = False
+                failed(error)
+                self._update_controls()
+
+        QueryOp(parent=self._mw, op=load, success=loaded).failure(report).run_in_background()
+
+    def _open_preview(self, preview: QDialog, finished: Callable[[int], None]) -> None:
+        self._preview = preview
+
+        def closed(result: int) -> None:
+            self._preview = None
+            if self.active:
+                finished(result)
+                self._update_controls()
+
+        preview.finished.connect(closed)
+        preview.open()
+
+    def _apply(
+        self,
+        write: Callable[[Collection], OpChanges],
+        succeeded: Callable[[], None],
+        failed: Callable[[Exception], None],
+    ) -> None:
+        self._pending = True
+        self._update_controls()
+
+        def perform(active_col: Collection | None) -> OpChanges:
+            return write(self._require_collection(active_col))
+
+        def success(_changes: OpChanges) -> None:
+            if self.active:
+                self._pending = False
+                succeeded()
+                self._update_controls()
+
+        def failure(error: Exception) -> None:
+            if self.active:
+                self._pending = False
+                self._mw.update_undo_actions()
+                failed(error)
+                if self._dialog is not None:
+                    self._dialog.request_refresh()
+                self._update_controls()
+
+        CollectionOp(parent=self._mw, op=perform).success(success).failure(failure).run_in_background(
+            initiator=self,
+        )
+
+    def _require_collection(self, col: Collection | None) -> Collection:
+        if col is None or not self.owns(col) or col.db is None:
+            raise RuntimeError("The collection is unavailable.")
+        return col
+
+    def _report(self, message: str) -> None:
+        tooltip(escape(message), parent=self._mw)
+        if self._dialog is not None:
+            self._dialog.show_feedback(message)
+
+    def preview_zero_rates(self) -> None:
+        self._start_preview(read_zero_preview, self._show_zero_preview, self._report_zero_error)
+
+    def _show_zero_preview(self, snapshot: ZeroPreview, *, stale: bool = False) -> None:
+        preview = ZeroRatePreview(self._mw, snapshot, stale=stale)
+        self._open_preview(preview, lambda result: self._finish_zero_preview(snapshot, result))
+
+    def _finish_zero_preview(self, snapshot: ZeroPreview, result: int) -> None:
+        if result == QDialog.DialogCode.Accepted and snapshot.has_changes:
+            def succeeded() -> None:
+                self.use_saved_rates()
+                self._report("Set new cards to zero for this profile.")
+
+            self._apply(lambda col: zero_new_card_rates(col, snapshot), succeeded, self._report_zero_error)
+
+    def _report_zero_error(self, error: Exception) -> None:
+        if isinstance(error, StaleZeroPreview):
+            self._show_zero_preview(error.preview, stale=True)
+        else:
+            self._report(f"Unable to set new cards to zero. {error}")
+
+    def preview_rename(self) -> None:
+        def ready(snapshot: RenamePreview) -> None:
+            if snapshot.rows:
+                self._show_rename_preview(snapshot)
+            else:
+                self._report(NO_ELIGIBLE_RENAMES)
+
+        self._start_preview(
+            read_rename_preview, ready,
+            lambda error: self._report(f"Unable to load the rename preview. {error}"),
+        )
+
+    def _show_rename_preview(
+        self,
+        snapshot: RenamePreview,
+        previous: dict[DeckConfigId, RenameChoice] | None = None,
+        notice: str = "",
+    ) -> None:
+        preview = _RenamePreview(self._mw, snapshot, previous, notice)
+        self._open_preview(preview, lambda result: self._finish_rename_preview(preview, result))
+
+    def _finish_rename_preview(self, preview: _RenamePreview, result: int) -> None:
+        if result != QDialog.DialogCode.Accepted:
+            return
+        snapshot = preview.snapshot
+        choices = preview.choices()
+        count = len(snapshot.proposed_names(choices))
+        if not count:
+            return
+
+        def failed(error: Exception) -> None:
+            if not isinstance(error, StaleRename):
+                self._show_rename_preview(snapshot, choices, f"Unable to rename presets. {error}")
+            elif error.preview.rows:
+                old = {row.id: row for row in snapshot.rows}
+                retained = {
+                    row.id: choices[row.id] for row in error.preview.rows
+                    if row.id in choices and old.get(row.id) == row
+                }
+                self._show_rename_preview(
+                    error.preview, retained,
+                    "Rename details changed. Review the updated preview and confirm again.",
+                )
+            else:
+                self._report(NO_ELIGIBLE_RENAMES)
+
+        noun = "preset" if count == 1 else "presets"
+        self._apply(
+            lambda col: rename_presets(col, snapshot, choices),
+            lambda: self._report(f"Renamed {count} {noun}."),
+            failed,
+        )
+
+    def preview_unused(self) -> None:
+        self._start_preview(read_removal_preview, self._show_removal_preview, self._report_removal_error)
+
+    def _show_removal_preview(
+        self,
+        snapshot: RemovalPreview,
+        previous: dict[DeckConfigId, str] | None = None,
+    ) -> None:
+        if not snapshot.presets:
+            self._report(NO_UNUSED_PRESETS)
+            return
+        preview = _RemovalPreview(self._mw, snapshot, previous)
+        self._open_preview(preview, lambda result: self._finish_removal_preview(preview, result))
+
+    def _finish_removal_preview(self, preview: _RemovalPreview, result: int) -> None:
+        if result != QDialog.DialogCode.Accepted:
+            return
+        checked = preview.checked_presets()
+        if not checked:
+            return
+        confirmed_copy = preview.snapshot.weight_copy(checked)
+
+        def failed(error: Exception) -> None:
+            if isinstance(error, StaleRemoval):
+                self._show_removal_preview(error.preview, checked)
+            else:
+                self._report_removal_error(error)
+
+        count = len(checked)
+        noun = "preset" if count == 1 else "presets"
+        self._apply(
+            lambda col: remove_unused_presets(col, checked, confirmed_copy),
+            lambda: self._report(f"Removed {count} {noun}."),
+            failed,
+        )
+
+    def _report_removal_error(self, error: Exception) -> None:
+        self._report(f"Unable to remove unused presets. {error}")
+
+
+def _show_window(window: QDialog) -> None:
+    if window.isMinimized():
+        window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
+    window.show()
+    window.raise_()
+    window.activateWindow()
 
 
 class PresetDialog(QDialog):
-    def __init__(self, mw: AnkiQt, col: Collection) -> None:
+    def __init__(self, mw: AnkiQt, col: Collection, session: _PresetSession) -> None:
         super().__init__(
             mw,
             Qt.WindowType.Window
@@ -467,6 +786,7 @@ class PresetDialog(QDialog):
         )
         self._mw = mw
         self._col: Collection | None = col
+        self._session = session
         self._closed = False
         self._loading = False
         self._refresh_pending = False
@@ -475,7 +795,6 @@ class PresetDialog(QDialog):
         self._refresh_timer.timeout.connect(self.refresh)
         self._presets: tuple[Preset, ...] = ()
         self._study_day = 0
-        self._unused_presets: tuple[Preset, ...] = ()
         self._visible_presets: list[Preset] = []
         self._visible_decks: tuple[AssignedDeck, ...] = ()
         config = mw.addonManager.getConfig(__name__) or {}
@@ -483,18 +802,9 @@ class PresetDialog(QDialog):
         self._sort_column = 0
         self._ascending = True
         self._native_options: DeckOptionsDialog | None = None
-        self._forecast: ForecastDialog | None = None
-        self._timeline: NewCardTimelineDialog | None = None
-        self._forecast_saved_rates = False
         self._rate_editor: DeckRateEditor | None = None
         self._rate_item: QTableWidgetItem | QTreeWidgetItem | None = None
         self._saving_rate = False
-        self._zero_preview: ZeroRatePreview | None = None
-        self._zeroing = False
-        self._removal_preview: _RemovalPreview | None = None
-        self._removing = False
-        self._rename_preview: _RenamePreview | None = None
-        self._renaming = False
         self._move_preview: _MovePreview | None = None
         self._moving = False
         self._select_after_move: DeckConfigId | None = None
@@ -511,15 +821,6 @@ class PresetDialog(QDialog):
         menu.setNativeMenuBar(False)
         view = menu.addMenu("View")
         view.addAction("Settings…", self._open_settings)
-        tools = menu.addMenu("Tools")
-        self._remove_unused = tools.addAction("Remove Unused Presets…", self._preview_unused)
-        self._remove_unused.setEnabled(False)
-        self._rename_presets = tools.addAction(f"{RENAME_TITLE}…", self._preview_rename)
-        self._rename_presets.setEnabled(False)
-        self._zero_rates = tools.addAction(f"{ZERO_TITLE}…", self._preview_zero_rates)
-        self._zero_rates.setEnabled(False)
-        tools.addAction(f"{FORECAST_TITLE}…", self._open_forecast)
-        tools.addAction(f"{TIMELINE_TITLE}…", self._open_timeline)
 
         self._search = QLineEdit()
         self._search.setPlaceholderText("Preset name or deck path")
@@ -541,7 +842,7 @@ class PresetDialog(QDialog):
 
         deck_headers = ("Deck path", "New cards per day", "Maximum reviews per day")
         self._deck_table = _table("Assigned decks", deck_headers)
-        self._deck_table.itemSelectionChanged.connect(self._update_options_button)
+        self._deck_table.itemSelectionChanged.connect(self.update_deck_controls)
         self._deck_table.cellDoubleClicked.connect(self._open_clicked_deck_options)
 
         self._deck_tree = QTreeWidget()
@@ -552,7 +853,7 @@ class PresetDialog(QDialog):
         self._deck_tree.setWordWrap(True)
         self._deck_tree_delegate = _DeckTreeDelegate(self._deck_tree, self._deck_table)
         self._deck_tree.setItemDelegate(self._deck_tree_delegate)
-        self._deck_tree.itemSelectionChanged.connect(self._update_options_button)
+        self._deck_tree.itemSelectionChanged.connect(self.update_deck_controls)
         self._deck_tree.itemDoubleClicked.connect(self._open_clicked_tree_options)
         for deck_view, header in (
             (self._deck_table, self._deck_table.horizontalHeader()),
@@ -618,50 +919,16 @@ class PresetDialog(QDialog):
         layout.addWidget(buttons)
         self.finished.connect(self._on_finished)
 
-    def _open_forecast(self) -> None:
-        col = self._col
-        if col is None or self._mw.col is not col:
-            return
-        if self._forecast is None:
-            self._forecast = ForecastDialog(
-                self, self._mw, col, saved_rates=self._forecast_saved_rates,
-            )
-            self._forecast.finished.connect(self._forecast_closed)
-        self._forecast.show()
-        self._forecast.raise_()
-        self._forecast.activateWindow()
+    @property
+    def busy(self) -> bool:
+        return (
+            self._loading or self._moving or self._move_preview is not None
+            or self._rate_editor is not None or self._saving_rate
+            or self._native_options is not None
+        )
 
-    def _forecast_closed(self) -> None:
-        self._forecast = None
-
-    def _open_timeline(self) -> None:
-        col = self._col
-        if col is None or self._mw.col is not col:
-            return
-        if self._timeline is None:
-            self._timeline = NewCardTimelineDialog(self, self._mw, col)
-            self._timeline.finished.connect(self._timeline_closed)
-        self._timeline.show()
-        self._timeline.raise_()
-        self._timeline.activateWindow()
-
-    def _timeline_closed(self) -> None:
-        self._timeline = None
-
-    def refresh_forecast(self) -> None:
-        if self._forecast is not None:
-            self._forecast.refresh()
-
-    def refresh_study_estimates(self) -> None:
-        self.refresh_forecast()
-        if self._timeline is not None:
-            self._timeline.refresh()
-
-    def _saved_rates_changed(self, feedback: str) -> None:
-        self._tool_feedback = feedback
-        self._forecast_saved_rates = True
-        if self._forecast is not None:
-            self._forecast.show_saved_rates()
+    def show_feedback(self, message: str) -> None:
+        self._tool_feedback = message
         self.request_refresh()
 
     def _open_settings(self) -> None:
@@ -702,26 +969,15 @@ class PresetDialog(QDialog):
         self._refresh_pending = False
         self._rollover.stop()
         self._presets = ()
-        self._unused_presets = ()
         self._visible_presets.clear()
         self._visible_decks = ()
-        if self._forecast is not None:
-            self._forecast.close()
-        if self._timeline is not None:
-            self._timeline.close()
-        if self._zero_preview is not None:
-            self._zero_preview.reject()
-        if self._removal_preview is not None:
-            self._removal_preview.reject()
-        if self._rename_preview is not None:
-            self._rename_preview.reject()
         if self._move_preview is not None:
             self._move_preview.reject()
         if self._native_options is not None:
             self._native_options.require_close()
 
     def collection_changed(self, initiator: object | None) -> None:
-        if initiator is not self:
+        if initiator is not self and initiator is not self._session:
             self._tool_feedback = ""
         self.request_refresh()
 
@@ -745,8 +1001,7 @@ class PresetDialog(QDialog):
         self._loading = True
         self._status.setText("Loading presets…")
         self._status.setToolTip("")
-        self._update_options_button()
-        self._update_tool_actions()
+        self._update_controls()
 
         def load(active_col: Collection | None) -> Inventory | None:
             if not self._closed and active_col is col and col.db is not None:
@@ -761,9 +1016,8 @@ class PresetDialog(QDialog):
         if not self._accept_refresh_result():
             return
         self._presets = ()
-        self._unused_presets = ()
         self._show_presets()
-        self._update_tool_actions()
+        self._update_controls()
         self._status.setText("Unable to load deck presets.")
         self._status.setToolTip(str(error))
 
@@ -775,7 +1029,6 @@ class PresetDialog(QDialog):
             return
         self._presets = inventory.presets
         self._study_day = inventory.study_day
-        self._unused_presets = unused_presets(inventory.presets)
         preferred = self._select_after_move
         self._select_after_move = None
         if preferred is not None:
@@ -785,7 +1038,7 @@ class PresetDialog(QDialog):
                 with QSignalBlocker(self._search):
                     self._search.clear()
         self._show_presets(preferred=preferred)
-        self._update_tool_actions()
+        self._update_controls()
         # The inventory can stay open outside the main window's day-change path.
         delay_ms = max(100, ceil((inventory.day_cutoff - time()) * 1000))
         self._rollover.start(delay_ms)
@@ -847,20 +1100,9 @@ class PresetDialog(QDialog):
                 or ("" if visible else "No presets match your search.")
             )
 
-    def _update_tool_actions(self) -> None:
-        ready = (
-            not self._loading and not self._removing and not self._renaming
-            and not self._moving and self._move_preview is None
-            and self._removal_preview is None and self._rename_preview is None
-            and self._rate_editor is None and not self._saving_rate
-            and self._zero_preview is None and not self._zeroing
-        )
-        self._zero_rates.setEnabled(ready and bool(self._presets) and self._native_options is None)
-        self._remove_unused.setEnabled(ready and bool(self._unused_presets))
-        self._rename_presets.setEnabled(ready and any(
-            preset.decks and preset.id != DEFAULT_DECK_CONF_ID for preset in self._presets
-        ))
-        self._update_options_button()
+    def _update_controls(self) -> None:
+        self._session.update_edit_actions()
+        self.update_deck_controls()
 
     def _preview_move(self, target: AssignedDeck | None) -> None:
         col = self._col
@@ -868,7 +1110,7 @@ class PresetDialog(QDialog):
             return
         self._tool_feedback = ""
         self._moving = True
-        self._update_tool_actions()
+        self._update_controls()
 
         def load(active_col: Collection | None) -> MovePreview:
             if self._closed or active_col is not col or col.db is None:
@@ -893,7 +1135,7 @@ class PresetDialog(QDialog):
     ) -> None:
         preview = _MovePreview(self, snapshot, previous, notice)
         self._move_preview = preview
-        self._update_tool_actions()
+        self._update_controls()
         preview.finished.connect(lambda result: self._finish_move_preview(preview, result))
         preview.open()
 
@@ -903,12 +1145,12 @@ class PresetDialog(QDialog):
         if col is None or self._mw.col is not col:
             return
         if result != QDialog.DialogCode.Accepted:
-            self._update_tool_actions()
+            self._update_controls()
             return
         snapshot = preview.snapshot
         choice = preview.choice()
         self._moving = True
-        self._update_tool_actions()
+        self._update_controls()
 
         def perform(active_col: Collection | None) -> MoveResult:
             if self._closed or active_col is not col or col.db is None:
@@ -942,260 +1184,6 @@ class PresetDialog(QDialog):
             initiator=self,
         )
 
-    def _preview_zero_rates(self) -> None:
-        col = self._col
-        if col is None or not self._zero_rates.isEnabled():
-            return
-        self._tool_feedback = ""
-        self._zeroing = True
-        self._update_tool_actions()
-        self._update_options_button()
-
-        def load(active_col: Collection | None) -> ZeroPreview | None:
-            if not self._closed and active_col is col and col.db is not None:
-                return read_zero_preview(col)
-            return None
-
-        def loaded(snapshot: ZeroPreview | None) -> None:
-            if self._col is not col or self._mw.col is not col:
-                return
-            self._zeroing = False
-            if snapshot is not None:
-                self._show_zero_preview(snapshot)
-
-        QueryOp(parent=self, op=load, success=loaded).failure(self._report_zero_error).run_in_background()
-
-    def _show_zero_preview(self, snapshot: ZeroPreview, *, stale: bool = False) -> None:
-        preview = ZeroRatePreview(self, snapshot, stale=stale)
-        self._zero_preview = preview
-        self._update_tool_actions()
-        preview.finished.connect(lambda result: self._finish_zero_preview(preview, result))
-        preview.open()
-
-    def _finish_zero_preview(self, preview: ZeroRatePreview, result: int) -> None:
-        self._zero_preview = None
-        col = self._col
-        if col is None or self._mw.col is not col:
-            return
-        snapshot = preview.snapshot
-        if result != QDialog.DialogCode.Accepted or not snapshot.has_changes:
-            self._update_tool_actions()
-            self._update_options_button()
-            return
-        self._zeroing = True
-        self._update_tool_actions()
-
-        def perform(active_col: Collection | None) -> OpChanges:
-            if self._closed or active_col is not col or col.db is None:
-                raise RuntimeError("The collection is unavailable.")
-            return zero_new_card_rates(col, snapshot)
-
-        def succeeded(_changes: OpChanges) -> None:
-            if self._col is col and self._mw.col is col:
-                self._zeroing = False
-                self._saved_rates_changed("Set new cards to zero for this profile.")
-
-        CollectionOp(parent=self, op=perform).success(succeeded).failure(
-            self._report_zero_error
-        ).run_in_background(initiator=self)
-
-    def _report_zero_error(self, error: Exception) -> None:
-        if self._col is None or self._mw.col is not self._col:
-            return
-        self._zeroing = False
-        if isinstance(error, StaleZeroPreview):
-            self._show_zero_preview(error.preview, stale=True)
-        else:
-            self._mw.update_undo_actions()
-            self._tool_feedback = f"Unable to set new cards to zero. {error}"
-        self.request_refresh()
-
-    def _preview_rename(self) -> None:
-        col = self._col
-        if col is None or not self._rename_presets.isEnabled():
-            return
-        self._tool_feedback = ""
-        self._renaming = True
-        self._update_tool_actions()
-
-        def load(active_col: Collection | None) -> RenamePreview | None:
-            if not self._closed and active_col is col and col.db is not None:
-                return read_rename_preview(col)
-            return None
-
-        def loaded(snapshot: RenamePreview | None) -> None:
-            if self._col is not col or self._mw.col is not col:
-                return
-            self._renaming = False
-            if snapshot is not None and snapshot.rows:
-                self._show_rename_preview(snapshot)
-            else:
-                self._tool_feedback = NO_ELIGIBLE_RENAMES
-                self.refresh()
-
-        def failed(error: Exception) -> None:
-            if self._col is not col or self._mw.col is not col:
-                return
-            self._renaming = False
-            self._tool_feedback = f"Unable to load the rename preview. {error}"
-            self.refresh()
-
-        QueryOp(parent=self, op=load, success=loaded).failure(failed).run_in_background()
-
-    def _show_rename_preview(
-        self,
-        snapshot: RenamePreview,
-        previous: dict[DeckConfigId, RenameChoice] | None = None,
-        notice: str = "",
-    ) -> None:
-        preview = _RenamePreview(self, snapshot, previous, notice)
-        self._rename_preview = preview
-        self._update_tool_actions()
-        preview.finished.connect(lambda result: self._finish_rename_preview(preview, result))
-        preview.open()
-
-    def _finish_rename_preview(self, preview: _RenamePreview, result: int) -> None:
-        self._rename_preview = None
-        col = self._col
-        if col is None or self._mw.col is not col:
-            return
-        if result != QDialog.DialogCode.Accepted:
-            self._update_tool_actions()
-            return
-
-        snapshot = preview.snapshot
-        choices = preview.choices()
-        proposed = snapshot.proposed_names(choices)
-        if not proposed:
-            self._update_tool_actions()
-            return
-        self._renaming = True
-        self._update_tool_actions()
-
-        def perform(active_col: Collection | None) -> OpChanges:
-            if self._closed or active_col is not col or col.db is None:
-                raise RuntimeError("The collection is unavailable.")
-            return rename_presets(col, snapshot, choices)
-
-        def succeeded(_changes: OpChanges) -> None:
-            if self._col is not col or self._mw.col is not col:
-                return
-            self._renaming = False
-            count = len(proposed)
-            noun = "preset" if count == 1 else "presets"
-            self._tool_feedback = f"Renamed {count} {noun}."
-            self.request_refresh()
-
-        def failed(error: Exception) -> None:
-            if self._col is not col or self._mw.col is not col:
-                return
-            self._renaming = False
-            if not isinstance(error, StaleRename):
-                self._show_rename_preview(snapshot, choices, f"Unable to rename presets. {error}")
-            elif error.preview.rows:
-                old = {row.id: row for row in snapshot.rows}
-                retained = {
-                    row.id: choices[row.id] for row in error.preview.rows
-                    if row.id in choices and old.get(row.id) == row
-                }
-                self._show_rename_preview(
-                    error.preview, retained,
-                    "Rename details changed. Review the updated preview and confirm again.",
-                )
-            else:
-                self._tool_feedback = NO_ELIGIBLE_RENAMES
-            self.refresh()
-
-        CollectionOp(parent=self, op=perform).success(succeeded).failure(failed).run_in_background(
-            initiator=self,
-        )
-
-    def _preview_unused(self) -> None:
-        col = self._col
-        if col is None or not self._remove_unused.isEnabled():
-            return
-        self._tool_feedback = ""
-        self._removing = True
-        self._update_tool_actions()
-
-        def load(active_col: Collection | None) -> RemovalPreview | None:
-            if not self._closed and active_col is col and col.db is not None:
-                return read_removal_preview(col)
-            return None
-
-        def loaded(snapshot: RemovalPreview | None) -> None:
-            if self._col is not col or self._mw.col is not col:
-                return
-            self._removing = False
-            if snapshot is not None and snapshot.presets:
-                self._show_removal_preview(snapshot)
-            else:
-                self.refresh()
-
-        QueryOp(parent=self, op=load, success=loaded).failure(
-            self._report_removal_error
-        ).run_in_background()
-
-    def _show_removal_preview(
-        self,
-        snapshot: RemovalPreview,
-        previous: dict[DeckConfigId, str] | None = None,
-    ) -> None:
-        preview = _RemovalPreview(self, snapshot, previous)
-        self._removal_preview = preview
-        self._update_tool_actions()
-        preview.finished.connect(lambda result: self._finish_removal_preview(preview, result))
-        preview.open()
-
-    def _finish_removal_preview(self, preview: _RemovalPreview, result: int) -> None:
-        self._removal_preview = None
-        col = self._col
-        if col is None or self._mw.col is not col:
-            return
-        checked = preview.checked_presets() if result == QDialog.DialogCode.Accepted else {}
-        if not checked:
-            self._update_tool_actions()
-            return
-
-        confirmed_copy = preview.snapshot.weight_copy(checked)
-        self._removing = True
-        self._update_tool_actions()
-
-        def perform(active_col: Collection | None) -> OpChanges:
-            if self._closed or active_col is not col or col.db is None:
-                raise RuntimeError("The collection is unavailable.")
-            return remove_unused_presets(col, checked, confirmed_copy)
-
-        def succeeded(_changes: OpChanges) -> None:
-            if self._col is not col or self._mw.col is not col:
-                return
-            self._removing = False
-            count = len(checked)
-            noun = "preset" if count == 1 else "presets"
-            self._tool_feedback = f"Removed {count} {noun}."
-            self.request_refresh()
-
-        def failed(error: Exception) -> None:
-            if self._col is not col or self._mw.col is not col:
-                return
-            self._removing = False
-            if isinstance(error, StaleRemoval):
-                self._show_removal_preview(error.preview, checked)
-                self.refresh()
-            else:
-                self._report_removal_error(error)
-
-        CollectionOp(parent=self, op=perform).success(succeeded).failure(failed).run_in_background(
-            initiator=self,
-        )
-
-    def _report_removal_error(self, error: Exception) -> None:
-        if self._col is None or self._mw.col is not self._col:
-            return
-        self._removing = False
-        self._tool_feedback = f"Unable to remove unused presets. {error}"
-        self.refresh()
-
     def _selected_preset(self) -> Preset | None:
         selection = self._preset_table.selectedRanges()
         return self._visible_presets[selection[0].topRow()] if selection else None
@@ -1217,11 +1205,7 @@ class PresetDialog(QDialog):
         return (
             deck is not None and "::" in deck.path
             and self._col is not None and self._mw.col is self._col
-            and not (self._loading or self._moving or self._removing or self._renaming)
-            and self._native_options is None and self._move_preview is None
-            and self._removal_preview is None and self._rename_preview is None
-            and self._rate_editor is None and not self._saving_rate
-            and self._zero_preview is None and not self._zeroing
+            and not self.busy and not self._session.busy
         )
 
     def _show_move_context_menu(self, view: QTreeWidget | QTableWidget, point: QPoint) -> None:
@@ -1261,7 +1245,7 @@ class PresetDialog(QDialog):
         self._deck_status.setText(
             "No decks use this preset." if preset is not None and not preset.decks else self._rate_hint()
         )
-        self._update_options_button()
+        self.update_deck_controls()
 
     def _show_flat_decks(self, selected_id: int | None) -> None:
         table = self._deck_table
@@ -1322,13 +1306,13 @@ class PresetDialog(QDialog):
         if default is not None:
             tree.setCurrentItem(selected if selected is not None else default)
 
-    def _update_options_button(self) -> None:
+    def update_deck_controls(self) -> None:
         visible = bool(self._visible_decks)
         self._open_options.setVisible(visible)
         self._open_options.setEnabled(
             not self._loading and not self._moving and self._move_preview is None
             and self._native_options is None and self._selected_deck() is not None
-            and self._rate_editor is None and not self._saving_rate and not self._zeroing
+            and self._rate_editor is None and not self._saving_rate and not self._session.busy
         )
         self._move_deck.setVisible(visible)
         self._move_deck.setEnabled(self._can_move(self._selected_move_deck()))
@@ -1376,7 +1360,7 @@ class PresetDialog(QDialog):
         if (
             preset is None or deck is None or self._loading or self._native_options is not None
             or self._moving or self._move_preview is not None
-            or self._rate_editor is not None or self._saving_rate or self._zeroing
+            or self._rate_editor is not None or self._saving_rate or self._session.busy
         ):
             return
         editor = self._rate_editor = DeckRateEditor(deck.new)
@@ -1410,8 +1394,7 @@ class PresetDialog(QDialog):
         editor.submitted.connect(
             lambda scope, rate: self._save_deck_rate(preset, deck, scope, rate, study_day)
         )
-        self._update_tool_actions()
-        self._update_options_button()
+        self._update_controls()
         editor.field.setFocus()
         editor.field.selectAll()
 
@@ -1436,8 +1419,7 @@ class PresetDialog(QDialog):
         header.setSectionResizeMode(NEW_RATE_COLUMN, QHeaderView.ResizeMode.ResizeToContents)
         view.setFocus()
         self._deck_status.setText(self._rate_hint())
-        self._update_tool_actions()
-        self._update_options_button()
+        self._update_controls()
 
     def _save_deck_rate(
         self, preset: Preset, deck: AssignedDeck, scope: RateScope, rate: int | None, study_day: int,
@@ -1447,8 +1429,7 @@ class PresetDialog(QDialog):
         if col is None or col is not self._mw.col or rate == scope.saved_rate(deck.new):
             return
         self._saving_rate = True
-        self._update_tool_actions()
-        self._update_options_button()
+        self._update_controls()
 
         def perform(active_col: Collection | None) -> OpChanges:
             if self._closed or active_col is not col or col.db is None:
@@ -1463,7 +1444,8 @@ class PresetDialog(QDialog):
                     RateScope.THIS_DECK: "Saved the deck’s new-card limit.",
                     RateScope.TODAY_ONLY: "Saved today’s new-card limit.",
                 }[scope]
-                self._saved_rates_changed(feedback)
+                self._session.use_saved_rates()
+                self.show_feedback(feedback)
 
         def failed(error: Exception) -> None:
             if self._col is not col or self._mw.col is not col:
@@ -1492,7 +1474,7 @@ class PresetDialog(QDialog):
             or self._native_options is not None
             or self._rate_editor is not None
             or self._saving_rate
-            or self._zeroing
+            or self._session.busy
         ):
             return
 
@@ -1503,8 +1485,7 @@ class PresetDialog(QDialog):
             return
         self._native_options = DeckOptionsDialog(self._mw, deck)
         self._native_options.finished.connect(self._native_options_closed)
-        self._update_options_button()
-        self._update_tool_actions()
+        self._update_controls()
 
     def _native_options_closed(self) -> None:
         self._native_options = None
