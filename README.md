@@ -3,8 +3,8 @@
 Deck Preset Manager shows which decks in your current Anki Desktop profile
 use each saved preset. A preset is a named set of deck options that multiple
 decks can share. Use the add-on to find unused presets, see which decks share
-settings, rename used presets from deck names, remove unused presets, and open
-Anki's Deck Options for a specific deck.
+settings, rename and remove presets, move a deck branch to the top level,
+and open Anki's Deck Options for a specific deck.
 
 ## Install locally
 
@@ -103,6 +103,32 @@ settings. If Anki cannot preserve settings or scheduling, it stops before
 applying the batch and reports why it stopped. Anki's
 **Undo** and **Redo** apply to the whole batch in one step. Renaming does not
 require a full sync.
+
+## Move a deck branch to the top level
+
+Select a nested deck and click **Move to Top Level…** beside **Open Deck
+Options**, or right-click the deck row and choose the same action. Both
+layouts support the action. In Nested, you can also move an ordinary deck
+shown as a muted ancestor. [Copy the development add-on folder](#copy-the-add-on-folder)
+
+The preview shows every deck's current and proposed path and identifies
+subdecks that will switch from a different preset. The new top-level deck
+and preset both start with the selected deck's short name. Edit either
+name to resolve a conflict before confirming. If the move details change
+while the preview is open, review the refreshed details and confirm again.
+Move any filtered deck out of the branch first so all decks that move can
+use the new preset.
+
+Anki clones the selected deck's preset, fits FSRS using the branch's review
+history, and assigns the fitted preset to the entire branch. FSRS must be
+enabled, and the branch needs usable review history. The move preserves
+card and deck IDs, review history, existing due dates and intervals, and
+deck-specific limits. The fitted settings apply to future reviews. Decks
+outside the branch keep their presets. Cancel closes the preview without
+changing the collection.
+
+Anki's **Undo** and **Redo** apply to the complete move in one step. The
+move and new preset use Anki's regular incremental sync.
 
 ## Choose a deck layout
 

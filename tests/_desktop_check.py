@@ -22,12 +22,12 @@ from aqt.operations.collection import redo, undo
 from aqt.operations.deck import rename_deck, update_deck_configs
 from aqt.profiles import ProfileManager
 from aqt.qt import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QItemSelectionModel, QLabel, QLineEdit,
-    QListWidget, QMenuBar, QPalette, QPushButton, QTableWidget, QTimer, QTreeWidget, Qt,
+    QApplication, QCheckBox, QComboBox, QContextMenuEvent, QDialog, QDialogButtonBox, QItemSelectionModel, QLabel, QLineEdit,
+    QListWidget, QMenu, QMenuBar, QPalette, QPushButton, QTableWidget, QTimer, QTreeWidget, Qt,
 )
 from PyQt6.QtTest import QTest
 
-from tests.fixtures import add_deck, add_example
+from tests.fixtures import add_deck, add_example, add_move_history
 
 
 ADDON = "anki_deck_preset_manager"
@@ -1027,6 +1027,162 @@ class DesktopCheck:
         decks.update_config(travel)
         self.dialog.close()
 
+    def branch_move(self):
+        col = self.mw.col
+        decks = col.decks
+        presets = {preset["name"]: preset["id"] for preset in decks.all_config()}
+        settings = col.get_config("fsrs")
+        parent_path = "Move QA Parent"
+        left_path = f"{parent_path}::Branch A"
+        right_path = f"{parent_path}::Travel Review"
+        parent = add_deck(col, parent_path, DEFAULT_DECK_CONF_ID)
+        add_deck(col, left_path, presets["Language Review"])
+        root = add_deck(col, right_path, presets["Language Review"])
+        child = add_deck(col, f"{right_path}::Child", presets["Travel Review"])
+        collision = add_deck(col, "Travel Review", DEFAULT_DECK_CONF_ID)
+        col.set_config("fsrs", True, undoable=True)
+        add_move_history(col, {root: 8, child: 8})
+        before = {deck["id"]: deck["name"] for deck in decks.all()}
+        prior = col.undo_status()
+
+        def open_preview(*, after=None):
+            preview = wait_until(
+                lambda: next(
+                    (window for window in self.dialog.findChildren(QDialog)
+                     if window is not after and window.windowTitle() == "Move to Top Level"
+                     and window.isVisible()), None
+                ),
+                "the branch move preview",
+            )
+            table = preview.findChild(QTableWidget)
+            buttons = preview.findChild(QDialogButtonBox)
+            submit = next(button for button in buttons.buttons() if button.text() == "Move to Top Level")
+            cancel = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+            return preview, table, submit, cancel
+
+        for layout in ("nested", "flat"):
+            self.open_inventory(count=len(presets), layout=layout)
+            move = next(
+                button for button in self.dialog.findChildren(QPushButton)
+                if button.text() == "Move to Top Level…"
+            )
+            self.choose_preset("Default")
+            assert self.options_button().isEnabled() and not move.isEnabled()
+            self.choose_preset("Language Review")
+            assert move.isVisible() and move.isEnabled()
+            assert move.parentWidget() is self.options_button().parentWidget()
+            if layout == "nested":
+                view = self.dialog.findChild(QTreeWidget)
+                branch = next(
+                    view.topLevelItem(i) for i in range(view.topLevelItemCount())
+                    if view.topLevelItem(i).text(0) == parent_path
+                )
+                left, right = branch.child(0), branch.child(1)
+                view.clearSelection()
+                assert not move.isEnabled()
+                view.setCurrentItem(left)
+                view.scrollToItem(right)
+                point = view.visualItemRect(right).center()
+            else:
+                view = self.details
+                paths = text_rows(view)
+                view.clearSelection()
+                assert not move.isEnabled()
+                view.selectRow(paths.index(left_path))
+                item = view.item(paths.index(right_path), 0)
+                view.scrollToItem(item)
+                point = view.visualItemRect(item).center()
+
+            move.click()
+            _, table, _, cancel = open_preview()
+            assert text_rows(table) == [left_path]
+            cancel.click()
+
+            global_point = view.viewport().mapToGlobal(point)
+            QApplication.sendEvent(
+                view.viewport(),
+                QContextMenuEvent(QContextMenuEvent.Reason.Mouse, point, global_point),
+            )
+            menu = wait_until(
+                lambda: next((menu for menu in view.findChildren(QMenu) if menu.isVisible()), None),
+                "the clicked deck’s context menu",
+            )
+            action = next(action for action in menu.actions() if action.text() == move.text())
+            assert action.isEnabled()
+            QTest.mouseClick(menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(action).center())
+            preview, table, submit, cancel = open_preview()
+            assert text_rows(table) == [right_path, f"{right_path}::Child"]
+            assert text_rows(table, 1) == ["Travel Review", "Travel Review::Child"]
+            assert "Travel Review" in text_rows(table, 2)[1]
+            assert not submit.isEnabled()
+            cancel.click()
+            assert col.undo_status() == prior
+            assert {deck["id"]: deck["name"] for deck in decks.all()} == before
+
+            if layout == "nested":
+                self.choose_preset("Travel Review")
+                muted = next(
+                    view.topLevelItem(i).child(0) for i in range(view.topLevelItemCount())
+                    if view.topLevelItem(i).text(0) == parent_path
+                )
+                view.setCurrentItem(muted)
+                assert not self.options_button().isEnabled() and move.isEnabled()
+                move.click()
+                _, table, _, cancel = open_preview()
+                assert text_rows(table) == [right_path, f"{right_path}::Child"]
+                cancel.click()
+                self.dialog.close()
+
+        search = self.dialog.findChild(QLineEdit)
+        search.setText(right_path)
+        self.choose_preset("Language Review")
+        self.details.selectRow(text_rows(self.details).index(right_path))
+        move.click()
+        preview, table, submit, _ = open_preview()
+        fields = {field.accessibleName(): field for field in preview.findChildren(QLineEdit)}
+        fields["New top-level deck name"].setText("Moved Branch")
+        assert text_rows(table, 1) == ["Moved Branch", "Moved Branch::Child"]
+        assert not submit.isEnabled()
+        fields["New preset name"].setText("Fitted Branch")
+        assert submit.isEnabled()
+        renamed_child = f"{right_path}::Renamed child"
+        decks.rename(child, renamed_child)
+        submit.click()
+        refreshed, table, submit, _ = open_preview(after=preview)
+        assert text_rows(table) == [right_path, renamed_child]
+        assert text_rows(table, 1) == ["Moved Branch", "Moved Branch::Renamed child"]
+        assert any("confirm again" in label.text() for label in refreshed.findChildren(QLabel))
+        assert decks.name(root) == right_path and decks.get_legacy(child)["conf"] == presets["Travel Review"]
+        assert all(config["name"] != "Fitted Branch" for config in decks.all_config())
+        submit.click()
+
+        def selected_clone():
+            row = self.presets.currentRow()
+            return row >= 0 and self.presets.item(row, 0).text() == "Fitted Branch"
+
+        wait_until(selected_clone, "the newly fitted preset selected after the move")
+        assert decks.name(root) == "Moved Branch"
+        assert decks.name(child) == "Moved Branch::Renamed child"
+        clone_id = decks.get_legacy(root)["conf"]
+        assert decks.get_legacy(child)["conf"] == clone_id
+        assert len(decks.get_config(clone_id)["fsrsParams6"]) == 21
+        undo(parent=self.mw)
+        wait_until(lambda: decks.name(root) == right_path, "one-step branch Undo")
+        assert decks.name(child) == renamed_child
+        assert all(config["id"] != clone_id for config in decks.all_config())
+        redo(parent=self.mw)
+        wait_until(lambda: decks.name(root) == "Moved Branch", "one-step branch Redo")
+        assert decks.get_legacy(child)["conf"] == clone_id
+        undo(parent=self.mw)
+        wait_until(lambda: decks.name(root) == right_path, "cleanup Undo")
+
+        self.dialog.close()
+        decks.remove([parent, collision])
+        if settings is None:
+            col.remove_config("fsrs")
+        else:
+            col.set_config("fsrs", settings, undoable=True)
+
     def profile(self):
         from anki_deck_preset_manager import dialog
 
@@ -1382,7 +1538,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
             desktop = DesktopCheck(base)
             for name in checks or [
                 "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
-                "default_layout", "snapshot", "window_controls", "review_limits", "list", "double_click",
+                "default_layout", "branch_move", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "rollover", "rollover_timer", "deck_layout",
                 "external_operations", "operation_bursts", "profile", "layout_persistence",
             ]:

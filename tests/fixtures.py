@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from random import Random
 
 from anki.collection import Collection
 from anki.decks import DEFAULT_DECK_ID, DeckConfigId, DeckId
@@ -60,3 +61,34 @@ def add_example(col: Collection) -> Example:
     return Example(
         language["id"], travel["id"], unassigned, french, vocabulary, trips, phrases, filtered_id
     )
+
+
+def add_move_history(col: Collection, counts: dict[DeckId, int]) -> dict[DeckId, list[int]]:
+    """Seed varied, complete review sequences for the native FSRS optimizer."""
+    random = Random(82)
+    model = col.models.by_name("Basic")
+    reference_ms = (col.sched.day_cutoff - 43_200) * 1000
+    day_ms = 86_400_000
+    rows = []
+    cards = {}
+    for deck_id, count in counts.items():
+        deck_cards = cards[deck_id] = []
+        for _ in range(count):
+            note = col.new_note(model)
+            note["Front"] = f"FSRS fixture {len(rows)}"
+            col.add_note(note, deck_id)
+            card_id = note.cards()[0].id
+            deck_cards.append(card_id)
+            timestamp = reference_ms - 800 * day_ms + len(rows)
+            previous_interval = 0
+            for review in range(22):
+                interval = random.randint(1, 25)
+                ease = random.choice([1, 1, 3, 4] if interval > 5 else [2, 3, 3, 4])
+                timestamp += interval * day_ms
+                rows.append((
+                    timestamp, card_id, -1, ease, interval, previous_interval, 2500, 1000,
+                    int(review > 0),
+                ))
+                previous_interval = interval
+    col.db.executemany("insert into revlog values (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+    return cards

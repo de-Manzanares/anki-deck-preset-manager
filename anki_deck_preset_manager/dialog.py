@@ -17,12 +17,14 @@ from aqt.qt import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFormLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMenuBar,
     QPalette,
     QPushButton,
@@ -42,6 +44,9 @@ from aqt.qt import (
 )
 
 from .inventory import AssignedDeck, Inventory, Limit, Preset, read_inventory
+from .move import (
+    MOVE_TITLE, MoveChoice, MovePreview, MoveResult, StaleMove, move_to_top_level, read_move_preview,
+)
 from .removal import (
     RemovalPreview,
     StaleRemoval,
@@ -56,7 +61,7 @@ if TYPE_CHECKING:
     from anki.collection import Collection, OpChanges
     from anki.decks import DeckConfigId
     from aqt.main import AnkiQt
-    from aqt.qt import QModelIndex, QSize
+    from aqt.qt import QModelIndex, QPoint, QSize
 
 
 TITLE = "Deck Preset Manager"
@@ -64,6 +69,7 @@ RENAME_TITLE = "Rename Presets from Deck Names"
 NO_ELIGIBLE_RENAMES = "No presets are eligible to rename."
 DECK_LAYOUT = "deck_layout"
 DECK_ROLE = Qt.ItemDataRole.UserRole
+MOVE_DECK_ROLE = DECK_ROLE + 1
 
 
 class _DeckTreeDelegate(QStyledItemDelegate):
@@ -167,6 +173,91 @@ class _RemovalPreview(QDialog):
         noun = "Preset" if count == 1 else "Presets"
         self._remove.setText(f"Remove {count} {noun}")
         self._remove.setEnabled(count > 0)
+
+
+class _MovePreview(QDialog):
+    def __init__(
+        self,
+        parent: QWidget,
+        snapshot: MovePreview,
+        previous: MoveChoice | None,
+        notice: str,
+    ) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setWindowTitle(MOVE_TITLE)
+        self.resize(760, 390)
+        self.snapshot = snapshot
+        choice = previous or snapshot.default_choice
+        layout = QVBoxLayout(self)
+        intro = QLabel(
+            f"Anki will copy “{snapshot.source.name}”, fit FSRS using review history from this "
+            "branch, and assign the new preset to all decks listed below."
+        )
+        intro.setTextFormat(Qt.TextFormat.PlainText)
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        if notice:
+            changed = QLabel(notice)
+            changed.setTextFormat(Qt.TextFormat.PlainText)
+            changed.setWordWrap(True)
+            layout.addWidget(changed)
+
+        self._deck_name = QLineEdit(choice.deck_name)
+        self._deck_name.setAccessibleName("New top-level deck name")
+        self._preset_name = QLineEdit(choice.preset_name)
+        self._preset_name.setAccessibleName("New preset name")
+        names = QFormLayout()
+        names.addRow("New top-level &deck name", self._deck_name)
+        names.addRow("New &preset name", self._preset_name)
+        layout.addLayout(names)
+
+        self._paths = _table("Decks in the branch", ("Current path", "Proposed path", "Preset change"))
+        header = self._paths.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self._paths.setRowCount(len(snapshot.decks))
+        for row, deck in enumerate(snapshot.decks):
+            old_path = QTableWidgetItem(deck.path)
+            old_path.setToolTip(deck.path)
+            self._paths.setItem(row, 0, old_path)
+            self._paths.setItem(row, 1, QTableWidgetItem())
+            change = f"Switches from {deck.preset_name}" if deck.preset_id != snapshot.source.id else ""
+            self._paths.setItem(row, 2, QTableWidgetItem(change))
+        layout.addWidget(self._paths, 1)
+
+        self._problem = QLabel()
+        self._problem.setTextFormat(Qt.TextFormat.PlainText)
+        self._problem.setWordWrap(True)
+        layout.addWidget(self._problem)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        self._submit = buttons.addButton(MOVE_TITLE, QDialogButtonBox.ButtonRole.AcceptRole)
+        self._submit.setAutoDefault(False)
+        self._submit.clicked.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setDefault(True)
+        layout.addWidget(buttons)
+        self._deck_name.textChanged.connect(self._update_paths)
+        self._preset_name.textChanged.connect(self._update_paths)
+        self._update_paths()
+
+    def choice(self) -> MoveChoice:
+        return MoveChoice(self._deck_name.text(), self._preset_name.text())
+
+    def _update_paths(self) -> None:
+        choice = self.choice()
+        for row, path in enumerate(self.snapshot.proposed_paths(choice)):
+            item = self._paths.item(row, 1)
+            item.setText(path)
+            item.setToolTip(path)
+        problem = ""
+        try:
+            self.snapshot.choice(choice)
+        except ValueError as error:
+            problem = str(error)
+        self._problem.setText(problem)
+        self._submit.setEnabled(not problem)
 
 
 class _RenamePreview(QDialog):
@@ -369,6 +460,9 @@ class PresetDialog(QDialog):
         self._removing = False
         self._rename_preview: _RenamePreview | None = None
         self._renaming = False
+        self._move_preview: _MovePreview | None = None
+        self._moving = False
+        self._select_after_move: DeckConfigId | None = None
         self._tool_feedback = ""
         self._rollover = QTimer(self)
         self._rollover.setSingleShot(True)
@@ -425,6 +519,10 @@ class PresetDialog(QDialog):
             (self._deck_table, self._deck_table.horizontalHeader()),
             (self._deck_tree, self._deck_tree.header()),
         ):
+            deck_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            deck_view.customContextMenuRequested.connect(
+                lambda point, view=deck_view: self._show_move_context_menu(view, point)
+            )
             for column in (1, 2):
                 header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
             deck_view.setColumnHidden(2, True)
@@ -438,6 +536,10 @@ class PresetDialog(QDialog):
         self._open_options.setEnabled(False)
         self._open_options.hide()
         self._open_options.clicked.connect(lambda: self._open_deck_options(self._selected_deck()))
+        self._move_deck = QPushButton(f"{MOVE_TITLE}…")
+        self._move_deck.setEnabled(False)
+        self._move_deck.hide()
+        self._move_deck.clicked.connect(lambda: self._preview_move(self._selected_move_deck()))
         details = QWidget()
         detail_layout = QVBoxLayout(details)
         detail_layout.setContentsMargins(0, 0, 0, 0)
@@ -445,6 +547,7 @@ class PresetDialog(QDialog):
         detail_controls = QHBoxLayout()
         detail_controls.addWidget(self._deck_status, 1)
         detail_controls.addWidget(self._open_options)
+        detail_controls.addWidget(self._move_deck)
         detail_layout.addLayout(detail_controls)
 
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -511,6 +614,8 @@ class PresetDialog(QDialog):
             self._removal_preview.reject()
         if self._rename_preview is not None:
             self._rename_preview.reject()
+        if self._move_preview is not None:
+            self._move_preview.reject()
         if self._native_options is not None:
             self._native_options.require_close()
 
@@ -569,7 +674,15 @@ class PresetDialog(QDialog):
             return
         self._presets = inventory.presets
         self._unused_presets = unused_presets(inventory.presets)
-        self._show_presets()
+        preferred = self._select_after_move
+        self._select_after_move = None
+        if preferred is not None:
+            moved_preset = next((preset for preset in self._presets if preset.id == preferred), None)
+            query = self._search.text().strip().casefold()
+            if moved_preset is not None and not _matches_preset(moved_preset, query):
+                with QSignalBlocker(self._search):
+                    self._search.clear()
+        self._show_presets(preferred=preferred)
         self._update_tool_actions()
         # The inventory can stay open outside the main window's day-change path.
         delay_ms = max(100, ceil((inventory.day_cutoff - time()) * 1000))
@@ -594,16 +707,13 @@ class PresetDialog(QDialog):
         self._preset_table.horizontalHeader().setSortIndicator(column, order)
         self._show_presets()
 
-    def _show_presets(self) -> None:
+    def _show_presets(self, *, preferred: DeckConfigId | None = None) -> None:
         if self._closed:
             return
         selected = self._selected_preset()
+        selected_id = preferred if preferred is not None else (selected.id if selected else None)
         query = self._search.text().strip().casefold()
-        visible = [
-            preset for preset in self._presets
-            if query in preset.name.casefold()
-            or any(query in deck.path.casefold() for deck in preset.decks)
-        ]
+        visible = [preset for preset in self._presets if _matches_preset(preset, query)]
         # Stable sorts preserve ascending IDs across equal names in either direction.
         visible.sort(key=lambda preset: preset.id)
         visible.sort(
@@ -624,7 +734,7 @@ class PresetDialog(QDialog):
                 table.setItem(row, 1, count)
             if visible:
                 row = next(
-                    (row for row, preset in enumerate(visible) if selected and preset.id == selected.id),
+                    (row for row, preset in enumerate(visible) if preset.id == selected_id),
                     0,
                 )
                 table.selectRow(row)
@@ -638,12 +748,90 @@ class PresetDialog(QDialog):
     def _update_tool_actions(self) -> None:
         ready = (
             not self._loading and not self._removing and not self._renaming
+            and not self._moving and self._move_preview is None
             and self._removal_preview is None and self._rename_preview is None
         )
         self._remove_unused.setEnabled(ready and bool(self._unused_presets))
         self._rename_presets.setEnabled(ready and any(
             preset.decks and preset.id != DEFAULT_DECK_CONF_ID for preset in self._presets
         ))
+        self._update_options_button()
+
+    def _preview_move(self, target: AssignedDeck | None) -> None:
+        col = self._col
+        if col is None or target is None or not self._can_move(target):
+            return
+        self._tool_feedback = ""
+        self._moving = True
+        self._update_tool_actions()
+
+        def load(active_col: Collection | None) -> MovePreview:
+            if self._closed or active_col is not col or col.db is None:
+                raise RuntimeError("The collection is unavailable.")
+            return read_move_preview(col, target.id)
+
+        def loaded(snapshot: MovePreview) -> None:
+            if self._col is col and self._mw.col is col:
+                self._moving = False
+                self._show_move_preview(snapshot)
+
+        def failed(error: Exception) -> None:
+            if self._col is col and self._mw.col is col:
+                self._moving = False
+                self._tool_feedback = str(error)
+                self.refresh()
+
+        QueryOp(parent=self, op=load, success=loaded).failure(failed).run_in_background()
+
+    def _show_move_preview(
+        self, snapshot: MovePreview, previous: MoveChoice | None = None, notice: str = "",
+    ) -> None:
+        preview = _MovePreview(self, snapshot, previous, notice)
+        self._move_preview = preview
+        self._update_tool_actions()
+        preview.finished.connect(lambda result: self._finish_move_preview(preview, result))
+        preview.open()
+
+    def _finish_move_preview(self, preview: _MovePreview, result: int) -> None:
+        self._move_preview = None
+        col = self._col
+        if col is None or self._mw.col is not col:
+            return
+        if result != QDialog.DialogCode.Accepted:
+            self._update_tool_actions()
+            return
+        snapshot = preview.snapshot
+        choice = preview.choice()
+        self._moving = True
+        self._update_tool_actions()
+
+        def perform(active_col: Collection | None) -> MoveResult:
+            if self._closed or active_col is not col or col.db is None:
+                raise RuntimeError("The collection is unavailable.")
+            return move_to_top_level(col, snapshot, choice)
+
+        def succeeded(result: MoveResult) -> None:
+            if self._col is col and self._mw.col is col:
+                self._moving = False
+                self._select_after_move = result.preset_id
+                path = snapshot.choice(choice).deck_name
+                self._tool_feedback = f"Moved “{path}” to the top level."
+                self.request_refresh()
+
+        def failed(error: Exception) -> None:
+            if self._col is not col or self._mw.col is not col:
+                return
+            self._moving = False
+            if isinstance(error, StaleMove) and error.preview is not None:
+                self._show_move_preview(error.preview, choice, str(error))
+            else:
+                self._tool_feedback = str(error)
+                self.refresh()
+            self._mw.update_undo_actions()
+
+        CollectionOp(parent=self, op=perform).success(succeeded).failure(failed).run_in_background(
+            initiator=self,
+        )
 
     def _preview_rename(self) -> None:
         col = self._col
@@ -842,6 +1030,36 @@ class PresetDialog(QDialog):
         selection = self._deck_table.selectedRanges()
         return self._visible_decks[selection[0].topRow()] if selection else None
 
+    def _selected_move_deck(self) -> AssignedDeck | None:
+        if self._deck_views.currentWidget() is self._deck_tree:
+            selection = self._deck_tree.selectedItems()
+            return selection[0].data(0, MOVE_DECK_ROLE) if selection else None
+        return self._selected_deck()
+
+    def _can_move(self, deck: AssignedDeck | None) -> bool:
+        return (
+            deck is not None and "::" in deck.path
+            and self._col is not None and self._mw.col is self._col
+            and not (self._loading or self._moving or self._removing or self._renaming)
+            and self._native_options is None and self._move_preview is None
+            and self._removal_preview is None and self._rename_preview is None
+        )
+
+    def _show_move_context_menu(self, view: QTreeWidget | QTableWidget, point: QPoint) -> None:
+        if view is not self._deck_views.currentWidget() or (item := view.itemAt(point)) is None:
+            return
+        if isinstance(view, QTreeWidget):
+            deck = item.data(0, MOVE_DECK_ROLE)
+        else:
+            deck = self._visible_decks[item.row()]
+        if deck is None:
+            return
+        menu = QMenu(view)
+        action = menu.addAction(self._move_deck.text(), lambda: self._preview_move(deck))
+        action.setEnabled(self._can_move(deck))
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(view.viewport().mapToGlobal(point))
+
     def _show_details(self) -> None:
         selected = self._selected_deck()
         selected_id = selected.id if selected else None
@@ -882,6 +1100,7 @@ class PresetDialog(QDialog):
         self._deck_tree_delegate.update_minimum_height()
         muted = tree.palette().brush(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text)
         assignments = {deck.path: deck for deck in self._visible_decks}
+        move_targets = {deck.path: deck for preset in self._presets for deck in preset.decks}
         items: dict[str, QTreeWidgetItem] = {}
         default = selected = None
         for path in sorted(assignments, key=lambda path: path.casefold().split("::")):
@@ -895,6 +1114,8 @@ class PresetDialog(QDialog):
                     item = QTreeWidgetItem(parent, [name])
                     item.setToolTip(0, prefix)
                     items[prefix] = item
+                    if target := move_targets.get(prefix):
+                        item.setData(0, MOVE_DECK_ROLE, target)
                     if deck is None:
                         item.setForeground(0, muted)
                     else:
@@ -911,10 +1132,14 @@ class PresetDialog(QDialog):
             tree.setCurrentItem(selected if selected is not None else default)
 
     def _update_options_button(self) -> None:
-        self._open_options.setVisible(bool(self._visible_decks))
+        visible = bool(self._visible_decks)
+        self._open_options.setVisible(visible)
         self._open_options.setEnabled(
-            not self._loading and self._native_options is None and self._selected_deck() is not None
+            not self._loading and not self._moving
+            and self._native_options is None and self._selected_deck() is not None
         )
+        self._move_deck.setVisible(visible)
+        self._move_deck.setEnabled(self._can_move(self._selected_move_deck()))
 
     def _open_clicked_deck_options(self, row: int, column: int) -> None:
         if (
@@ -938,6 +1163,7 @@ class PresetDialog(QDialog):
             or col is None
             or col is not self._mw.col
             or self._loading
+            or self._moving
             or self._native_options is not None
         ):
             return
@@ -955,6 +1181,10 @@ class PresetDialog(QDialog):
         self._native_options = None
         # Anki emits the save operation hook just after closing the native dialog.
         self.request_refresh()
+
+
+def _matches_preset(preset: Preset, query: str) -> bool:
+    return query in preset.name.casefold() or any(query in deck.path.casefold() for deck in preset.decks)
 
 
 def _table(name: str, headers: tuple[str, ...]) -> QTableWidget:
