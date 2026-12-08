@@ -260,6 +260,21 @@ class DesktopCheck:
         self.dialog.close()
 
     def edit_deck_rates(self):
+        from anki_deck_preset_manager.rate_widgets import DeckRateEditor
+
+        imported = DeckRateEditor(15_000)
+        submitted = []
+        imported.submitted.connect(submitted.append)
+        assert imported.field.text() == "15000"
+        save = next(button for button in imported.findChildren(QPushButton) if button.text() == "Save")
+        assert not save.isEnabled()
+        QTest.keyClick(imported.field, Qt.Key.Key_Return)
+        assert not submitted
+        imported.field.clear()
+        assert save.isEnabled()
+        QTest.keyClick(imported.field, Qt.Key.Key_Return)
+        assert submitted == [None]
+
         col = self.mw.col
         previous_fsrs = col.get_config("fsrs")
         col.set_config("fsrs", True)

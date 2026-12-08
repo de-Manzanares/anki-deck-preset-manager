@@ -62,6 +62,7 @@ class DeckRateEditor(QWidget):
         self.field.textChanged.connect(self._validate)
         self._save.clicked.connect(self._submit)
         cancel.clicked.connect(self.canceled)
+        self._validate()
 
     def _rate(self) -> int | None:
         text = self.field.text().strip()
