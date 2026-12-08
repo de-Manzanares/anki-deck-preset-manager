@@ -16,7 +16,7 @@ from aqt.qt import (
 )
 
 from .forecast import FSRS_REQUIRED
-from .forecast_chart import TITLE, ChartDays, ForecastChart
+from .forecast_chart import FORECAST_RANGES, TITLE, ChartDays, ForecastChart
 from .forecast_view import ForecastInputs, project_view, read_forecast_inputs
 
 if TYPE_CHECKING:
@@ -54,7 +54,7 @@ class ForecastDialog(QDialog):
         self._rate.setRange(0, 2_147_483_647)
         self._length = QButtonGroup(self)
         length_options = QHBoxLayout()
-        for label, days in (("1 month", 31), ("3 months", 90)):
+        for days, (label, _) in FORECAST_RANGES.items():
             button = QRadioButton(label)
             self._length.addButton(button, days)
             length_options.addWidget(button)
@@ -64,17 +64,6 @@ class ForecastDialog(QDialog):
         self._status.setAccessibleName(f"{TITLE} status")
         self._status.setTextFormat(Qt.TextFormat.PlainText)
         self._status.setWordWrap(True)
-
-        self._summary = QLabel()
-        self._summary.setAccessibleName("Daily workload comparison")
-        self._summary.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._summary.setTextFormat(Qt.TextFormat.PlainText)
-        self._summary.setMinimumHeight(self._summary.fontMetrics().height())
-        # Reserve one line so publishing the summary does not resize the native plot.
-        summary_size = self._summary.sizePolicy()
-        summary_size.setRetainSizeWhenHidden(True)
-        self._summary.setSizePolicy(summary_size)
-        self._summary.hide()
 
         self._chart = ForecastChart(self)
         self._chart.close_requested.connect(self.reject)
@@ -93,7 +82,6 @@ class ForecastDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addLayout(controls)
         layout.addWidget(self._chart, 1)
-        layout.addWidget(self._summary)
         layout.addLayout(footer)
         self.finished.connect(self._finish)
         self._source.currentIndexChanged.connect(self._queue_projection)
@@ -126,8 +114,6 @@ class ForecastDialog(QDialog):
         self._request += 1
         if self._projecting is not None:
             self._projecting.set()
-        self._summary.clear()
-        self._summary.hide()
         self._chart.defer()
         self._status.setText(f"Loading {TITLE}…")
         self._work_timer.start(80)
@@ -221,22 +207,9 @@ class ForecastDialog(QDialog):
             lambda error: finished(None, error)
         ).run_in_background()
 
-    def _chart_ready(self, request: int, days: ChartDays) -> None:
-        if not self._active() or request != self._request:
-            return
-        baseline = sum(existing for existing, _, _ in days)
-        projected = sum(sum(counts) for counts in days)
-        projected_average = projected / len(days)
-        if baseline:
-            summary = (
-                f"{projected / baseline:.3f}× daily workload · "
-                f"{projected_average:.1f} vs {baseline / len(days):.1f} cards/day"
-            )
-        else:
-            summary = f"{projected_average:.1f} cards/day · No baseline for comparison"
-        self._summary.setText(summary)
-        self._summary.show()
-        self._status.clear()
+    def _chart_ready(self, request: int) -> None:
+        if self._active() and request == self._request:
+            self._status.clear()
 
     def _show_chart_error(self, request: int) -> None:
         if self._active() and request == self._request:

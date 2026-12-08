@@ -1129,7 +1129,7 @@ class DesktopCheck:
             card(source)
         card(french, QUEUE_TYPE_REV)
         card(vocabulary, QUEUE_TYPE_REV)
-        for offset in (0, 30, 31, 89, 90):
+        for offset in (0, 30, 31, 89, 90, 178, 269):
             card(unrelated, QUEUE_TYPE_REV, offset)
         before_cards = col.db.all("select * from cards order by id")
         before_answers = col.db.all("select * from revlog order by id")
@@ -1141,14 +1141,14 @@ class DesktopCheck:
         web = dialog.findChild(StatsWebView)
         assert web is not None, "The forecast should use the installed Stats webview."
         ranges = self.forecast_ranges(dialog)
-        assert list(ranges) == ["1 month", "3 months"]
+        assert list(ranges) == ["1 month", "3 months", "6 months", "9 months"]
+        assert len({button.y() for button in ranges.values()}) == 1
         assert ranges["1 month"].isChecked() and not ranges["3 months"].isChecked()
         assert not any(widget.accessibleName() == "Forecast study day"
                        for widget in dialog.findChildren(QSpinBox))
         sources = self.forecast_control(dialog, QComboBox, "Introduce new cards from")
         rate = self.forecast_control(dialog, QSpinBox, "Introductions per day")
         status = self.forecast_control(dialog, QLabel, "Predicted Daily Load status")
-        summary = self.forecast_control(dialog, QLabel, "Daily workload comparison")
 
         def hover(day, expected):
             self.eval_web(web, f"""(() => {{
@@ -1180,7 +1180,14 @@ class DesktopCheck:
                     nativeRanges: [...svg.querySelectorAll("g.hover-columns rect")].map(hover => [
                         hover.__data__[0].x0, hover.__data__[0].x1,
                     ]),
-                    ticks: [...svg.querySelectorAll('.y-ticks .tick text')].map(x => Number(x.textContent)),
+                    ticks: [...svg.querySelectorAll('.y-ticks .tick')].map(tick => [
+                        tick.__data__, Number(tick.textContent),
+                    ]),
+                    anchor: [...svg.querySelectorAll('g.bars rect')].find(bar => bar.__data__.x0
+                        === bar.__data__.x1).getAttribute('x'),
+                    trends: [...svg.querySelectorAll('line[data-forecast-trend]')].map(line => [
+                        Number(line.getAttribute('x1')), Number(line.getAttribute('x2')),
+                    ]),
                     bars: [...svg.querySelectorAll('g.bars rect[data-forecast-day]')].map(bar => {
                         const binding = bar.__data__;
                         const key = bar.dataset.forecastGradient;
@@ -1188,6 +1195,7 @@ class DesktopCheck:
                         return {
                             range: [binding.x0, binding.x1],
                             total: binding.reduce((sum, datum) => sum + datum[1], 0),
+                            x: Number(bar.getAttribute('x')),
                             width: Number(bar.getAttribute('width')),
                             height: Number(bar.getAttribute('height')),
                             native: bar.getAttribute('fill'),
@@ -1200,24 +1208,30 @@ class DesktopCheck:
                 };
             })()""")
 
-        def native_days(length, expected=None, *, resizing=False):
+        def native_days(length, expected=None, *, bucket_width=1, resizing=False):
+            ranges_expected = [[i, i + bucket_width] for i in range(0, length, bucket_width)]
+
             def ready():
                 current = graph()
-                if (current and len(current["bars"]) == length and current["ticks"]
+                if (current and [bar["range"] for bar in current["bars"]] == ranges_expected
+                        and current["ticks"] and current["trends"]
                         and (not resizing or current["settled"])
                         and (expected is None or expected(current["bars"]))):
                     return current
 
             data = wait_until(ready, "native Future Due buckets")
             assert (data["path"], data["title"]) == ("/graphs", "Predicted Daily Load")
-            assert [bar["range"] for bar in data["bars"]] == [[i, i + 1] for i in range(length)]
             assert all(bar["width"] > 0 for bar in data["bars"])
             assert data["settled"], "Loading cleared before the native bar and axis transitions ended."
-            assert max(end for _, end in data["nativeRanges"]) == length
+            assert data["nativeRanges"] == ranges_expected + [[length, length]]
+            assert all(raw / bucket_width == label for raw, label in data["ticks"]), data["ticks"]
+            left, right = data["bars"][0]["x"], float(data["anchor"])
+            half_day = (right - left) / (2 * length)
+            assert all(abs(x1 - left - half_day) < .01 and abs(x2 - right + half_day) < .01
+                       for x1, x2 in data["trends"]), data["trends"]
             return data
 
         initial = native_days(31)
-        assert summary.isVisible() and summary.text() == "1.000× daily workload · 2.1 vs 2.1 cards/day"
         assert (sources.currentText(), rate.value()) == ("None", 0)
         choices = [sources.itemText(i) for i in range(sources.count())]
         assert french in choices and unrelated in choices and empty in choices
@@ -1238,10 +1252,9 @@ class DesktopCheck:
 
         sources.setCurrentText(french)
         projected = native_days(31, lambda bars: bars[0]["total"] == 5)
-        assert summary.text() == "2.438× daily workload · 5.0 vs 2.1 cards/day"
         hover(1, "3 baseline · 2 introductions · 0 follow-ups · 5 total")
         peak = projected["bars"][1]
-        assert peak["total"] == 5 and max(projected["ticks"]) >= 5
+        assert peak["total"] == 5 and max(label for _, label in projected["ticks"]) >= 5
         last = projected["bars"][-1]
         assert last["total"] == 6 and abs(peak["height"] / last["height"] - 5 / 6) < 0.015
         assert len(peak["stops"]) == 6 and peak["native"] == peak["stops"][0][1]
@@ -1264,6 +1277,14 @@ class DesktopCheck:
         })()""")
         assert self.forecast_detail(web) == mixed
 
+        def keypress(key):
+            self.eval_web(web, f"""(() => {{
+                const svg = document.querySelector("[data-forecast-chart] svg");
+                svg.focus();
+                svg.dispatchEvent(new KeyboardEvent("keydown", {{key: "{key}", bubbles: true}}));
+            }})()""")
+            return self.forecast_detail(web)
+
         ranges["3 months"].click()
         long = native_days(90)
         assert ranges["3 months"].isChecked() and not ranges["1 month"].isChecked()
@@ -1277,6 +1298,38 @@ class DesktopCheck:
         resized = native_days(90, resizing=True)
         assert resized["legendVisible"] and resized["lastTickVisible"]
 
+        for label, horizon, bucket_width, first_counts, last_counts, group_totals in (
+            ("6 months", 180, 2, "2.5 baseline · 1.5 introductions · 1 follow-ups · 5 total",
+             "2.5 baseline · 0 introductions · 3 follow-ups · 5.5 total", (10, 11)),
+            ("9 months", 270, 5, "2.2 baseline · 0.6 introductions · 2.2 follow-ups · 5 total",
+             "2.2 baseline · 0 introductions · 3 follow-ups · 5.2 total", (25, 26)),
+        ):
+            start = time.monotonic()
+            ranges[label].click()
+            grouped = native_days(horizon, bucket_width=bucket_width)
+            if horizon == 270:
+                print(f"270-day forecast presented in {time.monotonic() - start:.2f}s", flush=True)
+            assert [label for label, button in ranges.items() if button.isChecked()] == [label]
+            assert grouped["documentStart"] == initial["documentStart"]
+            assert grouped["bars"][0]["total"] == group_totals[0]
+            assert grouped["bars"][-1]["total"] == group_totals[1]
+            assert grouped["legendVisible"] and grouped["lastTickVisible"]
+            first_group = hover(1, f"{first_counts} per study day")
+            last_group = hover(horizon - bucket_width + 1, f"{last_counts} per study day")
+            assert first_group.startswith("Today · ") and "–" in last_group.splitlines()[0]
+            assert first_group.splitlines()[0] != last_group.splitlines()[0]
+            for key, detail in (("Home", first_group), ("End", last_group)):
+                assert keypress(key) == detail
+            previous = keypress("ArrowLeft")
+            assert previous and previous not in (last_group, first_group)
+            assert keypress("ArrowRight") == last_group
+
+        width = web.width()
+        dialog.resize(dialog.width() - 80, dialog.height() - 25)
+        wait_until(lambda: web.width() < width, "grouped forecast resized")
+        assert native_days(270, bucket_width=5, resizing=True)["legendVisible"]
+
+        ranges["3 months"].click()
         rate.setValue(0)
         empty_tips = native_days(90, lambda bars: not any(bar["stops"] for bar in bars))
         assert empty_tips["bars"][30]["total"] == empty_tips["bars"][31]["total"] == 3
@@ -1296,20 +1349,23 @@ class DesktopCheck:
             };
         })()""")
         hover(90, "3 baseline · 0 introductions · 0 follow-ups · 3 total")
-        ranges["1 month"].click()
+        ranges["6 months"].click()
         wait_until(lambda: self.eval_web(web, 'Boolean(window.forecastFetches.length)'),
                    "the held native graph fetch")
+        ranges["9 months"].click()
+        rate.setValue(1)
+        ranges["1 month"].click()
         QTest.qWait(350)
         assert not self.eval_web(
             web, 'document.documentElement.hasAttribute("data-forecast-presented")',
-        ), "The previous 90-day bars cannot satisfy the current render."
+        ), "The previous range cannot satisfy the current render."
         assert not self.forecast_detail(web)
         self.eval_web(web, "window.finishForecastFetch()")
-        short = native_days(31)
+        short = native_days(31, lambda bars: bars[0]["total"] == 4)
         assert short["documentStart"] == initial["documentStart"]
-        assert short["bars"][-1]["total"] == 3
+        assert short["bars"][-1]["total"] == 6
         assert short["bars"][-1]["width"] > resized["bars"][-1]["width"]
-        last_detail = hover(31, "3 baseline · 0 introductions · 0 follow-ups · 3 total")
+        last_detail = hover(31, "3 baseline · 0 introductions · 3 follow-ups · 6 total")
         assert last_detail.splitlines()[0] == first_tail.splitlines()[0]
 
         def check_ordinary_stats():
@@ -1358,45 +1414,101 @@ class DesktopCheck:
         self.switch_profile(original)
         check_ordinary_stats()
 
-    def forecast_summary(self):
+    def forecast_trends(self):
         from anki_deck_preset_manager import forecast_dialog
 
         self.mw.col.set_config("fsrs", True)
-
-        # Use sparse bars so totals, horizon selection, and the zero-day denominator are distinct.
-        scenarios = {
-            0: {},
-            1: {0: (500, 0, 0), 4: (0, 100, 0), 29: (0, 0, 42),
-                30: (120, 13, 0), 89: (280, 0, 25)},
-            2: {0: (62, 0, 0), 30: (0, 0, 1)},
-            3: {30: (0, 31, 0)},
-        }
+        sparse = {0: (4, 0, 0), 8: (8, 0, 0), 15: (0, 5, 0),
+                  29: (0, 0, 10), 30: (3, 0, 0)}
 
         def project(_inputs, horizon, _source, rate, **_kwargs):
-            return tuple(scenarios[rate].get(day, (0, 0, 0)) for day in range(horizon))
+            if rate == 1:
+                return tuple(sparse.get(day, (0, 0, 0)) for day in range(horizon))
+            if rate in (3, 4):
+                # Both spikes fall within the same five-day bucket.
+                return tuple((100 if day == 4 * (rate - 3) else 0, 0, 0) for day in range(horizon))
+            return tuple((8 if rate == 2 and day >= 15 else 0, 0, 0) for day in range(horizon))
 
         with patch.object(forecast_dialog, "project_view", project):
             dialog = self.open_forecast()
-            summary = self.forecast_control(dialog, QLabel, "Daily workload comparison")
             rate = self.forecast_control(dialog, QSpinBox, "Introductions per day")
-            ranges = self.forecast_ranges(dialog)
+            status = self.forecast_control(dialog, QLabel, "Predicted Daily Load status")
             web = dialog.findChild(StatsWebView)
 
-            def check(expected):
-                wait_until(lambda: summary.isVisible() and summary.text() == expected
-                           and self.forecast_presented(web), expected)
+            def trends(bucket_width=1):
+                wait_until(lambda: not status.text() and self.forecast_presented(web),
+                           "the current trend lines")
+                return self.eval_web(web, """((bucketWidth) => {
+                    const svg = document.querySelector("[data-forecast-chart] svg");
+                    const rect = svg.querySelector('g.bars rect[data-forecast-day="1"]');
+                    const last = [...svg.querySelectorAll("g.bars [data-forecast-day]")].at(-1);
+                    const x = bar => Number(bar.getAttribute("x"))
+                        + (Number(bar.getAttribute("width")) + 1) / (2 * bucketWidth);
+                    const lastCenter = Number(last.getAttribute("x")) + Number(last.getAttribute("width")) + 1
+                        - (Number(last.getAttribute("width")) + 1) / (2 * bucketWidth);
+                    const ticks = [...svg.querySelectorAll(".y-ticks .tick")];
+                    const [zero, positive] = ticks;
+                    const y = tick => tick.transform.baseVal.getItem(0).matrix.f;
+                    // D3 puts axis ticks half a pixel away from the scale values.
+                    const baseline = y(zero) - 0.5;
+                    const unit = (y(zero) - y(positive)) * bucketWidth / positive.__data__;
+                    return {
+                        fits: [...svg.querySelectorAll("line[data-forecast-trend]")].map(line => ({
+                            name: line.dataset.forecastTrend,
+                            color: getComputedStyle(line).stroke,
+                            dash: getComputedStyle(line).strokeDasharray,
+                            x: [Number(line.getAttribute("x1")), Number(line.getAttribute("x2"))],
+                            y: ["y1", "y2"].map(attr => (baseline - Number(line.getAttribute(attr))) / unit),
+                        })),
+                        centered: [x(rect), lastCenter],
+                        barHeight: Number(rect.getAttribute("height")),
+                        highest: ticks.at(-1).__data__,
+                        legend: document.querySelector(".forecast-legend").textContent,
+                        hidden: ["path.cumulative-overlay", ".y2-ticks"].every(selector =>
+                            !svg.querySelector(selector)?.getClientRects().length),
+                    };
+                })(""" + str(bucket_width) + ")")
 
-            check("0.0 cards/day · No baseline for comparison")
+            def check_values(fit, expected, centered):
+                assert all(abs(a - b) < .01 for a, b in zip(fit["x"], centered)), fit
+                assert all(abs(a - b) < .02 for a, b in zip(fit["y"], expected)), fit
+
+            state = trends()
+            assert not any(label.accessibleName() == "Daily workload comparison"
+                           for label in dialog.findChildren(QLabel))
+            assert state["hidden"] and len(state["fits"]) == 1
+            check_values(state["fits"][0], (0, 0), state["centered"])
+            assert "Baseline and total trend" in state["legend"]
+
             rate.setValue(1)
-            check("1.250× daily workload · 25.0 vs 20.0 cards/day")
-            ranges["3 months"].click()
-            check("1.200× daily workload · 12.0 vs 10.0 cards/day")
-            ranges["1 month"].click()
+            state = trends()
+            fits = {fit["name"]: fit for fit in state["fits"]}
+            assert set(fits) == {"baseline", "total"}
+            assert (fits["baseline"]["color"], fits["baseline"]["dash"]) != (
+                fits["total"]["color"], fits["total"]["dash"],
+            )
+            check_values(fits["baseline"], (453 / 496, 27 / 496), state["centered"])
+            check_values(fits["total"], (273 / 496, 687 / 496), state["centered"])
+
             rate.setValue(2)
-            check("1.016× daily workload · 2.0 vs 2.0 cards/day")
+            state = trends()
+            assert len(state["fits"]) == 1 and state["highest"] >= 308 / 31
+            first, last = state["centered"]
+            crossing = first + (last - first) * (52 / 360)
+            check_values(state["fits"][0], (0, 308 / 31), (crossing, last))
+
+            self.forecast_ranges(dialog)["9 months"].click()
             rate.setValue(3)
-            check("1.0 cards/day · No baseline for comparison")
-            self.dialog.close()
+            first_day = trends(5)
+            rate.setValue(4)
+            fifth_day = trends(5)
+            assert first_day["barHeight"] == fifth_day["barHeight"] > 0
+            for state, numerator in ((first_day, 1078), (fifth_day, 1054)):
+                fit, = state["fits"]
+                assert abs(fit["x"][0] - state["centered"][0]) < .01
+                assert abs(fit["y"][0] - 100 * numerator / (270 * 271)) < .001, fit
+                assert abs(fit["y"][1]) < .001, fit
+            dialog.close()
 
     def forecast_loading(self):
         from anki_deck_preset_manager import forecast_dialog
@@ -1437,18 +1549,15 @@ class DesktopCheck:
                   patch.object(ForecastChart, "_chart_command", hold_ack)):
                 dialog = self.open_forecast()
                 status = self.forecast_control(dialog, QLabel, "Predicted Daily Load status")
-                summary = self.forecast_control(dialog, QLabel, "Daily workload comparison")
                 ranges = self.forecast_ranges(dialog)
                 web = dialog.findChild(StatsWebView)
                 rate = self.forecast_control(dialog, QSpinBox, "Introductions per day")
 
                 def present():
-                    return (not status.text() and summary.isVisible() and summary.text()
-                            and self.forecast_presented(web))
+                    return not status.text() and self.forecast_presented(web)
 
                 def loading():
                     assert status.isVisible() and status.text().startswith("Loading")
-                    assert not summary.isVisible() and not summary.text()
                     assert not self.forecast_detail(web)
 
                 loading()
@@ -1508,12 +1617,10 @@ class DesktopCheck:
                 chart._not_ready()
                 deliver_command(chart, expired_ack)
                 assert "Unable to draw" in status.text() and not self.forecast_detail(web)
-                assert not summary.isVisible() and not summary.text()
 
                 failure.set()
                 ranges["3 months"].click()
                 wait_until(lambda: "test projection failure" in status.text(), "current projection error")
-                assert not summary.isVisible() and not summary.text()
                 failure.clear()
                 ranges["1 month"].click()
                 chart, ack = wait_until(lambda: acks and acks.pop(0), "the retried native ACK")
@@ -2087,7 +2194,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
                 "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
                 "default_layout", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "rollover", "rollover_timer", "deck_layout",
-                "external_operations", "operation_bursts", "forecast_chart", "forecast_summary",
+                "external_operations", "operation_bursts", "forecast_chart", "forecast_trends",
                 "forecast_loading", "forecast_refresh", "forecast_fsrs_disabled", "forecast_rates",
                 "profile", "layout_persistence",
             ]:

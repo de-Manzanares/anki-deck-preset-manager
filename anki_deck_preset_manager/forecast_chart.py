@@ -4,6 +4,7 @@ from base64 import b64encode
 from dataclasses import dataclass
 from datetime import date
 from json import dumps
+from math import ceil
 from pathlib import Path
 
 from anki.stats_pb2 import GraphPreferences, GraphsResponse
@@ -16,6 +17,14 @@ from google.protobuf.message import Message
 TITLE = "Predicted Daily Load"
 RENDER_TIMEOUT_MS = 8000
 ChartDays = tuple[tuple[int, int, int], ...]
+# Pinned Future Due uses D3 ticks over [0, horizon] with a target of
+# min(70, horizon) bins. Both long ranges are exact multiples of their bins.
+FORECAST_RANGES = {
+    31: ("1 month", 1),
+    90: ("3 months", 1),
+    180: ("6 months", 2),
+    270: ("9 months", 5),
+}
 
 
 @dataclass(frozen=True)
@@ -34,18 +43,36 @@ def _initialize_messages(message: Message) -> None:
             _initialize_messages(child)
 
 
-def _graph_response(days: ChartDays) -> str:
+def _trend_endpoints(days: ChartDays) -> tuple[tuple[float, float], tuple[float, float]]:
+    # Center day indices on the middle of the range. Doubling keeps the
+    # covariance terms integral for both odd and even study-day counts.
+    span = len(days) - 1
+    centered = [2 * day - span for day in range(len(days))]
+    variance = sum(day * day for day in centered)
+
+    def fit(counts: tuple[int, ...]) -> tuple[float, float]:
+        mean = sum(counts) / len(counts)
+        covariance = sum(day * count for day, count in zip(centered, counts))
+        offset = span * covariance / variance if variance else 0
+        return mean - offset, mean + offset
+
+    return fit(tuple(counts[0] for counts in days)), fit(tuple(map(sum, days)))
+
+
+def _graph_response(days: ChartDays, scale_anchor: int) -> str:
     response = GraphsResponse()
     _initialize_messages(response)
     response.future_due.future_due.update({day: sum(counts) for day, counts in enumerate(days)})
     # Future Due's All range uses the largest key as its right boundary.
-    response.future_due.future_due[len(days)] = 0
+    # For these horizons that key falls in a bin of width zero. Its count
+    # gives the native y scale room for fits above the tallest real bar.
+    response.future_due.future_due[len(days)] = scale_anchor
     return b64encode(response.SerializeToString()).decode("ascii")
 
 
 class ForecastChart(StatsWebView):
     close_requested = pyqtSignal()
-    ready = pyqtSignal(int, object)
+    ready = pyqtSignal(int)
     failed = pyqtSignal(int)
 
     def __init__(self, parent: QWidget) -> None:
@@ -86,17 +113,23 @@ class ForecastChart(StatsWebView):
                 f"if (document.documentElement.dataset.forecastReady === '{self._generation}') "
                 "document.documentElement.dataset.forecastPresented = '';"
             )
-            self.ready.emit(request, data.days)
+            self.ready.emit(request)
             return
 
         self._generation += 1
         self._rendering = (request, data)
         self._ready_timeout.start(RENDER_TIMEOUT_MS)
+        trends = _trend_endpoints(data.days)
+        _, bucket_width = FORECAST_RANGES[len(data.days)]
+        scale_anchor = max(1, ceil(max(map(max, trends)) * bucket_width))
         payload = {
             "generation": self._generation,
             "days": data.days,
             "firstDate": data.first_date.isoformat(),
-            "graphs": _graph_response(data.days),
+            "graphs": _graph_response(data.days, scale_anchor),
+            "trends": trends,
+            "bucketWidth": bucket_width,
+            "scaleAnchor": scale_anchor,
         }
         if self._page_started:
             # Update the existing Stats store through its search events instead

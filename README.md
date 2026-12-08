@@ -146,9 +146,9 @@ assignments.
 ## Predicted Daily Load
 
 The development checkout includes **Tools → Predicted Daily Load…** in the
-manager. Use the **1 month** and **3 months** radio buttons to switch
-between 31 and 90 study days, including today. The chart defaults to
-**1 month**. Enable FSRS in Anki’s Deck Options to use the chart. You can
+manager. Use the **1 month**, **3 months**, **6 months**, and **9 months**
+radio buttons to show 31, 90, 180, or 270 study days, including today.
+The chart defaults to **1 month**. Enable FSRS in Anki’s Deck Options to use the chart. You can
 edit new-card rates with either scheduler.
 [Copy the add-on folder](#copy-the-add-on-folder)
 
@@ -156,15 +156,14 @@ The chart uses Anki’s Future Due bars to show distinct cards per day from
 the whole collection. The base projects workload from previously studied
 cards starting on their actual due dates. It uses Py-FSRS to project returns
 from the card’s memory state and the effective settings of its deck. Colored tips show first
-introductions and follow-ups from the what-if scenario. Hover over a bar
-to see its date and counts. With the chart focused, use the left and right
-arrow keys to inspect adjacent days.
+introductions and follow-ups from the what-if scenario. Bars represent one
+study day at 1 and 3 months, two at 6 months, and five at 9 months. A grouped
+bar averages its daily counts. Hover over a bar for its dates and counts, or
+focus the chart and use the left and right arrow keys to move between bars.
 
-Below the chart, the workload summary compares the projected daily average
-with the average at zero introductions over the selected range. The averages
-include days with zero cards, and each card counts once on each study day it
-appears. If the baseline is zero, the summary shows the projected average
-without a multiplier.
+Straight trend lines fit the baseline and total cards per day across the
+selected range. The fits use every study day, including days with zero cards.
+One line represents both trends when they coincide.
 
 For a what-if scenario, choose a top-level deck under **Introduce new cards
 from** and set **Introductions per day**. That daily rate applies to the

@@ -1,13 +1,13 @@
 /*
  * Adapter for the bundled Anki Desktop 26.09.5 Stats route.
  * Native FutureDue.svelte, HistogramGraph.svelte and histogram-graph.ts
- * retain the bars, axes, events, colors, and sizing. Only this page receives
- * projected counts and a vertical fill on bars with additional workload.
+ * supply the bars, axes, colors, and sizing. This page overlays the
+ * forecast trend lines and shows grouped counts using cards per study day.
  */
 (() => {
     if (location.pathname !== "/graphs") return;
 
-    let { days, firstDate, generation, graphs } = forecastPayload;
+    let { days, firstDate, generation, graphs, trends: fits, bucketWidth, scaleAnchor } = forecastPayload;
     const { preferences, nativeTitle, title, renderTimeoutMs } = forecastPayload;
     const fetchNative = window.fetch.bind(window);
     window.fetch = (input, options) => {
@@ -123,8 +123,32 @@
                 pointer-events: none;
             }
             [data-forecast-chart] rect[data-forecast-extra] { visibility: hidden; }
-            .forecast-legend { text-align: center; flex: 0 0 auto; margin-block: 4px; }
-            .forecast-legend span + span { margin-inline-start: 1em; }
+            [data-forecast-chart] .cumulative-overlay,
+            [data-forecast-chart] .y2-ticks { display: none !important; }
+            .forecast-legend {
+                display: flex;
+                flex-wrap: wrap;
+                justify-content: center;
+                gap: 2px 1em;
+                flex: 0 0 auto;
+                margin-block: 4px;
+            }
+            .forecast-trends { pointer-events: none; }
+            .forecast-trends line { stroke: CanvasText; stroke-width: 2.5; }
+            [data-forecast-trend="baseline"] { stroke-dasharray: 5 4; }
+            .forecast-trends [data-forecast-trend="total"] { stroke: #aa49a6; }
+            .forecast-trend-baseline { color: CanvasText; }
+            .forecast-trend-total { color: #aa49a6; }
+            .forecast-trend-swatch {
+                display: inline-block;
+                vertical-align: 0.2em;
+                width: 1.15em;
+                margin-inline-end: 0.35em;
+                border-top: 2px solid;
+            }
+            .forecast-trend-baseline:not(.forecast-trend-combined) .forecast-trend-swatch {
+                border-top-style: dashed;
+            }
         `;
         document.head.append(style);
 
@@ -144,9 +168,25 @@
             entry.append(swatch, label);
             legend.append(entry);
         }
+        function trendKey(name) {
+            const entry = document.createElement("span");
+            entry.className = `forecast-trend-${name}`;
+            const swatch = document.createElement("span");
+            swatch.className = "forecast-trend-swatch";
+            swatch.setAttribute("aria-hidden", "true");
+            const label = document.createElement("span");
+            entry.append(swatch, label);
+            legend.append(entry);
+            return entry;
+        }
+        const baselineTrend = trendKey("baseline");
+        const totalTrend = trendKey("total");
+        totalTrend.lastChild.textContent = "Total trend";
+        const units = document.createElement("span");
+        legend.append(units);
         card.append(legend);
         card.dataset.forecastChart = "";
-        return legend;
+        return [legend, baselineTrend, totalTrend, units];
     }
 
     function setup() {
@@ -163,69 +203,148 @@
 
         mountObserver.disconnect();
         heading.textContent = title;
-        const legend = onlyShowFutureDue(card, card.parentElement);
+        const [legend, baselineTrend, totalTrend, units] = onlyShowFutureDue(card, card.parentElement);
         const defs = document.createElementNS(svgNamespace, "defs");
         svg.prepend(defs);
+        const trends = document.createElementNS(svgNamespace, "g");
+        trends.classList.add("forecast-trends");
+        trends.setAttribute("aria-hidden", "true");
+        svg.append(trends);
+        const ticks = svg.querySelector("g.y-ticks");
+        const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
         let pending = false;
         let ready = false;
+        let previousAnchor;
+        let buckets = makeBuckets();
         let deadline = performance.now() + renderTimeoutMs;
+        updateLegend();
 
-        function colorBars() {
+        function makeBuckets() {
+            const result = [];
+            let runningTotal = 0;
+            for (let start = 0; start < days.length; start += bucketWidth) {
+                const counts = [0, 0, 0];
+                for (const day of days.slice(start, start + bucketWidth)) {
+                    day.forEach((count, index) => counts[index] += count);
+                }
+                const total = counts.reduce((sum, count) => sum + count, 0);
+                runningTotal += total;
+                result.push({ counts, total, runningTotal });
+            }
+            return result;
+        }
+
+        function updateLegend() {
+            const [baseline, total] = fits;
+            const coincide = baseline.every((value, index) => value === total[index]);
+            baselineTrend.lastChild.textContent = coincide ? "Baseline and total trend" : "Baseline trend";
+            baselineTrend.classList.toggle("forecast-trend-combined", coincide);
+            totalTrend.hidden = coincide;
+            units.textContent = bucketWidth === 1 ? "Cards/day" : `Cards/day · ${bucketWidth}-day averages`;
+        }
+
+        function drawTrends(anchor, firstBar) {
+            // The sentinel's height rises from the native zero line. Its
+            // known count makes its geometry a reference for cards per day.
+            const height = Number(anchor.getAttribute("height"));
+            const zero = Number(anchor.getAttribute("y")) + height;
+            const unit = height * bucketWidth / scaleAnchor;
+            const left = Number(firstBar.getAttribute("x"));
+            const right = Number(anchor.getAttribute("x"));
+            const day = (right - left) / days.length;
+            const first = left + day / 2;
+            const last = right - day / 2;
+            const [baseline, total] = fits;
+            const namedFits = totalTrend.hidden ? [["combined", baseline]] : [["total", total], ["baseline", baseline]];
+            trends.replaceChildren();
+            for (const [name, fit] of namedFits) {
+                const [start, end] = fit;
+                // Intersect the fitted segment with zero to preserve its slope.
+                const x1 = start < 0 ? first + (last - first) * (-start / (end - start)) : first;
+                const x2 = end < 0 ? first + (last - first) * (start / (start - end)) : last;
+                const line = document.createElementNS(svgNamespace, "line");
+                line.dataset.forecastTrend = name;
+                line.setAttribute("x1", x1);
+                line.setAttribute("x2", x2);
+                line.setAttribute("y1", zero - unit * Math.max(0, start));
+                line.setAttribute("y2", zero - unit * Math.max(0, end));
+                trends.append(line);
+            }
+        }
+
+        function drawForecast() {
             pending = false;
+            const columns = hoverColumns.children;
+            const anchorBinding = columns[columns.length - 1]?.__data__?.[0];
+            // A render following a fetch can have the same daily totals as
+            // the previous one. Require the new native binding before presenting it.
+            const horizon = days.length;
+            if (columns.length !== buckets.length + 1 || !anchorBinding || anchorBinding === previousAnchor
+                || anchorBinding.x0 !== horizon || anchorBinding.x1 !== horizon
+                || anchorBinding[0]?.[1] !== scaleAnchor
+                || svg.__transition
+                || [...svg.querySelectorAll("*")].some(element => element.__transition)) {
+                if (ready || performance.now() < deadline) queueDraw();
+                return;
+            }
+
+            let anchor;
             let mapped = 0;
             for (const bar of bars.children) {
-                // Use the native D3 binding, including its original day boundaries.
                 const bin = bar.__data__;
-                const index = bin?.x0;
-                const counts = days[index];
-                const matching = counts && bin.x1 === index + 1
-                    && bin.some(([day, total]) => day === index && total === counts[0] + counts[1] + counts[2]);
+                const start = bin?.x0;
+                const bucket = buckets[start / bucketWidth];
+                const isAnchor = bin === anchorBinding;
+                if (isAnchor) anchor = bar;
+                const nativeColor = bar.getAttribute("fill");
+                const matching = bucket && bin.x1 === start + bucketWidth
+                    && bin.reduce((sum, [, count]) => sum + count, 0) === bucket.total && nativeColor;
                 bar.toggleAttribute("data-forecast-extra", !matching);
                 if (!matching) {
                     delete bar.dataset.forecastDay;
                     continue;
                 }
-
-                const nativeColor = bar.getAttribute("fill");
-                if (!nativeColor) continue;
-                bar.dataset.forecastDay = index + 1;
+                bar.dataset.forecastDay = start + 1;
+                bucket.bar = bar;
                 mapped += 1;
-                if (index === 0) legend.style.setProperty("--forecast-native-fill", nativeColor);
-                const [baseline, introductions, followUps] = counts;
+                if (start === 0) legend.style.setProperty("--forecast-native-fill", nativeColor);
+                const [baseline, introductions, followUps] = bucket.counts;
                 if (!introductions && !followUps) continue;
-                const id = `forecast-tip-${index}`;
+                const id = `forecast-tip-${start}`;
                 const gradient = document.getElementById(id) ?? makeGradient(defs, id);
                 setStops(gradient, baseline, introductions, followUps, nativeColor);
                 bar.style.fill = `url(#${id})`;
                 bar.dataset.forecastGradient = id;
             }
-            if (ready || performance.now() >= deadline) return;
-            // Native bars may retain zero-height exit nodes. The live hover columns track
-            // the chart's current domain, even when old and new ranges share the same totals.
-            const dayEnds = Array.from(hoverColumns.children, column => column.__data__?.[0]?.x1 ?? 0);
-            const rightBoundary = Math.max(0, ...dayEnds);
-            // A D3 data rebind may not trigger the mutation observer. Check through the transition.
-            if (mapped !== days.length || rightBoundary !== days.length
-                || svg.__transition || [...svg.querySelectorAll("*")].some(element => element.__transition)) {
-                queueColoring();
+            if (mapped !== buckets.length || !anchor || !Number(anchor.getAttribute("height"))) {
+                if (!ready && performance.now() < deadline) queueDraw();
                 return;
             }
+
+            // Native bin heights are in summed counts. All real bins have the
+            // same width, so relabeling the axis expresses averages per day.
+            for (const tick of ticks.querySelectorAll(".tick")) {
+                tick.querySelector("text").textContent = numberFormat.format(tick.__data__ / bucketWidth);
+            }
+            drawTrends(anchor, buckets[0].bar);
+            if (ready) return;
             ready = true;
             document.documentElement.dataset.forecastReady = generation;
             bridge(`forecast-ready:${generation}`);
         }
 
-        function queueColoring() {
+        function queueDraw() {
             if (!pending) {
                 pending = true;
-                requestAnimationFrame(colorBars);
+                requestAnimationFrame(drawForecast);
             }
         }
 
-        // Native redraws keep responsibility for bar geometry and fill, including
-        // range transitions, theme changes and resizing.
-        new MutationObserver(queueColoring).observe(bars, {
-            subtree: true, childList: true, attributes: true, attributeFilter: ["fill"],
+        // Observe native transitions on resize and re-render without observing
+        // the added gradients, labels, or trend nodes.
+        new MutationObserver(queueDraw).observe(bars, {
+            subtree: true, childList: true, attributes: true,
+            attributeFilter: ["fill", "x", "y", "height", "width"],
         });
         const detail = document.createElement("div");
         detail.className = "forecast-detail";
@@ -242,32 +361,36 @@
             detail.hidden = true;
         }
 
+        function dateAt(day) {
+            const date = new Date(`${firstDate}T00:00:00Z`);
+            date.setUTCDate(date.getUTCDate() + day);
+            return date;
+        }
+
         function showDetail(index) {
             if (!document.documentElement.hasAttribute("data-forecast-presented")) return;
-            if (!Number.isInteger(index) || index < 0 || index >= days.length) {
+            const bucket = buckets[index];
+            if (!bucket) {
                 clearDetail();
                 return;
             }
             if (pointedDay === index) return;
-            const bar = bars.querySelector(`[data-forecast-day="${index + 1}"]`);
-            if (!bar) return;
 
-            const date = new Date(`${firstDate}T00:00:00Z`);
-            date.setUTCDate(date.getUTCDate() + index);
-            const label = dateFormat.format(date);
-            const [baseline, introductions, followUps] = days[index];
-            const total = baseline + introductions + followUps;
-            const runningTotal = days.slice(0, index + 1).reduce(
-                (sum, [base, first, follow]) => sum + base + first + follow, 0,
-            );
+            const start = index * bucketWidth;
+            const from = dateAt(start);
+            const label = bucketWidth === 1 ? dateFormat.format(from)
+                : dateFormat.formatRange(from, dateAt(start + bucketWidth - 1));
+            const average = count => numberFormat.format(count / bucketWidth);
+            const [baseline, introductions, followUps] = bucket.counts.map(average);
+            const unit = bucketWidth === 1 ? "" : " per study day";
             detail.textContent = `${index === 0 ? "Today · " : ""}${label}\n`
-                + `${baseline} baseline · ${introductions} introductions · ${followUps} follow-ups · ${total} total\n`
-                + `Running total: ${runningTotal}`;
+                + `${baseline} baseline · ${introductions} introductions · ${followUps} follow-ups · ${average(bucket.total)} total${unit}\n`
+                + `Running total: ${bucket.runningTotal}`;
             detail.hidden = false;
             pointedDay = index;
 
             const chart = card.getBoundingClientRect();
-            const target = bar.getBoundingClientRect();
+            const target = bucket.bar.getBoundingClientRect();
             const right = chart.width - detail.offsetWidth - 8;
             const bottom = chart.height - detail.offsetHeight - 8;
             const left = Math.max(8, Math.min(target.right - chart.left + 8, right));
@@ -281,22 +404,26 @@
         svg.addEventListener("pointermove", event => {
             const hover = event.target.closest("g.hover-columns rect");
             const rect = event.target.closest("g.bars rect");
-            showDetail(hover?.__data__?.[0]?.x0 ?? rect?.__data__?.x0);
+            const day = hover?.__data__?.[0]?.x0 ?? rect?.__data__?.x0;
+            showDetail(day / bucketWidth);
         });
         svg.setAttribute("tabindex", "0");
-        svg.setAttribute("aria-label", "Predicted Daily Load. Use Left and Right arrow keys to inspect study days.");
+        svg.setAttribute("aria-label", "Predicted Daily Load. Use Left and Right arrow keys to inspect bars.");
         svg.addEventListener("focus", () => showDetail(pointedDay ?? 0));
         svg.addEventListener("blur", clearDetail);
         svg.addEventListener("keydown", event => {
             const current = pointedDay ?? 0;
-            const offsets = { ArrowLeft: -1, ArrowRight: 1, Home: -days.length, End: days.length };
+            const offsets = { ArrowLeft: -1, ArrowRight: 1, Home: -buckets.length, End: buckets.length };
             if (!Object.hasOwn(offsets, event.key)) return;
             event.preventDefault();
-            showDetail(Math.max(0, Math.min(current + offsets[event.key], days.length - 1)));
+            showDetail(Math.max(0, Math.min(current + offsets[event.key], buckets.length - 1)));
         });
         window.clearForecastDetail = clearDetail;
         window.updateForecast = payload => {
-            ({ days, firstDate, generation, graphs } = payload);
+            previousAnchor = hoverColumns.lastElementChild?.__data__?.[0];
+            ({ days, firstDate, generation, graphs, trends: fits, bucketWidth, scaleAnchor } = payload);
+            buckets = makeBuckets();
+            updateLegend();
             ready = false;
             deadline = performance.now() + renderTimeoutMs;
             clearDetail();
@@ -311,10 +438,10 @@
             search.value = `forecast-${generation}`;
             search.dispatchEvent(new Event("input", { bubbles: true }));
             search.dispatchEvent(new Event("change", { bubbles: true }));
-            queueColoring();
+            queueDraw();
         };
         all.click();
-        queueColoring();
+        queueDraw();
     }
 
     const mountObserver = new MutationObserver(setup);
