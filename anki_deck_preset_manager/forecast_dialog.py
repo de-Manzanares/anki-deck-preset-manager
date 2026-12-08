@@ -56,6 +56,7 @@ class ForecastDialog(QDialog):
         self._request = 0
         self._projecting: Event | None = None
         self._rate_pending = False
+        self._ready_rate_at_edit: int | None = None
         self._rate_timer = QTimer(self)
         self._rate_timer.setSingleShot(True)
         self._rate_timer.setTimerType(Qt.TimerType.PreciseTimer)
@@ -173,6 +174,7 @@ class ForecastDialog(QDialog):
         if not self._active():
             return
         if not self._rate_pending:
+            self._ready_rate_at_edit = self._rate.value() if not self._status.text() else None
             self._rate_pending = True
             self._work_timer.stop()
             self._defer_projection(keep_previous=True)
@@ -195,6 +197,9 @@ class ForecastDialog(QDialog):
     def _apply_typed_rate(self) -> None:
         if self._rate_pending and self._active():
             self._commit_typed_rate()
+            if self._rate.value() == self._ready_rate_at_edit and self._chart.restore(self._request):
+                self._status.clear()
+                return
             self._status.setText(f"Loading {TITLE}…")
             self._work_timer.start(0)
 

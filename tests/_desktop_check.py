@@ -1610,6 +1610,8 @@ class DesktopCheck:
         project_view = forecast_dialog.project_view
         deliver_command = ForecastChart._chart_command
         acks = []
+        paint_acks = []
+        hold_paint = Event()
         failure = Event()
         read_failure = Event()
 
@@ -1635,6 +1637,8 @@ class DesktopCheck:
         def hold_ack(chart, command):
             if command.startswith("forecast-ready:"):
                 acks.append((chart, command))
+            elif hold_paint.is_set() and command.startswith("forecast-presented:"):
+                paint_acks.append((chart, command))
             else:
                 deliver_command(chart, command)
 
@@ -1736,8 +1740,20 @@ class DesktopCheck:
                 assert "5 introductions" in self.forecast_detail(web)
 
                 rate.setValue(6)
-                chart, expired_ack = wait_until(lambda: acks and acks.pop(0), "the superseded render to expire")
+                chart, almost_presented = wait_until(lambda: acks and acks.pop(0), "the next drawn rate")
+                deliver_command(chart, almost_presented)
                 rate.setValue(7)
+                chart, ack = wait_until(lambda: acks and acks.pop(0), "a rate requested before the preceding paint")
+                loading()
+                assert pixels() == final_pixels, "A drawn chart superseded before paint must never be presented."
+                deliver_command(chart, ack)
+                wait_until(present, "the rate requested before the preceding paint")
+                wait_until(lambda: pixels() != final_pixels, "the latest painted chart")
+                final_pixels = pixels()
+
+                rate.setValue(8)
+                chart, expired_ack = wait_until(lambda: acks and acks.pop(0), "the superseded render to expire")
+                rate.setValue(9)
                 chart._not_ready()
                 deliver_command(chart, expired_ack)
                 chart, ack = wait_until(lambda: acks and acks.pop(0), "the latest rate ACK after reload")
@@ -1748,9 +1764,29 @@ class DesktopCheck:
                 wait_until(lambda: pixels() != final_pixels, "the repainted chart after reload")
                 final_pixels = pixels()
                 inspect()
-                assert "7 introductions" in self.forecast_detail(web)
+                assert "9 introductions" in self.forecast_detail(web)
 
-                rate.setValue(8)
+                rate.setValue(10)
+                chart, ack = wait_until(lambda: acks and acks.pop(0), "the render whose paint confirmation will time out")
+                hold_paint.set()
+                deliver_command(chart, ack)
+                chart, expired_paint = wait_until(lambda: paint_acks and paint_acks.pop(0),
+                                                  "the held paint confirmation")
+                loading()
+                assert pixels() == final_pixels
+                chart._not_ready()
+                deliver_command(chart, expired_paint)
+                assert "Unable to draw" in status.text() and pixels() == final_pixels
+                hold_paint.clear()
+
+                rate.setValue(11)
+                chart, ack = wait_until(lambda: acks and acks.pop(0), "the render after a paint timeout")
+                deliver_command(chart, ack)
+                wait_until(present, "successful retry after a paint timeout")
+                wait_until(lambda: pixels() != final_pixels, "the new chart after a paint timeout")
+                final_pixels = pixels()
+
+                rate.setValue(12)
                 chart, interrupted_ack = wait_until(lambda: acks and acks.pop(0), "the interrupted rate ACK")
                 assert pixels() == final_pixels
                 ranges["1 month"].click()
@@ -1762,7 +1798,7 @@ class DesktopCheck:
                 deliver_command(chart, ack)
                 wait_until(present, "the changed range and final rate")
                 inspect()
-                assert "8 introductions" in self.forecast_detail(web)
+                assert "12 introductions" in self.forecast_detail(web)
 
                 ranges["3 months"].click()
                 chart, ack = wait_until(lambda: acks and acks.pop(0), "the restored test range ACK")
@@ -1932,6 +1968,7 @@ class DesktopCheck:
         finished = []
         dialog.finished.connect(finished.append)
 
+        self.mw.app.setActiveWindow(dialog)
         rate.setFocus()
         editor = rate.lineEdit()
         starts = []
@@ -1984,8 +2021,21 @@ class DesktopCheck:
                 assert len(starts) == 1, "Enter must consume the pending typed edit."
 
             starts.clear()
+            for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Tab):
+                rate.setFocus()
+                editor.selectAll()
+                QTest.keyClick(editor, Qt.Key.Key_Backspace)
+                QTest.keyClick(editor, key)
+                assert not finished and not status.text().startswith("Loading")
+                assert not status.text(), (key, editor.text(), status.text())
+                check_projected_introductions(4)
+                assert not starts, "Reverting an empty edit cannot start a new projection."
+
+            rate.setFocus()
+            step_started = time.monotonic()
             QTest.keyClick(editor, Qt.Key.Key_Up)
             wait_until(lambda: starts, "a projection from the spin increment")
+            assert starts[0][0] < step_started + .8, starts
             check_projected_introductions(5)
 
         QTest.keyClick(editor, Qt.Key.Key_Escape)

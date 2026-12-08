@@ -40,7 +40,7 @@
 
     document.addEventListener("DOMContentLoaded", () => {
         const loadingStyle = document.createElement("style");
-        loadingStyle.textContent = "html:not([data-forecast-presented]) body { visibility: hidden; }";
+        loadingStyle.textContent = "html:not([data-forecast-visible]) body { visibility: hidden; }";
         document.head.append(loadingStyle);
     });
 
@@ -213,6 +213,7 @@
 
         mountObserver.disconnect();
         heading.textContent = title;
+        card.inert = true;
         const [legend, baselineTrend, totalTrend, grouping] = onlyShowFutureDue(card, card.parentElement);
         const defs = document.createElementNS(svgNamespace, "defs");
         svg.prepend(defs);
@@ -439,6 +440,7 @@
             showDetail(Math.max(0, Math.min(current + offsets[event.key], buckets.length - 1)));
         });
         let preview;
+        let presenting;
         const page = document.documentElement.dataset;
         window.deferForecast = keepPrevious => {
             clearDetail();
@@ -462,19 +464,26 @@
                 preview?.remove();
                 preview = undefined;
             }
+            presenting = undefined;
+            card.inert = true;
+            delete page.forecastVisible;
             delete page.forecastPresented;
         };
-        window.presentForecast = (requestGeneration, confirmRequest) => {
-            if (Number(page.forecastReady) !== requestGeneration) return false;
+        window.presentForecast = (requestGeneration, request) => {
+            if (Number(page.forecastReady) !== requestGeneration) return;
             preview?.remove();
             preview = undefined;
-            page.forecastPresented = "";
-            if (confirmRequest !== null) {
-                // The Qt copy covers a full page reload. Let the new page
-                // paint before removing that copy.
-                requestAnimationFrame(() => requestAnimationFrame(() => bridge(`forecast-presented:${confirmRequest}`)));
+            presenting = request;
+            page.forecastVisible = "";
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+                if (presenting === request) bridge(`forecast-presented:${request}`);
+            }));
+        };
+        window.activateForecast = request => {
+            if (presenting === request) {
+                page.forecastPresented = "";
+                card.inert = false;
             }
-            return true;
         };
         window.updateForecast = payload => {
             previousAnchor = hoverColumns.lastElementChild?.__data__?.[0];

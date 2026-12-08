@@ -88,7 +88,8 @@ class ForecastChart(StatsWebView):
         self._page_started = False
         self._keep_previous = False
         self._has_presentation = False
-        self._reload_preview: QLabel | None = None
+        self._cover: QLabel | None = None
+        self._presenting: int | None = None
         # The dialog request can advance while the page is still drawing an older payload.
         self._request: tuple[int, _ChartData] | None = None
         self._rendering: tuple[int, _ChartData] | None = None
@@ -100,10 +101,14 @@ class ForecastChart(StatsWebView):
 
     def defer(self, *, keep_previous: bool = False) -> None:
         self._request = None
+        if self._presenting is not None:
+            self._presenting = None
+            self._ready_timeout.stop()
         self._keep_previous = keep_previous
         if not keep_previous:
             self._has_presentation = False
-            self._remove_reload_preview()
+            if self._cover is not None:
+                self._cover.clear()
         if self._script is not None:
             # Keep the webview active so the mounted chart can redraw.
             self.page().runJavaScript(f"window.deferForecast?.({dumps(keep_previous)});")
@@ -112,21 +117,24 @@ class ForecastChart(StatsWebView):
         self._request = (request, _ChartData(series, first_date))
         self._render_requested()
 
+    def restore(self, request: int) -> bool:
+        if self._rendered is None or self._rendering is not None:
+            return False
+        self._request = (request, self._rendered)
+        self._render_requested()
+        return True
+
     def _render_requested(self) -> None:
         if self._request is None or self._rendering is not None:
             return
         request, data = self._request
         if data == self._rendered:
-            reload_preview = self._reload_preview is not None
-
-            def presented(shown: bool) -> None:
-                if shown and not reload_preview:
-                    self._presented(request)
-
-            self.page().runJavaScript(
-                f"window.presentForecast?.({self._generation}, {request if reload_preview else 'null'});",
-                presented,
-            )
+            # Qt owns publication. Cover the staged WebEngine frame until the
+            # page has drawn it and the dialog still requests the same result.
+            self._cover_staged_page()
+            self._presenting = request
+            self._ready_timeout.start(RENDER_TIMEOUT_MS)
+            self.page().runJavaScript(f"window.presentForecast?.({self._generation}, {request});")
             return
 
         self._generation += 1
@@ -151,16 +159,10 @@ class ForecastChart(StatsWebView):
             self.page().runJavaScript("window.updateForecast(" + dumps(payload) + ");")
             return
 
-        if self._keep_previous and self._has_presentation and self._reload_preview is None:
-            # A timed-out renderer needs a fresh document. Preserve the already
-            # frozen web preview through navigation and the next native render.
-            pixmap = self.grab()
-            self._reload_preview = QLabel(self)
-            self._reload_preview.setPixmap(pixmap)
-            self._reload_preview.setScaledContents(True)
-            self._reload_preview.setGeometry(self.rect())
-            self._reload_preview.show()
-            self._reload_preview.raise_()
+        if self._keep_previous and self._has_presentation:
+            # A timed-out renderer needs a fresh document. Keep the preview
+            # painted through navigation as well as final publication.
+            self._cover_staged_page()
         self._page_started = True
         prefs = GraphPreferences(browser_links_supported=False, future_due_show_backlog=False)
         payload["nativeTitle"] = tr.statistics_future_due_title()
@@ -190,32 +192,46 @@ class ForecastChart(StatsWebView):
             self._rendering = None
             self._render_requested()
             return
-        if self._request is not None and command == f"forecast-presented:{self._request[0]}":
-            self._presented(self._request[0])
-
-    def _presented(self, request: int) -> None:
-        if self._request is not None and self._request[0] == request:
+        if self._presenting is not None and command == f"forecast-presented:{self._presenting}":
+            request = self._presenting
+            self._presenting = None
+            self._ready_timeout.stop()
             self._has_presentation = True
-            self._remove_reload_preview()
+            self.page().runJavaScript(f"window.activateForecast?.({request});")
+            self._remove_cover()
             self.ready.emit(request)
 
-    def _remove_reload_preview(self) -> None:
-        if self._reload_preview is not None:
-            self._reload_preview.hide()
-            self._reload_preview.deleteLater()
-            self._reload_preview = None
+    def _cover_staged_page(self) -> None:
+        if self._cover is not None:
+            return
+        pixmap = self.grab() if self._keep_previous and self._has_presentation else None
+        self._cover = QLabel(self)
+        self._cover.setAutoFillBackground(True)
+        if pixmap is not None:
+            self._cover.setPixmap(pixmap)
+        self._cover.setScaledContents(True)
+        self._cover.setGeometry(self.rect())
+        self._cover.show()
+        self._cover.raise_()
+
+    def _remove_cover(self) -> None:
+        if self._cover is not None:
+            self._cover.hide()
+            self._cover.deleteLater()
+            self._cover = None
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
-        if self._reload_preview is not None:
-            self._reload_preview.setGeometry(self.rect())
+        if self._cover is not None:
+            self._cover.setGeometry(self.rect())
 
     def _not_ready(self) -> None:
-        if self._rendering is None:
+        request = self._rendering[0] if self._rendering is not None else self._presenting
+        if request is None:
             return
-        request, _ = self._rendering
         self._ready_timeout.stop()
         self._page_started = False
+        self._presenting = None
         self._rendering = None
         self._rendered = None
         if self._request is not None and request == self._request[0]:
@@ -226,7 +242,8 @@ class ForecastChart(StatsWebView):
             self._render_requested()
 
     def cleanup(self) -> None:
-        self._remove_reload_preview()
+        self._remove_cover()
+        self._presenting = None
         self._request = None
         self._rendering = None
         self._ready_timeout.stop()
