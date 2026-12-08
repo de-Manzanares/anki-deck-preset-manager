@@ -3,7 +3,7 @@
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
 from concurrent.futures import CancelledError
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from heapq import heapify, heappop, heappush
 from json import dumps
@@ -101,12 +101,22 @@ class ScheduledCard:
 
 
 @dataclass(frozen=True)
+class ReviewPriorityState:
+    stability: float | None
+    difficulty: float | None
+    last_review_at: int | None
+    retention: float | None
+    decay: float
+
+
+@dataclass(frozen=True)
 class StudyCard:
     card_id: CardId
     note_id: int
     ordinal: int
     position: int
     tie_break: int
+    review_state: ReviewPriorityState | None = None
 
 
 @dataclass(frozen=True)
@@ -133,7 +143,7 @@ class ForecastSnapshot:
     fsrs_enabled: bool
     cards: Mapping[CardId, StudyCard] = field(default_factory=dict)
     new_cards_ignore_review_limit: bool = False
-    buried_new: frozenset[CardId] = frozenset()
+    buried_new_until: Mapping[CardId, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -178,6 +188,7 @@ class _DueAnswer:
     original_due: int = field(compare=False)
     interval: int = field(compare=False)
     introduced_day: int | None = field(default=None, compare=False)
+    projected: bool = field(default=False, compare=False)
 
 
 def _configured_timezone(col: Collection, key: str) -> timezone | None:
@@ -330,10 +341,10 @@ def capture_forecast_snapshot(col: Collection, *, now: int | None = None) -> For
     last_unburied = col.get_config("lastUnburied")
     if type(last_unburied) is not int:
         last_unburied = 0
-    unbury_at = (
-        clock.captured_at if last_unburied < clock.today or last_unburied > clock.today + 7
-        else clock.start_at(1)
-    )
+    unbury_day = last_unburied - clock.today + 1
+    if not 1 <= unbury_day <= 8:
+        unbury_day = 0
+    unbury_at = clock.start_at(unbury_day) if unbury_day else clock.captured_at
     buried_queues = (QUEUE_TYPE_SIBLING_BURIED, QUEUE_TYPE_MANUALLY_BURIED)
     rows = col.db.all(
         f"""
@@ -355,7 +366,7 @@ def capture_forecast_snapshot(col: Collection, *, now: int | None = None) -> For
         (clock.captured_at + 1) * 1000,
     )
     cards = {}
-    buried_new = set()
+    buried_new = {}
     scheduled = defaultdict(list)
     unseen = defaultdict(list)
     states = {
@@ -376,11 +387,18 @@ def capture_forecast_snapshot(col: Collection, *, now: int | None = None) -> For
                 queue = QUEUE_TYPE_LRN if due > 1_000_000_000 else QUEUE_TYPE_DAY_LEARN_RELEARN
         if queue == QUEUE_TYPE_NEW:
             unseen[deck_id].append(card_id)
-            if buried and unbury_at > clock.captured_at:
-                buried_new.add(card_id)
+            if buried and unbury_day:
+                buried_new[card_id] = unbury_day
             continue
         due_at = due if queue == QUEUE_TYPE_LRN else clock.start_at(due - clock.today)
         card = col.get_card(card_id)
+        stored = card.memory_state
+        cards[card_id] = replace(cards[card_id], review_state=ReviewPriorityState(
+            stored.stability if stored is not None else None,
+            stored.difficulty if stored is not None else None,
+            card.last_review_time, card.desired_retention,
+            card.decay if card.decay is not None else .5,
+        ))
         state = states.get(card.type)
         schedule = settings[deck_id]
         step = None
@@ -420,7 +438,7 @@ def capture_forecast_snapshot(col: Collection, *, now: int | None = None) -> For
         )
     return ForecastSnapshot(
         clock, MappingProxyType(decks), True, MappingProxyType(cards),
-        col.get_config("newCardsIgnoreReviewLimit") is True, frozenset(buried_new),
+        col.get_config("newCardsIgnoreReviewLimit") is True, MappingProxyType(buried_new),
     )
 
 def _remaining(limit: Limit, day: int, studied: int) -> int:
@@ -472,9 +490,17 @@ def _new_card_order(priority, ranks, cards, entry, salt=0):
     return ranks[deck_id], card.position, card.ordinal, card_id
 
 
-def _review_order(priority, ranks, cards, event, at, settings):
+def _review_order(priority, ranks, cards, event, clock, at, settings):
     info = cards[event.card_id]
-    difficulty = event.card.difficulty if event.card is not None else None
+    state = info.review_state
+    if event.projected:
+        model = event.card
+        state = ReviewPriorityState(
+            model.stability, model.difficulty,
+            int(model.last_review.timestamp()) if model.last_review is not None else None,
+            settings.desired_retention, settings.parameters[20],
+        )
+    difficulty = state.difficulty if state is not None else None
     order = {
         0: (event.original_due,),
         1: (event.original_due, ranks[event.deck_id]),
@@ -488,24 +514,30 @@ def _review_order(priority, ranks, cards, event, at, settings):
         10: (-info.note_id, info.ordinal),
     }.get(priority)
     if order is None:
-        # Recall-based priorities use the projected state when a card has
-        # already been answered in the forecast.
-        strength = event.card.stability if event.card is not None else None
-        if strength:
-            elapsed = max(0, at - int(event.card.last_review.timestamp())) / SECONDS_PER_DAY
-            decay = settings.parameters[20]
-            factor = 0.9 ** (-1 / decay) - 1
-            recall = (1 + factor * elapsed / strength) ** -decay
+        # Native FSRS ordering uses saved card state, even when a separate
+        # memory replay is available for projecting the next answer.
+        today = clock.today + clock.day_index(at)
+        due = clock.today + clock.day_index(event.original_due)
+        review_day = due - event.interval
+        fallback_age = max(0, today - (review_day & 0xffffffff))
+        usable = (
+            state is not None and state.stability is not None and state.stability > 0
+            and .1 <= state.decay <= .8
+        )
+        if priority == 12 and (not usable or state.retention is None or state.retention >= 1):
+            order = (-(fallback_age + .001) / max(1, event.interval),)
+        elif usable:
+            age = fallback_age if priority == 12 else max(0, today - max(0, review_day))
+            if state.last_review_at is not None:
+                age = max(0, at - state.last_review_at) / SECONDS_PER_DAY
+            factor = 0.9 ** (-1 / state.decay) - 1
+            recall = (1 + factor * age / state.stability) ** -state.decay
             if priority == 12:
-                retention = settings.desired_retention
-                order = (-(max(recall, .0001) ** (-1 / decay) - 1)
-                         / (retention ** (-1 / decay) - 1),)
+                retention = max(.0001, state.retention)
+                order = (-(max(recall, .0001) ** (-1 / state.decay) - 1)
+                         / (retention ** (-1 / state.decay) - 1),)
             else:
                 order = (-recall if priority == 11 else recall,)
-        elif priority == 12:
-            overdue = max(0, at - event.original_due) // SECONDS_PER_DAY
-            interval = max(1, event.interval)
-            order = (-(overdue + interval + .001) / interval,)
         else:
             order = (-2 if priority == 7 else 1,)
     return *order, info.tie_break, event.card_id
@@ -633,7 +665,7 @@ def simulate_forecast(
                 if review_left[root] <= 0:
                     break
                 ordered = sorted(candidates[queue], key=lambda event: _review_order(
-                    deck.review_order, ranks, snapshot.cards, event, start,
+                    deck.review_order, ranks, snapshot.cards, event, clock, start,
                     snapshot.decks[event.deck_id].settings,
                 ))
                 deferred = candidates[queue] = []
@@ -670,7 +702,7 @@ def simulate_forecast(
                     if index % 4096 == 0 and cancelled is not None and cancelled():
                         raise CancelledError
                     ancestry = paths[deck_id]
-                    if (all(map(space, ancestry)) and (day or card_id not in snapshot.buried_new)
+                    if (all(map(space, ancestry)) and day >= snapshot.buried_new_until.get(card_id, 0)
                             and can_gather(card_id, deck_id, QUEUE_TYPE_NEW)):
                         for ancestor in ancestry:
                             new_left[ancestor] -= 1
@@ -721,18 +753,15 @@ def simulate_forecast(
                 else:
                     rating = Rating.Good if generator.random() < scheduler.desired_retention else Rating.Again
                     try:
-                        updated, next_at = next_review(scheduler, event.card, clock, at, rating)
+                        updated, next_at, queue = next_review(scheduler, event.card, clock, at, rating)
                     except (ArithmeticError, OSError, ValueError) as error:
                         reason = str(error)
                     else:
                         if next_at < forecast_end:
-                            queue = (
-                                QUEUE_TYPE_REV if updated.state is State.Review else
-                                QUEUE_TYPE_LRN if next_at < end else QUEUE_TYPE_DAY_LEARN_RELEARN
-                            )
                             heappush(admitted if next_at < end else due, _DueAnswer(
                                 next_at, event.card_id, event.deck_id, updated, queue,
                                 next_at, max(1, clock.day_index(next_at) - day), event.introduced_day,
+                                projected=True,
                             ))
                         continue
                 gaps.append(ProjectionGap(event.deck_id, event.card_id, snapshot.decks[event.deck_id].preset_id, day, reason))

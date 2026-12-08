@@ -7,6 +7,8 @@ from datetime import datetime, timedelta, timezone
 from math import ceil, isfinite, log1p
 from typing import TYPE_CHECKING
 
+from anki.consts import QUEUE_TYPE_DAY_LEARN_RELEARN, QUEUE_TYPE_LRN, QUEUE_TYPE_REV
+
 from ._fsrs import Card, Rating, Scheduler, State
 from ._fsrs.scheduler import DEFAULT_PARAMETERS, LOWER_BOUNDS_PARAMETERS, UPPER_BOUNDS_PARAMETERS
 
@@ -116,8 +118,8 @@ def replay_memory(
 
 def next_review(
     scheduler: Scheduler, card: Card, clock: "StudyDayClock", at: int, rating: Rating,
-) -> tuple[Card, int]:
-    """Apply one answer and map its resulting due time onto the study day."""
+) -> tuple[Card, int, int]:
+    """Apply one answer and return its projected due timestamp and queue."""
     day = clock.day_index(at)
     cutoff = clock.answer_cutoff(at)
     elapsed = (
@@ -129,11 +131,15 @@ def next_review(
         raise ValueError("Invalid FSRS memory state")
     due = ceil(updated.due.timestamp())
     if updated.state is State.Review:
+        queue = QUEUE_TYPE_REV
         due = clock.start_at(day + (due - at) // SECONDS_PER_DAY)
     elif due >= cutoff:
+        queue = QUEUE_TYPE_DAY_LEARN_RELEARN
         days_until_due = (due - cutoff) // SECONDS_PER_DAY + 1
         due = clock.start_at(day + days_until_due)
+    else:
+        queue = QUEUE_TYPE_LRN
     if due <= at:
         raise ValueError("FSRS due time must advance")
     updated.due = utc(due)
-    return updated, due
+    return updated, due, queue

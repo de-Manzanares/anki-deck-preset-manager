@@ -68,28 +68,34 @@ intended for distribution, follow the
 ## Verify the workload simulator
 
 `capture_forecast_snapshot()` reads an open collection as one serialized
-collection operation. The result can be passed to `simulate_forecast()` after
-the collection closes. Provide a positive number of study days and a mapping
-from ordinary deck IDs to non-negative daily introduction rates. An empty
-mapping introduces zero cards. Rates apply to direct deck assignments and
-each deck's remaining stock, using new-queue order and card ID to break ties.
-The result includes each ordinary deck and each day in the horizon, with
-separate distinct-card and answer counts for existing workload, introductions,
-and follow-ups. An introduced card's same-day repeats count toward introduction
-answers. The seed reproduces the realization, with an independent sequence of
-draws for existing workload.
+collection operation. The result can be passed to `simulate_forecast()`
+after the collection closes. Provide a positive number of study days and
+a mapping from top-level deck IDs to non-negative introduction maxima.
+Pass `saved_rates=True` to allow introductions in the other ordinary roots
+using their own saved limits. The default empty mapping introduces zero
+cards. The result includes separate distinct-card and answer counts for
+previously studied cards, introductions, and follow-ups by deck and day.
+An introduced card's same-day repeats count toward introduction answers.
+The seed reproduces a realization, with separate random draws for existing
+cards and introductions with their follow-ups.
 
-The simulator assumes every due card is answered each day. Today's due or
-overdue work and new introductions start at capture time. On later days,
-day-based work starts at the study-day rollover. Intraday learning uses its
-actual timestamp, or capture time when overdue. Projected desktop study
-days follow the local calendar's rollover time across daylight-saving
-changes. The answer calculation uses the fixed UTC offset at the event,
-as Anki does when calculating timing afresh. Around clock changes a running
-Anki scheduler can briefly retain its previous cutoff. Server forecasts
-use the configured fixed UTC offset. It excludes currently buried,
-suspended, and filtered-deck cards. The unseen stock excludes cards in the
-new queue with prior graded scheduling history, including reset cards.
+The simulator assumes a study session per top-level deck per day in
+Anki’s deck order. It gathers intraday learning, interday learning,
+reviews, and introductions in that order. It applies deck and ancestor
+limits, Today-only overrides, and current study counters. Interday learning
+and reviews share review capacity. New cards also use that capacity when
+Anki’s setting couples the limits. Intraday learning runs independently.
+Burying uses each card’s owning preset and note ID. Cards that cannot
+be studied can return on a later study day with their original due priority.
+Previously buried cards return at rollover. Suspended and filtered-deck
+cards and cards reset to New with prior scheduling history are excluded.
+
+Today’s day-based work starts at capture time. Later day-based work starts
+at rollover. Intraday learning uses its timestamp or the session start when
+overdue. Desktop days use the local calendar’s rollover across daylight-saving
+changes. Answer timing uses the UTC offset at the event, as Anki does when
+calculating timing afresh. Around a clock change a running Anki scheduler can
+briefly retain its previous cutoff. Server forecasts use a fixed offset.
 
 Both cohorts use the bundled Py-FSRS 6.3.4 runtime. Each card uses its
 owning preset's weights, learning and relearning steps, and maximum review
@@ -110,11 +116,11 @@ Py-FSRS advances a separate simulation state for each card. Elapsed days
 are whole 24-hour periods between the real previous answer and the next
 study-day cutoff. Same-day learning and relearning steps use timestamps.
 Learning delays that reach the answer cutoff become day-based and are
-scheduled at that study day's rollover, as are whole-day review intervals. The model omits Anki's native interval adjustments
-and fuzz, review load balancing, sibling burying, leech actions, deck and
-preset caps, parent limits, and temporary rate overrides. Individual bars
-can differ from Anki even when memory states agree. See the [model
-validation and limits](PLAN.md#fsrs-forecast-validation).
+scheduled at that study day's rollover, as are whole-day review intervals.
+The forecast uses Py-FSRS intervals and leaves out native fuzz, review load
+balancing, and leech actions. Individual bars can vary with answer timing,
+scheduler differences, and how study is spread across decks. See the
+[model validation and limits](PLAN.md#fsrs-forecast-validation).
 
 Run the forecast tests with the [pinned environment](#set-up-the-test-environment).
 

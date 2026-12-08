@@ -109,7 +109,7 @@ class ForecastTest(unittest.TestCase):
 
         def answer(_scheduler, card, clock, at, _rating):
             seen.append((card.card_id, clock.day_index(at)))
-            return card, clock.start_at(3)
+            return card, clock.start_at(3), QUEUE_TYPE_REV
 
         with patch("anki_deck_preset_manager.forecast.next_review", side_effect=answer):
             result = simulate_forecast(snapshot, 3, {})
@@ -133,7 +133,7 @@ class ForecastTest(unittest.TestCase):
 
             def answer(_scheduler, card, clock, at, _rating):
                 seen[card.card_id] = clock.day_index(at)
-                return card, clock.start_at(3)
+                return card, clock.start_at(3), QUEUE_TYPE_REV
 
             with patch("anki_deck_preset_manager.forecast.next_review", side_effect=answer):
                 simulate_forecast(self._capture(), 3, {self.first: 1})
@@ -165,11 +165,49 @@ class ForecastTest(unittest.TestCase):
 
         def answer(_scheduler, card, clock, at, _rating):
             seen[card.card_id] = clock.day_index(at)
-            return card, clock.start_at(3)
+            return card, clock.start_at(3), QUEUE_TYPE_REV
 
         with patch("anki_deck_preset_manager.forecast.next_review", side_effect=answer):
             simulate_forecast(self._capture(), 3, {self.first: 1, self.second: 2})
         self.assertEqual(seen, {first.id: 0, unrelated: 0, direct: 1, buried: 1, sibling.id: 1})
+
+    def test_relative_overdueness_uses_native_saved_state_and_missing_retention_fallback(self):
+        now = int(time.time())
+        self.col.crt = now - 30 * DAY
+        config = self.col.decks.get_config(self.shared)
+        config["reviewOrder"] = 12
+        self.col.decks.update_config(config)
+        deck = self.col._backend.get_deck(self.first)
+        deck.normal.review_limit = 1
+        self.col._backend.update_deck(deck)
+        today = capture_forecast_snapshot(self.col, now=now).clock.today
+        candidates = []
+        for overdue, interval, stability in ((5, 1, 50), (1, 10, 1)):
+            card_id = self._card(self.first, queue=QUEUE_TYPE_REV, due=today - overdue,
+                                 memory=(stability, 5), last=now - (overdue + interval) * DAY)
+            card = self.col.get_card(card_id)
+            card.ivl = interval
+            self.col.update_card(card)
+            candidates.append(card_id)
+        for retention, expected in ((None, candidates[0]), (.9, candidates[1])):
+            with self.subTest(retention=retention):
+                for card_id in candidates:
+                    card = self.col.get_card(card_id)
+                    card.desired_retention = retention
+                    self.col.update_card(card)
+                self.col.decks.select(self.first)
+                native = self.col.sched.get_queued_cards().cards[0].card.id
+                snapshot = capture_forecast_snapshot(self.col, now=now)
+                seen = []
+
+                def answer(_scheduler, card, clock, _at, _rating):
+                    seen.append(card.card_id)
+                    return card, clock.start_at(1), QUEUE_TYPE_REV
+
+                with patch("anki_deck_preset_manager.forecast.next_review", side_effect=answer):
+                    simulate_forecast(snapshot, 1, {})
+                self.assertEqual(native, expected)
+                self.assertEqual(seen, [native])
 
     def test_projected_interday_introduction_displaces_existing_study(self):
         from anki_deck_preset_manager.forecast_view import ForecastInputs, project_view
@@ -186,8 +224,8 @@ class ForecastTest(unittest.TestCase):
 
         def answer(_scheduler, card, clock, at, _rating):
             if card.card_id == unseen and clock.day_index(at) == 0:
-                return card, clock.start_at(1)
-            return card, clock.start_at(3)
+                return card, clock.start_at(1), QUEUE_TYPE_DAY_LEARN_RELEARN
+            return card, clock.start_at(3), QUEUE_TYPE_REV
 
         with patch("anki_deck_preset_manager.forecast.next_review", side_effect=answer):
             series = project_view(inputs, 3, self.first, 1)
@@ -215,7 +253,7 @@ class ForecastTest(unittest.TestCase):
 
         def past_horizon(_scheduler, card, _clock, at, _rating):
             seen.append((card.card_id, card.state, at))
-            return card, snapshot.clock.start_at(3)
+            return card, snapshot.clock.start_at(3), QUEUE_TYPE_REV
 
         with patch("anki_deck_preset_manager.forecast.next_review", side_effect=past_horizon):
             result = simulate_forecast(snapshot, 3, {})
@@ -267,7 +305,7 @@ class ForecastTest(unittest.TestCase):
             at = NOW
             trace = []
             for rating in (Rating.Again, Rating.Again, Rating.Good, Rating.Good):
-                model, at = next_review(scheduler, model, snapshot.clock, at, rating)
+                model, at, _ = next_review(scheduler, model, snapshot.clock, at, rating)
                 trace.append((model.state, model.stability, model.difficulty, at))
             traces.append(trace)
         self.assertEqual(traces[0][0][0], State.Relearning)
@@ -287,12 +325,12 @@ class ForecastTest(unittest.TestCase):
             card_id=1, step=1, due=utc(about_to_roll), last_review=utc(self.rollover - 900),
             stability=2.3065, difficulty=2.118,
         )
-        again, due = next_review(engine, starter, clock, about_to_roll, Rating.Again)
+        again, due, _ = next_review(engine, starter, clock, about_to_roll, Rating.Again)
         self.assertEqual(due, self.rollover)
         self.assertEqual(again.last_review, utc(about_to_roll))
         self.assertEqual(starter.last_review, utc(self.rollover - 900))
         self.assertAlmostEqual(again.stability, .77510, delta=.002)
-        good, due = next_review(engine, again, clock, self.rollover, Rating.Good)
+        good, due, _ = next_review(engine, again, clock, self.rollover, Rating.Good)
         self.assertEqual(good.state, State.Learning)
         self.assertEqual(due, self.rollover + 600)
         self.assertAlmostEqual(good.stability, 2.64980, delta=.002)
@@ -300,7 +338,7 @@ class ForecastTest(unittest.TestCase):
         self.assertEqual(elapsed_days_at(self.rollover, self.rollover - DAY), 1)
         self.assertEqual(elapsed_days_at(self.rollover, self.rollover - DAY + 1), 0)
         # One second before rollover keeps the exact same learning step intraday.
-        _, due = next_review(engine, starter, clock, about_to_roll - 1, Rating.Again)
+        _, due, _ = next_review(engine, starter, clock, about_to_roll - 1, Rating.Again)
         self.assertEqual(due, self.rollover - 1)
 
     def test_invalid_fsrs_output_counts_current_event_and_stops_one_card(self):
@@ -348,8 +386,8 @@ class ForecastTest(unittest.TestCase):
         )
         high_engine = snapshot.decks[self.first].settings.scheduler()
         low_engine = snapshot.decks[self.second].settings.scheduler()
-        _, high_due = next_review(high_engine, native, snapshot.clock, NOW, Rating.Good)
-        _, low_due = next_review(low_engine, native, snapshot.clock, NOW, Rating.Good)
+        _, high_due, _ = next_review(high_engine, native, snapshot.clock, NOW, Rating.Good)
+        _, low_due, _ = next_review(low_engine, native, snapshot.clock, NOW, Rating.Good)
         self.assertGreater(low_due, high_due)
 
     def test_rate_pool_keeps_owning_weights_and_does_not_change_seeded_baseline(self):
@@ -410,11 +448,16 @@ class ForecastTest(unittest.TestCase):
         self.assertNotIn(filtered_id, snapshot.decks)
         self.assertEqual(snapshot.decks[self.second].scheduled_cards, ())
         self.assertEqual(snapshot.decks[self.first].unseen_card_ids, (buried, unseen))
-        self.assertEqual(snapshot.buried_new, {buried})
+        self.assertEqual(snapshot.buried_new_until, {buried: 1})
         result = simulate_forecast(snapshot, 2, {self.first: 2})
         self.assertEqual([day.introductions.cards for day in result.by_deck[self.first]], [1, 1])
         self.col.set_config("lastUnburied", self.today - 1)
-        self.assertFalse(self._capture().buried_new)
+        self.assertFalse(self._capture().buried_new_until)
+        self.col.set_config("lastUnburied", self.today + 1)
+        snapshot = self._capture()
+        self.assertEqual(snapshot.buried_new_until, {buried: 2})
+        result = simulate_forecast(snapshot, 3, {self.first: 2})
+        self.assertEqual([day.introductions.cards for day in result.by_deck[self.first]], [1, 0, 1])
         self.assertEqual(snapshot.decks[self.first].scheduled_cards, ())
 
     def test_older_saved_weights_are_converted_and_latest_preset_model_takes_precedence(self):
@@ -464,7 +507,7 @@ class ForecastTest(unittest.TestCase):
             # its new day-number due becomes available at the civil rollover.
             at = stamp(10, 31, 10)
             engine = Scheduler(learning_steps=(timedelta(hours=18),), enable_fuzzing=False)
-            _, due = next_review(engine, Card(card_id=1, due=utc(at)), fall.clock, at, Rating.Again)
+            _, due, _ = next_review(engine, Card(card_id=1, due=utc(at)), fall.clock, at, Rating.Again)
             self.assertEqual(due, stamp(11, 1, 4))
 
             at = stamp(3, 7, 10)
@@ -475,8 +518,24 @@ class ForecastTest(unittest.TestCase):
             self.assertEqual(spring.clock.day_index(stamp(3, 8, 4)), 1)
             self.assertEqual(spring.clock.answer_cutoff(at), stamp(3, 8, 5))
             engine = Scheduler(learning_steps=(timedelta(hours=17, minutes=30),), enable_fuzzing=False)
-            _, due = next_review(engine, Card(card_id=1, due=utc(at)), spring.clock, at, Rating.Again)
+            _, due, _ = next_review(engine, Card(card_id=1, due=utc(at)), spring.clock, at, Rating.Again)
             self.assertEqual(due, stamp(3, 8, 4, 30))
+
+            self.col.set_config("newCardsIgnoreReviewLimit", True)
+            deck = self.col._backend.get_deck(self.first)
+            deck.normal.review_limit = 0
+            self.col._backend.update_deck(deck)
+            config = self.col.decks.get_config(self.shared)
+            config["new"]["delays"] = [17 * 60 + 30]
+            self.col.decks.update_config(config)
+            self._card(self.first)
+            spring = capture_forecast_snapshot(self.col, now=at)
+            with patch("anki_deck_preset_manager.forecast.Random") as rng:
+                rng.return_value.random.side_effect = (1.0, 0.0)
+                # Again crosses the civil rollover while remaining intraday;
+                # the zero review capacity must let the repeat through.
+                result = simulate_forecast(spring, 2, {self.first: 1})
+            self.assertEqual([day.follow_ups.cards for day in result.by_deck[self.first]], [0, 1])
 
             self.col.server = True
             self.col.set_config("localOffset", 480)
@@ -515,8 +574,8 @@ class ForecastTest(unittest.TestCase):
             with self.subTest(card=scheduled.card_id):
                 self.assertIn(scheduled.card_id, (zero, legacy_zero))
                 model = scheduled.model_card(NOW)
-                good, _ = next_review(engine, model, snapshot.clock, NOW, Rating.Good)
-                again, due = next_review(engine, model, snapshot.clock, NOW, Rating.Again)
+                good, _, _ = next_review(engine, model, snapshot.clock, NOW, Rating.Good)
+                again, due, _ = next_review(engine, model, snapshot.clock, NOW, Rating.Again)
                 self.assertEqual(good.state, State.Review)
                 self.assertEqual((again.state, again.step, due), (State.Learning, 0, NOW + 60))
 
