@@ -12,6 +12,11 @@ from anki.collection import Collection
 from anki.decks import DeckConfigId
 
 
+# Match Anki's RevlogEntry::has_rating_and_affects_scheduling. A zero
+# factor in a filtered entry (type 3) means practice without rescheduling.
+SCHEDULING_ANSWER_SQL = "r.ease > 0 AND NOT (r.type = 3 AND r.factor = 0)"
+
+
 @dataclass(frozen=True)
 class IntervalFrequency:
     amount: int
@@ -44,24 +49,21 @@ def read_interval_distributions(
 
     # Card Info converts both stored interval units to seconds. Aggregate raw
     # revlog intervals in SQLite so the original units and frequencies survive.
-    # Match RevlogEntry::has_rating_and_affects_scheduling in Anki. A zero
-    # factor in a filtered entry (type 3) means practice without rescheduling.
     # Keep the home-deck checks separate so SQLite can use both deck indexes.
+    # Anki's database proxy preserves undo for a SELECT; a leading WITH resets it.
     rows = col.db.all(
-        """
-        WITH selected_decks AS (
-            SELECT value FROM json_each(?)
-        ), numbered_answers AS (
+        f"""
+        SELECT answer_count, ivl, count(*)
+        FROM (
+            WITH selected_decks AS (SELECT value FROM json_each(?))
             SELECT row_number() OVER (PARTITION BY r.cid ORDER BY r.id) AS answer_count,
                    r.ivl
             FROM cards AS c
             JOIN revlog AS r ON r.cid = c.id
             WHERE ((c.odid = 0 AND c.did IN selected_decks)
                 OR (c.odid != 0 AND c.odid IN selected_decks))
-              AND r.ease > 0 AND NOT (r.type = 3 AND r.factor = 0)
+              AND {SCHEDULING_ANSWER_SQL}
         )
-        SELECT answer_count, ivl, count(*)
-        FROM numbered_answers
         GROUP BY answer_count, ivl
         ORDER BY answer_count, ivl
         """,

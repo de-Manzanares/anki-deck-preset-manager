@@ -156,6 +156,7 @@ class ReviewHistoryTest(unittest.TestCase):
     def test_read_only_snapshot_survives_reassignment_and_collection_close(self):
         card = self._add_card(self.first)
         self._add_log(card, 1000, 4)
+        self.col.add_custom_undo_entry("Before reading history")
         before = self._collection_state()
 
         history = read_interval_distributions(self.col, self.shared)
