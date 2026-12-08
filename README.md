@@ -265,11 +265,10 @@ tooltips. The **Scenario total trend** fits the total projected workload
 shown by the bars. Both use the value at each bar’s center, including zeros
 and the daily averages shown for grouped bars. The legend shows equations
 for `N(x)` and `T(x)`. Each step in `x` spans one bar, starting at zero
-today. The legend gives the current step size, and both equations give
-projected cards per study day. When both fits coincide, the chart shows
-one line and equation. The no-new projection can differ from the
-previously studied segment when introductions and their follow-ups
-change which cards fit in the scenario.
+today. Both equations give projected cards per study day. When both fits
+coincide, the chart shows one line and equation. The no-new projection
+can differ from the previously studied segment when introductions and
+their follow-ups change which cards fit in the scenario.
 
 Choose a top-level deck under **Introduce new cards from** and set
 **Introductions per day** to give that deck and its ordinary subdecks a

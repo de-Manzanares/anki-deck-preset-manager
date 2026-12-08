@@ -1728,11 +1728,10 @@ class DesktopCheck:
             assert all(raw / bucket_width == label for raw, label in data["ticks"]), data["ticks"]
             span = f"{bucket_width} study days" if bucket_width > 1 else "1 study day"
             workload = "Daily averages in cards per study day" if bucket_width > 1 else "Cards per study day"
-            note = f"Each x step spans {span} · {workload}"
-            assert note in data["legend"], data["legend"]
+            assert not any("Each x step spans" in entry for entry in data["legend"]), data["legend"]
             assert data["legendVisible"] and data["lastTickVisible"]
             assert f"Each step spans {span}." in data["accessibleName"], data["accessibleName"]
-            assert "cards per study day" in data["accessibleName"], data["accessibleName"]
+            assert f"Vertical axis: {workload.lower()}." in data["accessibleName"], data["accessibleName"]
             left, right = data["bars"][0]["x"], float(data["anchor"])
             half_bucket = (right - left) * bucket_width / (2 * length)
             assert all(abs(x1 - left - half_bucket) < .01 and abs(x2 - right + half_bucket) < .01

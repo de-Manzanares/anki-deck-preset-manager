@@ -120,9 +120,8 @@ The no-new and scenario-total trends use ordinary least squares at the
 centers of the displayed bars, including zeros and grouped daily averages.
 The no-new values match the tooltips. The legend shows `N(x)` and `T(x)`
 in cards per study day. Each step in `x` spans one displayed bar. The
-legend gives that span, and the equations use up to three significant
-figures per coefficient. The chart draws one line and legend entry when
-both fits coincide.
+equations use up to three significant figures per coefficient. The chart
+draws one line and legend entry when both fits coincide.
 
 A valid typed rate applies after one second or on Enter. A rate-only update
 keeps the previous complete chart visible and suspends chart readouts

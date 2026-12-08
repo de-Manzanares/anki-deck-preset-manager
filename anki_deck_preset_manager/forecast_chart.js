@@ -192,11 +192,9 @@
         }
         const baselineTrend = trendKey("baseline");
         const totalTrend = trendKey("total");
-        const axisNote = document.createElement("span");
-        legend.append(axisNote);
         card.append(legend);
         card.dataset.forecastChart = "";
-        return [legend, baselineTrend, totalTrend, axisNote];
+        return [legend, baselineTrend, totalTrend];
     }
 
     function setup() {
@@ -214,7 +212,7 @@
         mountObserver.disconnect();
         heading.textContent = title;
         card.inert = true;
-        const [legend, baselineTrend, totalTrend, axisNote] = onlyShowFutureDue(card, card.parentElement);
+        const [legend, baselineTrend, totalTrend] = onlyShowFutureDue(card, card.parentElement);
         const defs = document.createElementNS(svgNamespace, "defs");
         svg.prepend(defs);
         const trends = document.createElementNS(svgNamespace, "g");
@@ -265,7 +263,6 @@
             totalTrend.hidden = coincide;
             const span = bucketWidth === 1 ? "1 study day" : `${bucketWidth} study days`;
             const workload = bucketWidth === 1 ? "Cards per study day" : "Daily averages in cards per study day";
-            axisNote.textContent = `Each x step spans ${span} · ${workload}`;
             svg.setAttribute("aria-label", "Predicted Daily Load. "
                 + `Horizontal axis: bar spans from today. Each step spans ${span}. Vertical axis: ${workload.toLowerCase()}. `
                 + "Use Left and Right arrow keys to inspect bars.");
