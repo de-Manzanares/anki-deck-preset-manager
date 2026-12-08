@@ -9,6 +9,7 @@ from unicodedata import category, normalize
 from anki.collection import Collection, OpChanges
 from anki.deck_config_pb2 import DeckConfig, DeckConfigsForUpdate
 from anki.decks import DeckConfigId, DeckDict, DeckId, UpdateDeckConfigs
+from anki.errors import InvalidInput
 
 from .inventory import SourceDeck, source_decks_for
 
@@ -114,8 +115,76 @@ def _check_save_safety(
             raise ValueError(f"Check the scheduling settings for “{preset.name}” in Deck Options.")
 
 
+def _new_deck_path(col: Collection, name: str) -> str:
+    parts = [normalize("NFC", part.strip()) for part in name.split("::")]
+    if any(category(character) == "Cc" for character in name) or any(
+        not part or part.startswith(":") or part.endswith(":") for part in parts
+    ):
+        raise ValueError("Enter a valid deck path with nonempty names separated by ::.")
+
+    path = ""
+    for index, part in enumerate(parts):
+        path = f"{path}::{part}" if path else part
+        deck_id = col.decks.id_for_name(path)
+        if deck_id is None:
+            continue
+        if index == len(parts) - 1:
+            raise ValueError(f"A deck named “{path}” already exists.")
+        existing = col.decks.get_legacy(deck_id)
+        if existing is None:
+            raise ValueError("A parent deck changed. Check the deck path and try again.")
+        if existing["dyn"]:
+            raise ValueError(
+                f"Anki cannot create a child deck under the filtered deck “{existing['name']}”."
+            )
+        path = existing["name"]
+    return path
+
+
+def _discard_creation_undo(col: Collection, step: int) -> None:
+    try:
+        col.merge_undo_entries(step)
+    except InvalidInput:
+        # A failed native operation can clear the group itself.
+        return
+    col.undo()
+    # Clear Redo without introducing a change to the active deck.
+    col.set_config("curDeck", col.get_config("curDeck"), undoable=True)
+
+
+def _save_with_new_deck(
+    col: Collection, path: str, existing_ids: set[int], request: UpdateDeckConfigs,
+) -> OpChanges:
+    backend = col._backend
+    step = None
+    created = None
+    # Keep failed Undo entries recoverable while their rows still exist. DBProxy
+    # would roll back the database before returning an outer commit failure.
+    backend.db_begin()
+    try:
+        step = col.add_custom_undo_entry("Create deck and save fitted preset")
+        created = DeckId(col.decks.add_normal_deck_with_name(path).id)
+        deck = col.decks.get_legacy(created)
+        if created in existing_ids or deck is None or deck["dyn"] or deck["name"] != path:
+            raise ValueError(f"Anki could not create the exact deck path “{path}”.")
+        request.target_deck_id = created
+        col.decks.update_deck_configs(request)
+        changes = col.merge_undo_entries(step)
+        backend.db_commit()
+        return changes
+    except BaseException:
+        try:
+            # If the database already rolled back, don't undo writes to missing rows.
+            if step is not None and (created is None or col.decks.get_legacy(created) is not None):
+                _discard_creation_undo(col, step)
+        finally:
+            backend.db_rollback()
+        raise
+
+
 def save_source_fit(
     col: Collection, draft: SourceFit, name: str, *, target: SourceDeck | None = None,
+    new_deck_name: str | None = None,
 ) -> OpChanges:
     name = normalize("NFC", name.strip())
     if not name or any(category(character) == "Cc" for character in name):
@@ -123,14 +192,18 @@ def save_source_fit(
     decks = col.decks.all()
     ordinary = source_decks_for(decks)
     _check_scope(ordinary, draft.preset_ids, draft.scope)
-    if target is not None and target not in available_targets(ordinary, draft.scope):
-        raise StaleTargetDeck(TARGET_CHANGED)
+    if target is not None:
+        if new_deck_name is not None:
+            raise ValueError("Choose one target deck.")
+        if target not in available_targets(ordinary, draft.scope):
+            raise StaleTargetDeck(TARGET_CHANGED)
     options = col.decks.get_deck_configs_for_update(target.id if target else draft.scope[0][0])
     existing_names = {normalize("NFC", entry.config.name).casefold() for entry in options.all_config}
     if name.casefold() in existing_names:
         raise ValueError(f"The preset name “{name}” is already in use.")
 
     _check_save_safety(col, decks, options)
+    path = _new_deck_path(col, new_deck_name) if new_deck_name is not None else None
     preset = DeckConfig(name=name, config=draft.defaults)
     preset.config.fsrs_params_6[:] = draft.parameters
     preset.config.param_search = ""
@@ -144,7 +217,7 @@ def save_source_fit(
             limits.ClearField("review_today")
 
     # In normal mode, Anki assigns only the target and records both changes together.
-    return col.decks.update_deck_configs(UpdateDeckConfigs(
+    request = UpdateDeckConfigs(
         target_deck_id=target.id if target else 0,
         configs=[preset],
         limits=limits,
@@ -154,4 +227,7 @@ def save_source_fit(
         fsrs=options.fsrs,
         fsrs_reschedule=False,
         fsrs_health_check=options.fsrs_health_check,
-    ))
+    )
+    if path is not None:
+        return _save_with_new_deck(col, path, {int(deck["id"]) for deck in decks}, request)
+    return col.decks.update_deck_configs(request)

@@ -941,7 +941,7 @@ class DesktopCheck:
         assert not save.isEnabled()
         assert targets.currentText() == "Leave unassigned"
         assert [targets.itemText(row) for row in range(targets.count())] == [
-            "Leave unassigned", "Biology::Spring", "Chemistry::Spring", "Default",
+            "Leave unassigned", "Create new deck…", "Biology::Spring", "Chemistry::Spring", "Default",
         ]
         name.setText("Name retained while choosing")
         for label in ("Biology::Spring", "Chemistry::Spring"):
@@ -1065,6 +1065,112 @@ class DesktopCheck:
         assert targets.findText("Deck — Leave unassigned") > 0
         picker.close()
         self.dialog.close()
+        self.switch_profile("Inventory Test")
+
+    def source_new_deck(self):
+        profile = "New Deck Fit Test"
+        self.mw.pm.create(profile)
+        self.switch_profile(profile)
+        col = self.mw.col
+        source_preset = col.decks.add_config_returning_id("Fit source")
+        source = add_deck(col, "Fit source deck", source_preset)
+        add_review_history(col, source, long_interval_recall=0.20, cards=1, reviews=2)
+        study = add_deck(col, "Study", DEFAULT_DECK_CONF_ID)
+        add_deck(col, "Create new deck…", DEFAULT_DECK_CONF_ID)
+
+        def decks():
+            return {deck["id"]: deck for deck in col.decks.all()}
+
+        def presets():
+            return {config["id"] for config in col.decks.all_config()}
+
+        original_decks = decks()
+        original_presets = presets()
+        self.open_inventory(count=len(original_presets))
+        picker = self.open_source_picker()
+        sources = next(
+            view for view in picker.findChildren(QListWidget) if view.accessibleName() == "Source presets"
+        )
+        next(sources.item(row) for row in range(sources.count())
+             if sources.item(row).text() == "Fit source").setCheckState(Qt.CheckState.Checked)
+        buttons = {button.text(): button for button in picker.findChildren(QPushButton)}
+        buttons["Fit FSRS"].click()
+        weights = picker.findChild(QPlainTextEdit)
+        wait_until(weights.isVisible, "fitted result for a new target")
+        original_weights = weights.toPlainText()
+        targets = next(
+            combo for combo in picker.findChildren(QComboBox) if combo.accessibleName() == "Target deck"
+        )
+        assert targets.currentText() == "Leave unassigned"
+        assert targets.findText("Create new deck…") == 1, "The picker needs a create-new-deck option"
+        assert targets.findText("Deck — Create new deck…") > 1
+        fields = {field.accessibleName(): field for field in picker.findChildren(QLineEdit)}
+        deck_name = fields["New deck name"]
+        preset_name = fields["Preset name"]
+        save = buttons["Save Preset"]
+
+        assert not deck_name.isVisible()
+        targets.setCurrentText("Create new deck…")
+        assert deck_name.isVisible() and not save.isEnabled()
+        preset_name.setText("Fit for Physics")
+        assert not save.isEnabled()
+        deck_name.setText("Study::Collision")
+        assert save.isEnabled()
+        targets.setCurrentText("Deck — Study")
+        assert not deck_name.isVisible()
+        targets.setCurrentText("Leave unassigned")
+        assert not deck_name.isVisible()
+        targets.setCurrentText("Create new deck…")
+        assert deck_name.isVisible() and deck_name.text() == "Study::Collision"
+        assert weights.toPlainText() == original_weights
+        assert decks() == original_decks and presets() == original_presets
+
+        # The deck appeared while the picker was open, before Save reached Anki.
+        add_deck(col, "Study::Collision", DEFAULT_DECK_CONF_ID)
+        original_decks = decks()
+        save.click()
+        wait_until(
+            lambda: any("already exists" in label.text() for label in picker.findChildren(QLabel)),
+            "the deck collision to be reported",
+        )
+        assert weights.isVisible() and weights.toPlainText() == original_weights
+        assert decks() == original_decks and presets() == original_presets
+
+        deck_name.setText("Study::New parent::Physics")
+        save.click()
+        save.click()
+        leaf = wait_until(lambda: col.decks.id_for_name("Study::New parent::Physics"), "nested deck creation")
+        parent = col.decks.id_for_name("Study::New parent")
+        wait_until(buttons["Fit FSRS"].isEnabled, "the save operation to finish")
+        new_preset, = presets() - original_presets
+        assert decks().keys() - original_decks.keys() == {parent, leaf}
+        assert decks()[study] == original_decks[study]
+        assert decks()[parent]["conf"] == DEFAULT_DECK_CONF_ID
+        assert decks()[leaf]["conf"] == new_preset
+        saved = col._backend.get_deck_config(new_preset)
+        assert saved.name == "Fit for Physics" and saved.config.param_search == ""
+        assert ", ".join(f"{weight:.9g}" for weight in saved.config.fsrs_params_6) == original_weights
+
+        picker.close()
+        self.dialog.close()
+        changes = []
+
+        def record_creation_operation(change, _initiator):
+            if change.deck and change.deck_config:
+                changes.append(change)
+
+        gui_hooks.operation_did_execute.append(record_creation_operation)
+        try:
+            undo(parent=self.mw)
+            wait_until(lambda: len(changes) == 1, "creation undone")
+            assert decks() == original_decks and presets() == original_presets
+            redo(parent=self.mw)
+            wait_until(lambda: len(changes) == 2, "creation redone")
+            assert col.decks.id_for_name("Study::New parent") == parent
+            assert col.decks.id_for_name("Study::New parent::Physics") == leaf
+            assert decks()[leaf]["conf"] == new_preset and presets() == original_presets | {new_preset}
+        finally:
+            gui_hooks.operation_did_execute.remove(record_creation_operation)
         self.switch_profile("Inventory Test")
 
     def removal_action(self):
@@ -1844,7 +1950,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
         try:
             desktop = DesktopCheck(base)
             for name in checks or [
-                "source_picker", "source_fit", "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
+                "source_picker", "source_fit", "source_new_deck", "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
                 "default_layout", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "optimize_current_preset", "rollover", "rollover_timer", "deck_layout",
                 "external_operations", "operation_bursts", "profile", "layout_persistence",

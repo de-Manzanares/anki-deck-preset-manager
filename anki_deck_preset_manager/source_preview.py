@@ -31,6 +31,7 @@ SOURCE_PREVIEW_TITLE = "Preview Preset Sources"
 SOURCE_ID = Qt.ItemDataRole.UserRole
 PRESET_NAME = Qt.ItemDataRole.UserRole + 1
 LEAVE_UNASSIGNED = "Leave unassigned"
+CREATE_NEW_DECK = "Create new deck…"
 
 
 def _preset_choices(presets: tuple[Preset, ...]) -> list[tuple[int, str]]:
@@ -131,10 +132,20 @@ class SourcePreview(QDialog):
         target_row.addWidget(self._target, 1)
         self._target_notice = QLabel(TARGET_CHANGED)
         self._target_notice.setWordWrap(True)
+        self._new_deck_name = QLineEdit()
+        self._new_deck_name.setAccessibleName("New deck name")
+        self._new_deck_name.setPlaceholderText("Name or :: path")
+        deck_name_label = QLabel("New deck &name")
+        deck_name_label.setBuddy(self._new_deck_name)
+        self._new_deck_row = QWidget()
+        deck_name_row = QHBoxLayout(self._new_deck_row)
+        deck_name_row.setContentsMargins(0, 0, 0, 0)
+        deck_name_row.addWidget(deck_name_label)
+        deck_name_row.addWidget(self._new_deck_name, 1)
 
         self._name = QLineEdit()
         self._name.setAccessibleName("Preset name")
-        name_label = QLabel("Preset &name")
+        name_label = QLabel("&Preset name")
         name_label.setBuddy(self._name)
         self._save_button = QPushButton("Save Preset")
         self._save_button.setAutoDefault(False)
@@ -151,6 +162,7 @@ class SourcePreview(QDialog):
         result_layout.addWidget(self._weights)
         result_layout.addLayout(target_row)
         result_layout.addWidget(self._target_notice)
+        result_layout.addWidget(self._new_deck_row)
         result_layout.addLayout(name_row)
         self._result.hide()
         layout.addWidget(self._result)
@@ -175,6 +187,7 @@ class SourcePreview(QDialog):
         self._select_all.clicked.connect(self._check_visible_presets)
         self._presets.itemChanged.connect(self._update_contributions)
         self._name.textChanged.connect(self._update_controls)
+        self._new_deck_name.textChanged.connect(self._update_controls)
         self._target.currentIndexChanged.connect(self._update_controls)
         self.set_inventory(inventory)
 
@@ -246,15 +259,17 @@ class SourcePreview(QDialog):
         targets = available_targets(self._inventory.source_decks, self._scope)
         if reset or self._target.currentIndex() == 0:
             index = 0
+        elif previous == CREATE_NEW_DECK:
+            index = 1
         else:
-            index = next((row for row, deck in enumerate(targets, 1) if deck == previous), -1)
-        # A deck can have the same name as the no-target option.
-        prefix = "Deck — " if any(
-            deck.path.casefold() == LEAVE_UNASSIGNED.casefold() for deck in targets
-        ) else ""
+            index = next((row for row, deck in enumerate(targets, 2) if deck == previous), -1)
+        # A deck can have the same name as a built-in target choice.
+        built_in = {LEAVE_UNASSIGNED.casefold(), CREATE_NEW_DECK.casefold()}
+        prefix = "Deck — " if any(deck.path.casefold() in built_in for deck in targets) else ""
         with QSignalBlocker(self._target):
             self._target.clear()
             self._target.addItem(LEAVE_UNASSIGNED)
+            self._target.addItem(CREATE_NEW_DECK, CREATE_NEW_DECK)
             for deck in targets:
                 self._target.addItem(prefix + deck.path, deck)
             self._target.setCurrentIndex(index)
@@ -277,12 +292,16 @@ class SourcePreview(QDialog):
         self._cancel_button.setEnabled(not self._fit_cancelled)
         self._close_button.setEnabled(not self._saving)
         self._name.setEnabled(not self._saving)
+        self._new_deck_name.setEnabled(not self._saving)
         self._target.setEnabled(not busy and not self._target_refresh_pending)
         target_chosen = self._target.currentIndex() >= 0
+        creating_deck = self._target.currentData() == CREATE_NEW_DECK
+        self._new_deck_row.setVisible(creating_deck)
         self._target_notice.setVisible(self._draft is not None and not target_chosen)
         self._save_button.setEnabled(
             not busy and self._draft is not None and bool(self._name.text().strip())
             and target_chosen and not self._target_refresh_pending
+            and (not creating_deck or bool(self._new_deck_name.text().strip()))
         )
 
     def _on_finished(self) -> None:
@@ -356,6 +375,10 @@ class SourcePreview(QDialog):
             return
         name = self._name.text()
         target = self._target.currentData()
+        new_deck_name = None
+        if target == CREATE_NEW_DECK:
+            target = None
+            new_deck_name = self._new_deck_name.text()
         self._saving = True
         self._status.setText("Saving preset…")
         self._update_controls()
@@ -363,16 +386,19 @@ class SourcePreview(QDialog):
         def run(active_col: Collection | None) -> OpChanges:
             if active_col is not col or self._col is not col or col.db is None:
                 raise RuntimeError("The collection is unavailable.")
-            return save_source_fit(col, draft, name, target=target)
+            return save_source_fit(col, draft, name, target=target, new_deck_name=new_deck_name)
 
         def saved(_changes: OpChanges) -> None:
             if self._is_open():
                 self._saving = False
                 self._discard_result()
                 self._name.clear()
+                self._new_deck_name.clear()
                 message = f"Created preset “{name.strip()}”"
                 if target is not None:
                     message += f" and assigned it to “{target.path}”"
+                elif new_deck_name is not None:
+                    message += " and assigned it to the new deck"
                 self._status.setText(message + ".")
                 self._update_controls()
 

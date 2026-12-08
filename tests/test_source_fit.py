@@ -8,7 +8,7 @@ from anki.cards_pb2 import FsrsMemoryState
 from anki.collection import Collection
 from anki.consts import CARD_TYPE_LRN, QUEUE_TYPE_LRN
 from anki.decks import DEFAULT_DECK_CONF_ID
-from anki.errors import Interrupted
+from anki.errors import Interrupted, InvalidInput
 
 from anki_deck_preset_manager.inventory import SourceDeck, read_inventory
 from anki_deck_preset_manager.source_fit import fit_sources, save_source_fit, source_scope
@@ -319,6 +319,199 @@ class SourceFitTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "source decks changed"):
             save_source_fit(col, draft, "Target became a source", target=added_target)
         self.assertEqual(self.preset_ids(), before)
+
+    def test_creates_new_deck_and_missing_parents_with_one_native_undo_step(self):
+        col = self.col
+        source, _, _ = self.small_source()
+        col.decks.set_config_id_for_deck_dict(col.decks.get_legacy(source), DEFAULT_DECK_CONF_ID)
+        prior_preset = col.decks.add_config_returning_id("Existing settings")
+        ancestor = add_deck(col, "Study", prior_preset, reviewLimit=28)
+        other = add_deck(col, "Unrelated", prior_preset)
+        selection = frozenset({DEFAULT_DECK_CONF_ID})
+        draft = fit_sources(col, selection, self.scope(selection))
+        self.assertIn((source, "Small class"), draft.scope)
+        for key, value in {
+            "cardStateCustomizer": "// unchanged",
+            "newCardsIgnoreReviewLimit": True,
+            "applyAllParentLimits": True,
+            "fsrsHealthCheck": False,
+        }.items():
+            col.set_config(key, value)
+        col.set_config("sourceFitPriorUndo", True, undoable=True)
+        prior = col.undo_status().undo
+        before = self.creation_content()
+        original = {deck["id"]: deck for deck in col.decks.all()}
+
+        with patch.object(col._backend, "compute_fsrs_params") as native:
+            changes = save_source_fit(
+                col, draft, "  Physics reviews  ", new_deck_name="  sTUDY :: New term :: Physics  ",
+            )
+        native.assert_not_called()
+        self.assertTrue(changes.deck and changes.deck_config)
+        self.assertEqual(col.undo_status().undo, "Create deck and save fitted preset")
+        parent = col.decks.id_for_name("Study::New term")
+        leaf = col.decks.id_for_name("Study::New term::Physics")
+        self.assertIsNotNone(parent)
+        self.assertIsNotNone(leaf)
+        self.assertNotEqual(leaf, parent)
+        after = self.creation_content()
+        presets_before = before[0][0]
+        presets_after = after[0][0]
+        preset_id, = presets_after.keys() - presets_before.keys()
+        options = presets_after[preset_id]
+        self.assertEqual(options.name, "Physics reviews")
+        self.assertEqual(tuple(options.config.fsrs_params_6), draft.parameters)
+        self.assertEqual(options.config.param_search, "")
+        self.assertEqual({key: presets_after[key] for key in presets_before}, presets_before)
+        decks = {deck["id"]: deck for deck in col.decks.all()}
+        self.assertEqual(decks.keys() - original.keys(), {parent, leaf})
+        self.assertEqual({deck_id: decks[deck_id] for deck_id in original}, original)
+        self.assertEqual(decks[ancestor]["reviewLimit"], 28)
+        self.assertEqual(decks[other]["conf"], prior_preset)
+        self.assertFalse(decks[parent]["dyn"] or decks[leaf]["dyn"])
+        self.assertEqual(decks[parent]["conf"], DEFAULT_DECK_CONF_ID)
+        self.assertEqual(decks[leaf]["conf"], preset_id)
+        self.assertEqual(after[0][2:], before[0][2:])
+        self.assertEqual(after[1], before[1])
+
+        col.undo()
+        self.assertEqual(self.creation_content(), before)
+        self.assertEqual(col.undo_status().undo, prior)
+        col.redo()
+        self.assertEqual(self.creation_content(), after)
+
+    def test_creates_a_top_level_target_without_creating_other_decks(self):
+        col = self.col
+        _, selection, shown = self.small_source()
+        draft = fit_sources(col, selection, shown)
+        ids = {deck["id"] for deck in col.decks.all()}
+        before = self.preset_ids()
+        save_source_fit(col, draft, "New preset", new_deck_name="Physics")
+        new_id = col.decks.id_for_name("Physics")
+        self.assertEqual({deck["id"] for deck in col.decks.all()} - ids, {new_id})
+        preset, = self.preset_ids() - before
+        self.assertEqual(col.decks.get_legacy(new_id)["conf"], preset)
+        self.assertEqual(col._backend.get_deck_config(preset).config.param_search, "")
+
+    def test_new_deck_validation_rejects_collisions_and_stale_fit_before_writes(self):
+        col = self.col
+        _, selection, shown = self.small_source()
+        draft = fit_sources(col, selection, shown)
+        add_deck(col, "Study::Café", DEFAULT_DECK_CONF_ID)
+        filtered = col.decks.new_deck_legacy(filtered=True)
+        filtered["name"] = "Filtered"
+        col.decks.add_deck_legacy(filtered)
+        before = self.creation_content()
+        for path, error in (
+            ("  ", "Enter a valid deck path"),
+            ("Study::::Physics", "Enter a valid deck path"),
+            ("Study::", "Enter a valid deck path"),
+            ("::Physics", "Enter a valid deck path"),
+            ("Study:::Physics", "Enter a valid deck path"),
+            ("Study::Phy\x00sics", "Enter a valid deck path"),
+            ("  STUDY  ::  Cafe\u0301 ", "already exists"),
+            ("fIlTeReD", "already exists"),
+            ("FILTERED::New term::Physics", "filtered deck"),
+        ):
+            with (
+                self.subTest(path=path),
+                patch.object(col.decks, "add_normal_deck_with_name") as add,
+                self.assertRaisesRegex(ValueError, error),
+            ):
+                save_source_fit(col, draft, "Physics reviews", new_deck_name=path)
+            add.assert_not_called()
+            self.assertEqual(self.creation_content(), before)
+
+        find_deck = col.decks.id_for_name
+
+        def missed_collision(path):
+            return None if path == "Study::Café" else find_deck(path)
+
+        # Even if preflight misses a collision, native AddDeck must return a fresh ID.
+        with (
+            patch.object(col.decks, "id_for_name", side_effect=missed_collision),
+            self.assertRaisesRegex(ValueError, "could not create the exact deck path"),
+        ):
+            save_source_fit(col, draft, "Missed collision", new_deck_name="Study::Café")
+        self.assertEqual(self.creation_content(), before)
+
+        for preset_name in (" ", "Small source"):
+            with self.subTest(preset_name=preset_name), self.assertRaises(ValueError):
+                save_source_fit(col, draft, preset_name, new_deck_name="New::Class")
+            self.assertEqual(self.creation_content(), before)
+
+        preset_id, = selection
+        add_deck(col, "New contributor", preset_id)
+        changed = self.creation_content()
+        with self.assertRaisesRegex(ValueError, "source decks changed"):
+            save_source_fit(col, draft, "Stale fit", new_deck_name="New::Class")
+        self.assertEqual(self.creation_content(), changed)
+
+    def test_failed_new_deck_save_keeps_prior_undo_without_an_abandoned_redo(self):
+        col = self.col
+        _, selection, shown = self.small_source()
+        draft = fit_sources(col, selection, shown)
+        col.set_config("sourceFitPriorUndo", True, undoable=True)
+        prior = col.undo_status().undo
+        before = self.creation_content()
+        native_merge = col.merge_undo_entries
+        native_commit = col._backend.db_commit
+
+        for name, owner, method, original in (
+            ("after AddDeck", col.decks, "update_deck_configs", col.decks.update_deck_configs),
+            ("after assignment", col, "merge_undo_entries", native_merge),
+            ("at commit", col._backend, "db_commit", native_commit),
+        ):
+            calls = 0
+
+            def fail_once(*args, **kwargs):
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    self.assertIsNotNone(col.decks.id_for_name("New parent"))
+                    leaf = col.decks.id_for_name("New parent::New leaf")
+                    self.assertIsNotNone(leaf)
+                    if name != "after AddDeck":
+                        self.assertNotEqual(col.decks.get_legacy(leaf)["conf"], DEFAULT_DECK_CONF_ID)
+                    raise RuntimeError(f"Injected failure {name}")
+                return original(*args, **kwargs)
+
+            with (
+                self.subTest(name=name),
+                patch.object(owner, method, side_effect=fail_once),
+                self.assertRaisesRegex(RuntimeError, f"Injected failure {name}"),
+            ):
+                save_source_fit(col, draft, "Failed preset", new_deck_name="New parent::New leaf")
+            self.assertEqual(self.creation_content(), before)
+            self.assertEqual(col.undo_status().undo, prior)
+            self.assertEqual(col.undo_status().redo, "")
+            col.undo()
+            self.assertIsNone(col.get_config("sourceFitPriorUndo"))
+            col.redo()
+            self.assertEqual(self.creation_content(), before)
+
+    def test_native_deck_options_failure_rolls_back_new_decks(self):
+        col = self.col
+        _, selection, shown = self.small_source()
+        draft = fit_sources(col, selection, shown)
+        before = self.creation_content()
+        native_save = col.decks.update_deck_configs
+
+        def reject_natively(request):
+            self.assertEqual(col.decks.id_for_name("New parent::New leaf"), request.target_deck_id)
+            request.ClearField("configs")
+            return native_save(request)
+
+        with (
+            patch.object(col.decks, "update_deck_configs", side_effect=reject_natively),
+            self.assertRaisesRegex(InvalidInput, "config not provided"),
+        ):
+            save_source_fit(col, draft, "Failed preset", new_deck_name="New parent::New leaf")
+        self.assertEqual(self.creation_content(), before)
+        self.assertEqual(col.undo_status().redo, "")
+
+    def creation_content(self):
+        return self.collection_content(), self.col.db.all("select * from graves order by oid")
 
     def target(self, deck_id):
         return next(deck for deck in read_inventory(self.col).source_decks if deck.id == deck_id)

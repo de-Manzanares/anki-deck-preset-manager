@@ -66,7 +66,12 @@ Enter a name and click **Save Preset**. **Leave unassigned** is the default.
 To assign the preset immediately, choose one ordinary **Target deck** outside
 the contributing decks. Its deck-specific overrides and existing review due
 dates are preserved. If the target changes before saving, choose a target
-again. Anki can undo or redo the creation and assignment together.
+again.
+
+To use a new target, choose **Create new deck…** and enter a name or a path
+such as `Courses::Physics`. **Save Preset** creates the deck, any missing
+parents, and the fitted preset. Only the new target deck uses the new preset.
+One Undo or Redo covers the creations and assignment together.
 Subsequent optimization uses Anki's normal scope for decks assigned to the
 preset.
 
