@@ -1662,8 +1662,16 @@ class DesktopCheck:
                     documentStart: performance.timeOrigin,
                     legend: [...document.querySelector(".forecast-legend").children]
                         .filter(entry => entry.getClientRects().length).map(entry => entry.textContent),
-                    legendVisible: document.querySelector(".forecast-legend")
-                        .getBoundingClientRect().bottom <= window.innerHeight,
+                    legendVisible: [...document.querySelector(".forecast-legend").children]
+                        .filter(entry => entry.getClientRects().length).every(entry => {
+                            const bounds = entry.getBoundingClientRect();
+                            return bounds.width > 0 && bounds.height > 0 && bounds.left >= 0 && bounds.top >= 0
+                                && bounds.right <= window.innerWidth && bounds.bottom <= window.innerHeight;
+                        }),
+                    accessibleName: svg.getAttribute("aria-label"),
+                    xTicks: [...svg.querySelectorAll('.x-ticks .tick')].map(tick => [
+                        tick.__data__, Number(tick.textContent),
+                    ]),
                     lastTickVisible: [...svg.querySelectorAll(".x-ticks .tick text")]
                         .every(label => label.getBoundingClientRect().bottom <= window.innerHeight),
                     settled: ![svg, ...svg.querySelectorAll("*")].some(node => node.__transition),
@@ -1715,7 +1723,16 @@ class DesktopCheck:
             assert all(bar["width"] > 0 for bar in data["bars"])
             assert data["settled"], "Loading cleared before the native bar and axis transitions ended."
             assert data["nativeRanges"] == ranges_expected + [[length, length]]
+            assert data["xTicks"][0] == [0, 0], data["xTicks"]
+            assert all(raw / bucket_width == label for raw, label in data["xTicks"]), data["xTicks"]
             assert all(raw / bucket_width == label for raw, label in data["ticks"]), data["ticks"]
+            span = f"{bucket_width} study days" if bucket_width > 1 else "1 study day"
+            workload = "Daily averages in cards per study day" if bucket_width > 1 else "Cards per study day"
+            note = f"Each x step spans {span} · {workload}"
+            assert note in data["legend"], data["legend"]
+            assert data["legendVisible"] and data["lastTickVisible"]
+            assert f"Each step spans {span}." in data["accessibleName"], data["accessibleName"]
+            assert "cards per study day" in data["accessibleName"], data["accessibleName"]
             left, right = data["bars"][0]["x"], float(data["anchor"])
             half_bucket = (right - left) * bucket_width / (2 * length)
             assert all(abs(x1 - left - half_bucket) < .01 and abs(x2 - right + half_bucket) < .01
@@ -1729,8 +1746,6 @@ class DesktopCheck:
         assert french in choices and unrelated in choices and empty in choices
         assert "Filtered forecast source" not in choices
         assert all("::" not in choice for choice in choices)
-        assert initial["legendVisible"] and initial["lastTickVisible"]
-        assert not any("cards/day" in entry.lower() or "-day averages" in entry for entry in initial["legend"])
         assert initial["bars"][30]["total"] == 3 and not any(bar["stops"] for bar in initial["bars"])
         today = hover(1, "3 previously studied · 0 introductions · 0 follow-ups · 3 total")
         assert today.startswith("Today · ") and "\n" in today
@@ -1807,7 +1822,7 @@ class DesktopCheck:
         resized = native_days(
             90, lambda bars: bars[0]["screenWidth"] > long["bars"][0]["screenWidth"] + .1, resizing=True,
         )
-        assert resized["legendVisible"] and resized["lastTickVisible"]
+        assert resized["legend"] == long["legend"]
 
         for label, horizon, bucket_width, first_counts, last_counts, group_totals in (
             ("6 months", 180, 2, "2.5 previously studied · 1.5 introductions · 1 follow-ups · 5 total",
@@ -1824,10 +1839,15 @@ class DesktopCheck:
             assert grouped["documentStart"] == initial["documentStart"]
             assert grouped["bars"][0]["total"] == group_totals[0]
             assert grouped["bars"][-1]["total"] == group_totals[1]
-            assert grouped["legendVisible"] and grouped["lastTickVisible"]
-            assert f"{bucket_width}-day averages" in grouped["legend"] and not any(
-                "cards/day" in entry.lower() for entry in grouped["legend"]
-            ), grouped["legend"]
+            if bucket_width == 2:
+                width = web.width()
+                dialog.resize(dialog.width() - 70, dialog.height() - 35)
+                wait_until(lambda: web.width() < width, "two-day forecast resized")
+                resized = native_days(
+                    horizon, lambda bars: bars[0]["screenWidth"] < grouped["bars"][0]["screenWidth"] - .1,
+                    bucket_width=bucket_width, resizing=True,
+                )
+                assert resized["legend"] == grouped["legend"]
             first_group = hover(1, f"{first_counts} per study day")
             last_group = hover(horizon - bucket_width + 1, f"{last_counts} per study day")
             assert first_group.startswith("Today · ") and "–" in last_group.splitlines()[0]
@@ -1840,8 +1860,7 @@ class DesktopCheck:
 
         ranges["12 months"].click()
         year = native_days(365, bucket_width=5)
-        assert len(year["bars"]) == 73 and "5-day averages" in year["legend"]
-        assert not any("cards/day" in entry.lower() for entry in year["legend"])
+        assert len(year["bars"]) == 73
         study_start = datetime.fromtimestamp(read_study_day_clock(col).start_at(0)).date().isoformat()
         first_dates, last_dates = self.eval_web(web, f"""(() => {{
             const date = day => {{
@@ -1863,11 +1882,11 @@ class DesktopCheck:
         width = web.width()
         dialog.resize(dialog.width() - 80, dialog.height() - 25)
         wait_until(lambda: web.width() < width, "grouped forecast resized")
-        resized_grouped = native_days(
+        resized = native_days(
             365, lambda bars: bars[0]["screenWidth"] < year["bars"][0]["screenWidth"] - .1,
             bucket_width=5, resizing=True,
         )
-        assert resized_grouped["legendVisible"] and resized_grouped["lastTickVisible"]
+        assert resized["legend"] == year["legend"]
 
         ranges["3 months"].click()
         rate.setValue(0)
@@ -1982,7 +2001,7 @@ class DesktopCheck:
             if rate == 5:
                 return tuple((day, 10, 0) for day in range(horizon))
             if rate == 6:
-                return tuple((int(day == 0), 0, 0) for day in range(horizon))
+                return tuple((2 * int(day == 0), 0, 0) for day in range(horizon))
             if rate == 7:
                 return tuple((day % 9, int(day % 2 == 0), int(day % 5 == 0))
                              for day in range(horizon))
@@ -2016,7 +2035,7 @@ class DesktopCheck:
                         .slice("translate(".length, -1).split(",").map(Number);
                     const tickX = tick => translation(tick)[0] - 0.5;
                     const xZero = tickX(xTicks[0]);
-                    const xUnit = (tickX(xTicks[1]) - xZero) / xTicks[1].__data__;
+                    const xUnit = (tickX(xTicks[1]) - xZero) * bucketWidth / xTicks[1].__data__;
                     const yTicks = [...svg.querySelectorAll(".y-ticks .tick")];
                     const [zero, positive] = yTicks;
                     const y = tick => translation(tick)[1];
@@ -2031,12 +2050,11 @@ class DesktopCheck:
                             x: ["x1", "x2"].map(attr => (Number(line.getAttribute(attr)) - xZero) / xUnit),
                             y: ["y1", "y2"].map(attr => (baseline - Number(line.getAttribute(attr))) / unit),
                         })),
-                        days: xTicks.map(tick => tick.__data__),
+                        groups: xTicks.map(tick => Number(tick.textContent)),
                         barHeight: Number(firstBar.getAttribute("height")),
                         highest: yTicks.at(-1).__data__ / bucketWidth,
                         legend: [...document.querySelector(".forecast-legend").children]
                             .filter(entry => entry.getClientRects().length).map(entry => entry.textContent),
-                        accessibleName: svg.getAttribute("aria-label"),
                         hidden: ["path.cumulative-overlay", ".y2-ticks"].every(selector =>
                             !svg.querySelector(selector)?.getClientRects().length),
                     };
@@ -2051,7 +2069,7 @@ class DesktopCheck:
 
             def check_fit(state, label, fit, series, bucket_width=1):
                 starts = range(0, len(series), bucket_width)
-                centers = [start + bucket_width / 2 for start in starts]
+                centers = [index + 0.5 for index in range(len(starts))]
                 averages = [sum(series[start:start + bucket_width]) / bucket_width for start in starts]
                 slope, intercept = linear_regression(centers, averages)
                 entry = next((item for item in state["legend"] if item.startswith(label + " = ")), None)
@@ -2085,12 +2103,12 @@ class DesktopCheck:
 
                 x1, x2 = fit["x"]
                 y1, y2 = fit["y"]
-                ticks = [day for day in state["days"] if x1 < day < x2]
+                ticks = [group for group in state["groups"] if x1 < group < x2]
                 assert ticks, fit
-                day = ticks[len(ticks) // 2]
-                drawn = y1 + (y2 - y1) * (day - x1) / (x2 - x1)
-                rounding = coefficient_tolerance(slope) * day + coefficient_tolerance(intercept)
-                assert abs(drawn - (printed_slope * day + printed_intercept)) <= rounding + geometry_tolerance, entry
+                group = ticks[len(ticks) // 2]
+                drawn = y1 + (y2 - y1) * (group - x1) / (x2 - x1)
+                rounding = coefficient_tolerance(slope) * group + coefficient_tolerance(intercept)
+                assert abs(drawn - (printed_slope * group + printed_intercept)) <= rounding + geometry_tolerance, entry
                 return entry
 
             state = trends()
@@ -2099,9 +2117,6 @@ class DesktopCheck:
             assert state["hidden"] and len(state["fits"]) == 1
             check_fit(state, combined, state["fits"][0], [0] * 31)
             assert not any(re.match(r"[xy] is|[xy] *=", entry, re.IGNORECASE) for entry in state["legend"])
-            assert "days from today" in state["accessibleName"]
-            assert "cards per study day" in state["accessibleName"]
-
             rate.setValue(1)
             state = trends()
             fits = {fit["name"]: fit for fit in state["fits"]}
@@ -2127,7 +2142,6 @@ class DesktopCheck:
             self.forecast_ranges(dialog)["6 months"].click()
             rate.setValue(7)
             state = trends(2)
-            assert "2-day averages" in state["legend"]
             series = project(None, 180, None, 7)
             fits = {fit["name"]: fit for fit in state["fits"]}
             check_fit(state, no_new, fits["baseline"], series.zero_new, 2)
@@ -2146,7 +2160,6 @@ class DesktopCheck:
             assert first_day["barHeight"] == fifth_day["barHeight"] > 0
             assert first_day["fits"] == fifth_day["fits"]
             assert first_day["legend"] == fifth_day["legend"]
-            assert "5-day averages" in first_day["legend"]
             fit, = first_day["fits"]
             series = project(None, 270, None, 3)
             check_fit(first_day, combined, fit, series.zero_new, 5)
@@ -2154,8 +2167,9 @@ class DesktopCheck:
             rate.setValue(6)
             state = trends(5)
             fit, = state["fits"]
-            entry = check_fit(state, combined, fit, [1] + [0] * 269, 5)
-            assert entry.endswith(" = -0.0000808x + 0.0146"), entry
+            # Rounding the daily slope first would produce -0.00081 per five-day group.
+            entry = check_fit(state, combined, fit, [2] + [0] * 269, 5)
+            assert entry.endswith(" = -0.000808x + 0.0292"), entry
             dialog.close()
 
     def forecast_loading(self):

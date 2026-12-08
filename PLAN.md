@@ -103,7 +103,7 @@ confirmed change into a single undo step where Anki supports it.
 
 [Predicted Daily Load](README.md#predicted-daily-load) uses one collection-wide
 chart of distinct cards per Anki study day. It keeps Anki's native Future Due
-axes and study-day labels, with previously studied cards in the simulated base
+axes and date readouts, with previously studied cards in the simulated base
 and separate tips for first introductions and later follow-ups.
 
 ### Controls and loading
@@ -119,9 +119,10 @@ limit and scenario controls. [Predicted Daily Load](README.md#predicted-daily-lo
 The no-new and scenario-total trends use ordinary least squares at the
 centers of the displayed bars, including zeros and grouped daily averages.
 The no-new values match the tooltips. The legend shows `N(x)` and `T(x)`
-in cards per study day, with `x` in days from today and coefficients
-rounded to at most three significant figures. The chart draws one line
-and legend entry when both fits coincide.
+in cards per study day. Each step in `x` spans one displayed bar. The
+legend gives that span, and the equations use up to three significant
+figures per coefficient. The chart draws one line and legend entry when
+both fits coincide.
 
 A valid typed rate applies after one second or on Enter. A rate-only update
 keeps the previous complete chart visible and suspends chart readouts
@@ -140,7 +141,7 @@ The default Desktop acceptance run exercises the following behavior.
   rates with and without a selected source, refresh after source deletion,
   and reset of the scenario controls on reopening.
 - Separate and coinciding trend fits, trends extending above bars, clipping
-  at zero, and day-axis equations based on daily averages in grouped views.
+  at zero, and ticks and equations that use the displayed bar span.
 - Delayed capture, projection, and paint acknowledgements, plus stale
   results, chart retention while typing, and recovery from capture,
   projection, and rendering failures.

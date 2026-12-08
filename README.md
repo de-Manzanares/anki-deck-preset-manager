@@ -264,7 +264,8 @@ The **No-new trend** fits the workload without new cards shown in the
 tooltips. The **Scenario total trend** fits the total projected workload
 shown by the bars. Both use the value at each bar’s center, including zeros
 and the daily averages shown for grouped bars. The legend shows equations
-for `N(x)` and `T(x)`, where `x` is days from today and the result is
+for `N(x)` and `T(x)`. Each step in `x` spans one bar, starting at zero
+today. The legend gives the current step size, and both equations give
 projected cards per study day. When both fits coincide, the chart shows
 one line and equation. The no-new projection can differ from the
 previously studied segment when introductions and their follow-ups

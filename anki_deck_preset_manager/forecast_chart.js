@@ -192,11 +192,11 @@
         }
         const baselineTrend = trendKey("baseline");
         const totalTrend = trendKey("total");
-        const grouping = document.createElement("span");
-        legend.append(grouping);
+        const axisNote = document.createElement("span");
+        legend.append(axisNote);
         card.append(legend);
         card.dataset.forecastChart = "";
-        return [legend, baselineTrend, totalTrend, grouping];
+        return [legend, baselineTrend, totalTrend, axisNote];
     }
 
     function setup() {
@@ -214,14 +214,13 @@
         mountObserver.disconnect();
         heading.textContent = title;
         card.inert = true;
-        const [legend, baselineTrend, totalTrend, grouping] = onlyShowFutureDue(card, card.parentElement);
+        const [legend, baselineTrend, totalTrend, axisNote] = onlyShowFutureDue(card, card.parentElement);
         const defs = document.createElementNS(svgNamespace, "defs");
         svg.prepend(defs);
         const trends = document.createElementNS(svgNamespace, "g");
         trends.classList.add("forecast-trends");
         trends.setAttribute("aria-hidden", "true");
         svg.append(trends);
-        const ticks = svg.querySelector("g.y-ticks");
         const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
         const coefficientFormat = new Intl.NumberFormat(undefined, {
             maximumSignificantDigits: 3, useGrouping: false,
@@ -255,17 +254,20 @@
             const coincide = baseline.every((value, index) => value === total[index]);
             function equation([slope, intercept]) {
                 const sign = intercept < 0 ? "-" : "+";
-                return `${coefficientFormat.format(slope)}x ${sign} ${coefficientFormat.format(Math.abs(intercept))}`;
+                // The rendered fit uses native days. Convert its slope before rounding.
+                const groupSlope = coefficientFormat.format(slope * bucketWidth);
+                return `${groupSlope}x ${sign} ${coefficientFormat.format(Math.abs(intercept))}`;
             }
             const baselineLabel = coincide ? "No-new and total trend · N(x) = T(x)" : "No-new trend · N(x)";
             baselineTrend.lastChild.textContent = `${baselineLabel} = ${equation(baseline)}`;
             totalTrend.lastChild.textContent = `Scenario total trend · T(x) = ${equation(total)}`;
             baselineTrend.classList.toggle("forecast-trend-combined", coincide);
             totalTrend.hidden = coincide;
-            grouping.hidden = bucketWidth === 1;
-            grouping.textContent = grouping.hidden ? "" : `${bucketWidth}-day averages`;
+            const span = bucketWidth === 1 ? "1 study day" : `${bucketWidth} study days`;
+            const workload = bucketWidth === 1 ? "Cards per study day" : "Daily averages in cards per study day";
+            axisNote.textContent = `Each x step spans ${span} · ${workload}`;
             svg.setAttribute("aria-label", "Predicted Daily Load. "
-                + "Horizontal axis: days from today. Vertical axis: projected cards per study day. "
+                + `Horizontal axis: bar spans from today. Each step spans ${span}. Vertical axis: ${workload.toLowerCase()}. `
                 + "Use Left and Right arrow keys to inspect bars.");
         }
 
@@ -350,9 +352,9 @@
                 return;
             }
 
-            // Native bin heights are in summed counts. All real bins have the
-            // same width, so relabeling the axis expresses averages per day.
-            for (const tick of ticks.querySelectorAll(".tick")) {
+            // Native x positions count days and native heights use summed counts.
+            // Equal-width bins let the labels show groups and daily averages.
+            for (const tick of svg.querySelectorAll(".x-ticks .tick, .y-ticks .tick")) {
                 tick.querySelector("text").textContent = numberFormat.format(tick.__data__ / bucketWidth);
             }
             drawTrends(anchor, buckets[0].bar);
