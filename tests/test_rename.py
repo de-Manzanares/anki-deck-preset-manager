@@ -86,6 +86,37 @@ class RenameTest(TestCase):
         self.assertEqual(self.preset_names(), before)
         self.assertEqual(self.col.undo_status(), undo)
 
+    def test_omits_only_exact_matches_to_any_highest_assigned_deck(self):
+        add_deck(self.col, "Other::French", self.example.language)
+        for name, expected_sources in (
+            ("Other::French", None),
+            ("Other::french", ["Languages::French", "Other::French"]),
+            ("French", ["Languages::French", "Other::French"]),
+            ("Languages::French::Vocabulary", ["Languages::French", "Other::French"]),
+        ):
+            with self.subTest(name=name):
+                self.update_config(self.example.language, name=name)
+                rows = {row.id: row for row in self.preview().rows}
+                if expected_sources is None:
+                    self.assertNotIn(self.example.language, rows)
+                else:
+                    self.assertEqual(
+                        [source.path for source in rows[self.example.language].sources], expected_sources,
+                    )
+
+    def test_hidden_preset_name_is_reserved_in_the_batch(self):
+        self.update_config(self.example.travel, name="Trips")
+        snapshot = self.preview()
+        self.assertEqual([row.id for row in snapshot.rows], [self.example.language])
+        before = self.preset_names()
+        undo = self.col.undo_status()
+
+        with self.assertRaisesRegex(ValueError, "already in use"):
+            rename_presets(self.col, snapshot, self.choices(snapshot, language="trips"))
+
+        self.assertEqual(self.preset_names(), before)
+        self.assertEqual(self.col.undo_status(), undo)
+
     def test_updates_only_names_as_one_native_undo_step_without_full_sync(self):
         self.update_config(self.example.language, fsrsWeights=[1.0] * 17, fsrsParams6=[1.0] * 21)
         self.col.set_config("cardStateCustomizer", "// retained")
@@ -271,6 +302,21 @@ class RenameTest(TestCase):
                 self.assertEqual(raised.exception.preview, self.preview())
                 self.assertEqual(self.preset_names(), before)
                 self.assertEqual(self.col.undo_status(), undo)
+
+    def test_selected_preset_that_now_matches_its_deck_stales_the_whole_batch(self):
+        snapshot = self.preview()
+        choices = self.choices(snapshot, language="French Study", travel="Trip Study")
+        self.decks.rename(self.example.trips, "Travel Review")
+        before = self.preset_names()
+        undo = self.col.undo_status()
+
+        with self.assertRaises(StaleRename) as raised:
+            rename_presets(self.col, snapshot, choices)
+
+        refreshed = raised.exception.preview
+        self.assertEqual([row.id for row in refreshed.rows], [self.example.language])
+        self.assertEqual(self.preset_names(), before)
+        self.assertEqual(self.col.undo_status(), undo)
 
     def test_native_failure_after_a_valid_change_is_atomic(self):
         self.col.db.execute("""
