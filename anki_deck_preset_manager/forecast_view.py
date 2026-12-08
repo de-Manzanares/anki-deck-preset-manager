@@ -70,19 +70,22 @@ def _pool_decks(inventory: Inventory, source: DeckId) -> tuple[DeckId, ...]:
     root = next((deck for deck in decks if deck.id == source), None)
     if root is None:
         raise ValueError(f"Unknown introduction deck {source}")
-    prefix = f"{root.path.casefold()}::"
-    return (source, *(deck.id for deck in decks if deck.path.casefold().startswith(prefix)))
+    prefix = f"{root.path}::"
+    return (source, *(deck.id for deck in decks if deck.path.startswith(prefix)))
 
 
-def _all_root_pools(inventory: Inventory) -> tuple[tuple[DeckId, ...], ...]:
+def _all_root_pools(snapshot: ForecastSnapshot) -> tuple[tuple[DeckId, ...], ...]:
+    # The snapshot includes ordinary decks that use the existing preset fallback.
+    decks = sorted(snapshot.decks.items(), key=lambda entry: (entry[1].path.casefold(), entry[0]))
     descendants = defaultdict(list)
     roots = []
-    for deck in _ordered_decks(inventory):
-        root_path, separator, _ = deck.path.casefold().partition("::")
+    for deck_id, deck in decks:
+        # Anki can store distinct roots whose names have the same casefold.
+        root_path, separator, _ = deck.path.partition("::")
         if separator:
-            descendants[root_path].append(deck.id)
+            descendants[root_path].append(deck_id)
         else:
-            roots.append((root_path, deck.id))
+            roots.append((root_path, deck_id))
     return tuple((deck_id, *descendants[path]) for path, deck_id in roots)
 
 
@@ -133,7 +136,7 @@ def project_view(
     pools = ()
     if rate:
         if all_top_level:
-            pools = _all_root_pools(inputs.inventory)
+            pools = _all_root_pools(inputs.snapshot)
         elif source is not None:
             pools = (_pool_decks(inputs.inventory, source),)
     rates = {pools[0][0]: rate} if pools else {}

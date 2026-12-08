@@ -170,6 +170,36 @@ class ForecastViewTest(TestCase):
         self.assertEqual([intro for _, intro, _ in shared], [4, 3, 0, 0])
         self.assertEqual(contents(), before)
 
+    def test_an_anki_hierarchy_can_distinguish_root_names_with_the_same_casefold(self):
+        from anki_deck_preset_manager.forecast_view import project_view, read_forecast_inputs
+
+        roots = ("ffi", "ﬃ")
+        for index, root in enumerate(roots):
+            for path in (root, f"{root}::Child"):
+                deck = add_deck(self.col, path, DEFAULT_DECK_CONF_ID)
+                for _ in range(index + 1):
+                    note = self.col.new_note(self.col.models.by_name("Basic"))
+                    note["Front"] = str(self.col.note_count())
+                    self.col.add_note(note, deck)
+
+        inputs = read_forecast_inputs(self.col)
+        self.assertEqual(project_view(inputs, 1, None, 20, all_top_level=True), ((0, 12, 0),))
+        for index, root in enumerate(roots):
+            bars = project_view(inputs, 1, self.col.decks.id(root), 20)
+            self.assertEqual(bars, ((0, 2 * (index + 1), 0),))
+
+    def test_all_roots_include_ordinary_stock_when_a_root_preset_is_missing(self):
+        from anki_deck_preset_manager.forecast_view import project_view, read_forecast_inputs
+
+        root = add_deck(self.col, "Unassigned", 9_999_999)
+        child = add_deck(self.col, "Unassigned::Child", DEFAULT_DECK_CONF_ID)
+        for deck in (root, child):
+            note = self.col.new_note(self.col.models.by_name("Basic"))
+            note["Front"] = str(deck)
+            self.col.add_note(note, deck)
+        inputs = read_forecast_inputs(self.col)
+        self.assertEqual(project_view(inputs, 1, None, 20, all_top_level=True), ((0, 8, 0),))
+
     def test_rate_preview_preserves_effective_today_and_ongoing_rates(self):
         from anki_deck_preset_manager.forecast_view import RateEdit, preview_rates
         from anki_deck_preset_manager.inventory import read_inventory

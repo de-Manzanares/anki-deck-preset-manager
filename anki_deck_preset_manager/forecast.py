@@ -100,6 +100,7 @@ class DeckForecastSnapshot:
     settings: FsrsSettings | None
     scheduled_cards: tuple[ScheduledCard, ...]
     unseen_card_ids: tuple[CardId, ...]
+    path: str
 
 
 @dataclass(frozen=True)
@@ -278,13 +279,13 @@ def capture_forecast_snapshot(col: Collection, *, now: int | None = None) -> For
         return ForecastSnapshot(clock, MappingProxyType({}), False)
 
     assignments = {
-        DeckId(deck["id"]): DeckConfigId(int(deck["conf"]))
+        DeckId(deck["id"]): (deck["name"], DeckConfigId(int(deck["conf"])))
         for deck in col.decks.all() if not deck["dyn"]
     }
     configs = {config["id"]: config for config in col.decks.all_config()}
     default_config = None
     settings = {}
-    for deck_id, preset_id in assignments.items():
+    for deck_id, (_, preset_id) in assignments.items():
         config = configs.get(preset_id)
         if config is None:
             if default_config is None:
@@ -338,9 +339,9 @@ def capture_forecast_snapshot(col: Collection, *, now: int | None = None) -> For
 
     decks = {
         deck_id: DeckForecastSnapshot(
-            preset_id, settings[deck_id], tuple(scheduled[deck_id]), tuple(unseen[deck_id]),
+            preset_id, settings[deck_id], tuple(scheduled[deck_id]), tuple(unseen[deck_id]), path,
         )
-        for deck_id, preset_id in assignments.items()
+        for deck_id, (path, preset_id) in assignments.items()
     }
     return ForecastSnapshot(clock, MappingProxyType(decks), True)
 
