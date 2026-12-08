@@ -763,6 +763,23 @@ class DesktopCheck:
         wait_until(lambda: renamed not in by_name(decks), "deleted source removed from picker")
         assert list(by_name(contributions)) == [branches[0], branches[2]]
 
+        for view in (decks, presets):
+            for item in by_name(view).values():
+                item.setCheckState(Qt.CheckState.Unchecked)
+        nested_name = f"Shared Classes — Math (ID {math})"
+        nested = col.decks.add_config_returning_id(nested_name)
+        add_deck(col, "Geometry", nested)
+        gui_hooks.operation_did_execute(OpChanges(deck=True, deck_config=True), None)
+        wait_until(lambda: "Geometry" in by_name(decks), "new source in the open picker")
+        assert len(by_name(presets)) == presets.count(), "Generated ID labels must stay distinct"
+        for label, path in (
+            (f"Shared Classes — Math (ID {math})", "Math"),
+            (f"{nested_name} (ID {nested})", "Geometry"),
+        ):
+            check(presets, label)
+            assert list(by_name(contributions)) == [path]
+            check(presets, label, False)
+
         finished = []
         picker.finished.connect(finished.append)
         self.switch_profile("Other Profile")

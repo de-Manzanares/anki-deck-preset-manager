@@ -26,15 +26,21 @@ def _preset_choices(presets: tuple[Preset, ...]) -> list[tuple[int, str]]:
                 if len(preset.decks) > 1:
                     label += f" (+{len(preset.decks) - 1} more)"
             else:
-                label += f" — No assigned decks (ID {preset.id})"
+                label += " — No assigned decks"
         choices.append((preset.id, label))
 
     # A preset's actual name can match another row's generated label.
     label_counts = Counter(label.casefold() for _, label in choices)
-    return [
+    labeled = [
         (preset_id, f"{label} (ID {preset_id})" if label_counts[label.casefold()] > 1 else label)
         for preset_id, label in choices
     ]
+    if len({label.casefold() for _, label in labeled}) == len(labeled):
+        return labeled
+
+    # Literal names can also contain the ID suffix. Distinct terminal IDs make
+    # every label unique when the selective suffixes still collide.
+    return [(preset_id, f"{label} (ID {preset_id})") for preset_id, label in choices]
 
 
 class SourcePreview(QDialog):
