@@ -53,8 +53,11 @@ check copies the source add-on into that base and creates two test profiles.
 It uses its private display for the whole run, including restarts, and stops
 before opening Anki if it cannot start or connect to that display.
 
-It covers the inventory, search and sorting, both deck layouts and their
-persistence across restarts, native Deck Options, refreshes and profile
+It checks the Anki Tools submenu and its action order, standalone previews
+and study windows, native feedback, cross-window refreshes, and window
+closure when the collection closes. It also covers search and sorting,
+both deck layouts and their persistence across restarts, native Deck
+Options, refreshes and profile
 switching, and the study-day change notification and fallback timer. It
 also covers removal and rename previews and confirmations, including
 omission of presets whose names already match a source deck path. Forecast

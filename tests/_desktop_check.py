@@ -25,10 +25,11 @@ from aqt.deckoptions import DeckOptionsDialog
 from aqt.operations.collection import redo, set_preferences, undo
 from aqt.operations.deck import rename_deck, update_deck_configs
 from aqt.profiles import ProfileManager
-from aqt.utils import tr
+from aqt.utils import closeTooltip, tr
 from aqt.webview import StatsWebView
 from aqt.qt import (
-    QApplication, QCheckBox, QComboBox, QContextMenuEvent, QDialog, QDialogButtonBox,
+    QApplication, QCheckBox, QComboBox, QContextMenuEvent, QCoreApplication, QDialog,
+    QDialogButtonBox, QEvent,
     QItemSelectionModel, QLabel, QLineEdit, QListWidget, QMenu, QMenuBar, QPalette,
     QPushButton, QRadioButton, QSpinBox, QTableWidget, QTimer, QTreeWidget, Qt,
 )
@@ -65,11 +66,160 @@ class DesktopCheck:
             if action.text() == "Deck Preset Manager"
         )
 
+    def native_tools_menu(self):
+        menu = self.action.menu()
+        assert menu is not None, "Deck Preset Manager should open an Anki Tools submenu"
+        assert [action.text() for action in menu.actions()] == [
+            "Preset Browser…", "Remove Unused Presets…", "Rename Presets from Deck Names…",
+            "Set New Cards to Zero…", "Predicted Daily Load…", "New Card Timeline…",
+        ]
+        for action in menu.actions()[1:]:
+            title = action.text().removesuffix("…")
+            assert action.isEnabled()
+            action.trigger()
+            window = self.wait_for_window(title)
+            assert not self.visible_window("Deck Preset Manager")
+            window.close()
+
+        self.open_inventory()
+        assert [action.text() for action in self.dialog.findChild(QMenuBar).actions()] == ["View"]
+        self.settings("Nested")[1].click()
+        options = self.options_button()
+        assert options.isEnabled()
+        self.removal_action().trigger()
+        preview, _, cancel, _ = self.removal_preview()
+        assert not options.isEnabled() and not self.rename_action().isEnabled()
+        cancel.click()
+        assert options.isEnabled() and not preview.isVisible()
+        forecast = self.open_forecast()
+        timeline = self.open_new_card_timeline()
+        self.dialog.close()
+        assert forecast.isVisible() and timeline.isVisible()
+        forecast.showMinimized()
+        timeline.showMinimized()
+        assert self.open_forecast(with_browser=False) is forecast and not forecast.isMinimized()
+        assert self.open_new_card_timeline() is timeline and not timeline.isMinimized()
+
+        removal = self.removal_action()
+        removal.trigger()
+        preview, _, cancel, _ = self.removal_preview()
+        assert not self.rename_action().isEnabled()
+        assert not self.tool_action("Set New Cards to Zero…").isEnabled()
+        cancel.click()
+        assert self.rename_action().isEnabled() and not preview.isVisible()
+
+        col = self.mw.col
+        removal.trigger()
+        preview, *_ = self.removal_preview()
+        closed = []
+        for dialog in (preview, forecast, timeline):
+            dialog.finished.connect(lambda _result, dialog=dialog: closed.append(dialog))
+        gui_hooks.collection_will_temporarily_close(col)
+        assert not self.action.isEnabled() and len(closed) == 3
+        gui_hooks.collection_did_temporarily_close(col)
+        assert self.action.isEnabled()
+
+    def tool_feedback(self, message):
+        return any(
+            isinstance(window, QLabel) and window.isVisible() and message in window.text()
+            for window in self.mw.app.topLevelWidgets()
+        )
+
+    def native_tool_feedback(self):
+        from anki_deck_preset_manager import dialog
+
+        col = self.mw.col
+        before = {config["id"]: config["name"] for config in col.decks.all_config()}
+        action = self.removal_action()
+        with patch.object(dialog, "read_removal_preview", side_effect=RuntimeError("test preview error")):
+            action.trigger()
+            assert not action.isEnabled() and not self.rename_action().isEnabled()
+            wait_until(lambda: self.tool_feedback("test preview error"), "native error feedback")
+            assert action.isEnabled()
+        assert not self.visible_window("Deck Preset Manager")
+        assert before == {config["id"]: config["name"] for config in col.decks.all_config()}
+
+        action.trigger()
+        _, rows, _, apply = self.removal_preview()
+        assert set(rows) == {"Unassigned"}
+        apply.click()
+        wait_until(lambda: self.tool_feedback("Removed 1 preset."), "native success feedback")
+        assert action.isEnabled()
+        assert not self.visible_window("Deck Preset Manager")
+        assert set(before.values()) - {config["name"] for config in col.decks.all_config()} == {"Unassigned"}
+
+        action.trigger()
+        wait_until(lambda: self.tool_feedback("No unused presets to remove."), "native empty feedback")
+        assert action.isEnabled() and not self.visible_window("Remove Unused Presets")
+        gui_hooks.collection_will_temporarily_close(col)
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert not self.tool_feedback("No unused presets to remove.")
+        gui_hooks.collection_did_temporarily_close(col)
+        undo(parent=self.mw)
+        wait_until(
+            lambda: before == {config["id"]: config["name"] for config in col.decks.all_config()},
+            "standalone removal undone",
+        )
+        closeTooltip()
+
+    def native_preview_lifecycle(self):
+        from anki_deck_preset_manager import dialog
+
+        col = self.mw.col
+        action = self.removal_action()
+        read_removal_preview = dialog.read_removal_preview
+        captured = Event()
+        release = Event()
+
+        def hold_first_snapshot(collection):
+            snapshot = read_removal_preview(collection)
+            if not captured.is_set():
+                captured.set()
+                assert release.wait(8)
+            return snapshot
+
+        with patch.object(dialog, "read_removal_preview", hold_first_snapshot):
+            action.trigger()
+            try:
+                wait_until(captured.is_set, "the old collection session's removal snapshot")
+                assert not self.rename_action().isEnabled()
+                gui_hooks.collection_will_temporarily_close(col)
+                assert not self.action.isEnabled()
+                gui_hooks.collection_did_temporarily_close(col)
+                assert self.action.isEnabled() and action.isEnabled()
+                extra = col.decks.add_config_returning_id("New collection session")
+                action.trigger()
+            finally:
+                release.set()
+            preview, rows, cancel, _ = self.removal_preview()
+
+        assert set(rows) == {"Unassigned", "New collection session"}
+        assert [
+            window for window in self.mw.app.topLevelWidgets()
+            if window.windowTitle() == "Remove Unused Presets" and window.isVisible()
+        ] == [preview]
+        assert not self.visible_window("Deck Preset Manager")
+        cancel.click()
+        col.decks.remove_config(extra)
+
+    def visible_window(self, title, *, after=None):
+        return next(
+            (window for window in self.mw.app.topLevelWidgets()
+             if window is not after and window.windowTitle() == title and window.isVisible()),
+            None,
+        )
+
+    def wait_for_window(self, title, *, after=None):
+        return wait_until(lambda: self.visible_window(title, after=after), title)
+
+    def tool_action(self, text):
+        return next(action for action in self.action.menu().actions() if action.text() == text)
+
     def open_inventory(self, count=4, *, layout=None):
         if layout is not None:
             self.mw.addonManager.writeConfig(ADDON, {"deck_layout": layout})
         assert self.action.isEnabled()
-        self.action.trigger()
+        self.tool_action("Preset Browser…").trigger()
         self.dialog = wait_until(
             lambda: next(
                 (window for window in self.mw.app.topLevelWidgets()
@@ -99,7 +249,7 @@ class DesktopCheck:
             button.text() == "Remove All Unused…" for button in self.dialog.findChildren(QPushButton)
         )
         menu = self.dialog.findChild(QMenuBar)
-        assert [action.text() for action in menu.actions()] == ["View", "Tools"]
+        assert [action.text() for action in menu.actions()] == ["View"]
         assert self.dialog.findChild(QLineEdit).text() == ""
         assert text_rows(self.presets) == ["Default", "Language Review", "Travel Review", "Unassigned"]
         assert text_rows(self.presets, 1) == ["1", "2", "2", "0"]
@@ -455,6 +605,7 @@ class DesktopCheck:
         wait_until(
             lambda: col.decks.get_legacy(did)["newLimit"] == old_limit, "native Undo of save",
         )
+        chart.close()
         self.dialog.close()
         col.remove_notes(cards)
         col.decks.remove([peer_id])
@@ -491,14 +642,10 @@ class DesktopCheck:
         assert self.first_day_introductions(web) > 0
 
         title = "Set New Cards to Zero"
-        menu = self.dialog.findChild(QMenuBar).actions()[1].menu()
-        action = next(action for action in menu.actions() if action.text() == f"{title}…")
+        action = self.tool_action(f"{title}…")
 
         def preview():
-            return next(
-                (window for window in self.dialog.findChildren(QDialog)
-                 if window.windowTitle() == title and window.isVisible()), None,
-            )
+            return self.visible_window(title)
 
         def tables(window):
             return {table.accessibleName(): table for table in window.findChildren(QTableWidget)}
@@ -555,6 +702,7 @@ class DesktopCheck:
         undo(parent=self.mw)
         wait_until(lambda: col.decks.get_legacy(did)["newLimit"] == 2, "Undo of the zero-rate action")
         assert col.decks.get_config(unused["id"])["new"]["perDay"] == 33
+        chart.close()
         self.dialog.close()
         col.remove_notes(notes)
         col.decks.remove([did])
@@ -911,32 +1059,20 @@ class DesktopCheck:
         col.decks.remove([did])
 
     def removal_action(self):
-        menu = self.dialog.findChild(QMenuBar)
-        tools = next(action.menu() for action in menu.actions() if action.text() == "Tools")
-        return next(action for action in tools.actions() if action.text() == "Remove Unused Presets…")
+        return self.tool_action("Remove Unused Presets…")
 
     def click_removal_menu(self):
-        menu = self.dialog.findChild(QMenuBar)
+        tools = self.mw.form.menuTools
+        tools.popup(self.mw.mapToGlobal(self.mw.rect().center()))
+        wait_until(tools.isVisible, "Anki Tools menu")
+        QTest.mouseMove(tools, tools.actionGeometry(self.action).center())
+        submenu = self.action.menu()
+        wait_until(submenu.isVisible, "Deck Preset Manager submenu")
         action = self.removal_action()
-        tools = action.parent()
-        QTest.mouseClick(
-            menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(tools.menuAction()).center(),
-        )
-        wait_until(tools.isVisible, "manager Tools menu")
-        QTest.mouseClick(
-            tools, Qt.MouseButton.LeftButton, pos=tools.actionGeometry(action).center(),
-        )
+        QTest.mouseClick(submenu, Qt.MouseButton.LeftButton, pos=submenu.actionGeometry(action).center())
 
     def removal_preview(self, *, after=None):
-        preview = wait_until(
-            lambda: next(
-                (child for child in self.dialog.findChildren(QDialog)
-                 if child is not after and child.isVisible()
-                 and child.windowTitle() == "Remove Unused Presets"),
-                None,
-            ),
-            "the remove-unused preview",
-        )
+        preview = self.wait_for_window("Remove Unused Presets", after=after)
         items = preview.findChild(QListWidget)
         assert items is not None
         rows = {items.item(i).text(): items.item(i) for i in range(items.count())}
@@ -1088,28 +1224,30 @@ class DesktopCheck:
             )
         assert {config["id"] for config in decks.all_config()} == before
 
-        # Remove all eligible entries so the action remains visible but disabled.
+        # The command remains available when there are no eligible presets.
         search = self.dialog.findChild(QLineEdit)
         search.setText("Stale Keep")
         action.trigger()
         _, _, _, remove = self.removal_preview()
         remove.click()
         wait_until(
-            lambda: not action.isEnabled() and text_rows(self.presets) == [],
+            lambda: action.isEnabled() and text_rows(self.presets) == [],
             "no remaining eligible presets",
         )
         assert action.isVisible()
+        action.trigger()
+        wait_until(lambda: self.tool_feedback("No unused presets to remove."), "empty removal feedback")
         assert not {kept, renamed, unchanged, new}.intersection(config["id"] for config in decks.all_config())
         # Restore the fixture and remove this check's extra presets.
         undo(parent=self.mw)
         wait_until(
             lambda: action.isEnabled() and text_rows(self.presets) == ["Stale Keep"],
-            "restore the fixture temporarily and re-enable removal",
+            "restore the fixture temporarily after Undo",
         )
         redo(parent=self.mw)
         wait_until(
-            lambda: not action.isEnabled() and text_rows(self.presets) == [],
-            "disable removal again after Redo",
+            lambda: action.isEnabled() and text_rows(self.presets) == [],
+            "remove the restored presets again after Redo",
         )
         assert action.isVisible() and search.text() == "Stale Keep"
         undo(parent=self.mw)
@@ -1167,7 +1305,7 @@ class DesktopCheck:
         assert cancel.isDefault() and configs() == before
         remove.click()
         wait_until(lambda: clean not in configs(), "legacy removal confirmation")
-        wait_until(lambda: not action.isEnabled(), "legacy removal inventory refresh")
+        wait_until(action.isEnabled, "legacy removal inventory refresh")
         assert decks.get_config(DEFAULT_DECK_CONF_ID)["fsrsParams6"] == [2.0] * 19
         undo(parent=self.mw)
         wait_until(lambda: clean in configs(), "legacy removal undo")
@@ -1179,20 +1317,10 @@ class DesktopCheck:
             decks.update_config(config)
 
     def rename_action(self):
-        menu = self.dialog.findChild(QMenuBar)
-        tools = next(action.menu() for action in menu.actions() if action.text() == "Tools")
-        return next(action for action in tools.actions() if action.text() == "Rename Presets from Deck Names…")
+        return self.tool_action("Rename Presets from Deck Names…")
 
     def rename_preview(self, after=None):
-        preview = wait_until(
-            lambda: next(
-                (window for window in self.dialog.findChildren(QDialog)
-                 if window is not after and window.windowTitle() == "Rename Presets from Deck Names"
-                 and window.isVisible()),
-                None,
-            ),
-            "the rename preview",
-        )
+        preview = self.wait_for_window("Rename Presets from Deck Names", after=after)
         table = preview.findChild(QTableWidget)
         box = preview.findChild(QDialogButtonBox)
         cancel = box.button(QDialogButtonBox.StandardButton.Cancel)
@@ -1345,15 +1473,11 @@ class DesktopCheck:
         return next(widget for widget in dialog.findChildren(cls)
                     if widget.accessibleName() == name)
 
-    def open_forecast(self):
-        self.open_inventory(count=len(self.mw.col.decks.all_config()))
-        tools = self.dialog.findChild(QMenuBar).actions()[1].menu()
-        next(action for action in tools.actions() if action.text() == "Predicted Daily Load…").trigger()
-        return wait_until(lambda: next(
-            (window for window in self.mw.app.topLevelWidgets()
-             if window.isVisible() and window.windowTitle() == "Predicted Daily Load"),
-            None,
-        ), "Predicted Daily Load")
+    def open_forecast(self, *, with_browser=True):
+        if with_browser:
+            self.open_inventory(count=len(self.mw.col.decks.all_config()))
+        self.tool_action("Predicted Daily Load…").trigger()
+        return self.wait_for_window("Predicted Daily Load")
 
     @staticmethod
     def forecast_ranges(dialog):
@@ -1378,13 +1502,8 @@ class DesktopCheck:
         })()""")
 
     def open_new_card_timeline(self):
-        tools = self.dialog.findChild(QMenuBar).actions()[1].menu()
-        next(action for action in tools.actions() if action.text() == "New Card Timeline…").trigger()
-        return wait_until(lambda: next(
-            (window for window in self.mw.app.topLevelWidgets()
-             if window.isVisible() and window.windowTitle() == "New Card Timeline"),
-            None,
-        ), "New Card Timeline")
+        self.tool_action("New Card Timeline…").trigger()
+        return self.wait_for_window("New Card Timeline")
 
     def forecast_new_card_timeline(self):
         col = self.mw.col
@@ -1556,9 +1675,13 @@ class DesktopCheck:
             reopened_finished = []
             reopened.finished.connect(reopened_finished.append)
             self.dialog.close()
+            assert reopened.isVisible() and not reopened_finished
+            reopened.close()
             assert reopened_finished
         finally:
-            self.dialog.close()
+            browser = self.visible_window("Deck Preset Manager")
+            if browser is not None:
+                browser.close()
 
     def forecast_chart(self):
         from anki_deck_preset_manager.forecast import read_study_day_clock
@@ -1763,7 +1886,7 @@ class DesktopCheck:
         hover(1, "3 previously studied · 4 introductions · 0 follow-ups · 7 total")
         rate.setValue(0)
         native_days(31, lambda bars: bars[0]["total"] == 6)
-        self.dialog.refresh_forecast()
+        dialog.refresh()
         native_days(31, lambda bars: bars[0]["total"] == 6)
         assert all_top_level.isChecked() and sources.isEnabled() and sources.currentText() == empty
         sources.setCurrentText("None")
@@ -1956,7 +2079,7 @@ class DesktopCheck:
         sources.setCurrentText(empty)
         all_top_level.click()
         col.decks.remove([decks[empty]])
-        self.dialog.refresh_forecast()
+        dialog.refresh()
         wait_until(lambda: all_top_level.isEnabled() and sources.currentText() == "None",
                    "a refreshed all-deck forecast after deleting its remembered source")
         assert all_top_level.isChecked() and sources.isEnabled()
@@ -2450,7 +2573,7 @@ class DesktopCheck:
                 wait_until(lambda: "test capture failure" in reopened_status.text(), "the current capture error")
                 assert not self.forecast_presented(reopened_web)
                 read_failure.clear()
-                self.dialog.refresh_forecast()
+                reopened.refresh()
                 chart, ack = wait_until(lambda: acks and acks.pop(0), "the reopened native ACK")
                 assert reopened_status.text().startswith("Loading")
                 deliver_command(chart, ack)
@@ -2491,7 +2614,7 @@ class DesktopCheck:
             dialog = self.open_forecast()
             status = self.forecast_control(dialog, QLabel, "Predicted Daily Load status")
             web = dialog.findChild(StatsWebView)
-            tools = self.dialog.findChild(QMenuBar).actions()[1].menu()
+            tools = self.action.menu()
             assert all(action.text() != "Edit New-Card Rates…" for action in tools.actions())
             wait_until(lambda: not status.text() and self.forecast_presented(web), "the first forecast")
             assert len(reads) == 1
@@ -2530,7 +2653,8 @@ class DesktopCheck:
                        "the forecast after the study cutoff changes")
             assert reads[-1] != reads[0] and reads[-1] == col.sched.day_cutoff, reads
             self.dialog.close()
-            assert not dialog.isVisible()
+            assert dialog.isVisible()
+            dialog.close()
 
         prefs.scheduling.rollover = original_rollover
         restored = []
@@ -2893,6 +3017,8 @@ class DesktopCheck:
         undo(parent=self.mw)
         wait_until(lambda: decks.name(root) == right_path, "cleanup Undo")
 
+        chart.close()
+        timeline.close()
         self.dialog.close()
         decks.remove([parent, collision])
         save_presets(col, [original_source])
@@ -2955,8 +3081,10 @@ class DesktopCheck:
         assert Path(self.mw.col.path).is_relative_to(self.base / "Other Profile")
         self.open_inventory(count=1, layout="flat")
         assert text_rows(self.presets) == ["Default"]
-        assert self.removal_action().isVisible() and not self.removal_action().isEnabled()
-        assert self.rename_action().isVisible() and not self.rename_action().isEnabled()
+        assert self.removal_action().isEnabled() and self.rename_action().isEnabled()
+        self.rename_action().trigger()
+        wait_until(lambda: self.tool_feedback("No presets are eligible to rename."), "empty rename feedback")
+        assert not self.visible_window("Rename Presets from Deck Names")
         assert text_rows(self.presets, 1) == ["1"]
         assert text_rows(self.details) == ["Other Profile Deck"]
         native = self.open_options("Other Profile Deck")
@@ -3255,6 +3383,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
         try:
             desktop = DesktopCheck(base)
             for name in checks or [
+                "native_tools_menu", "native_tool_feedback", "native_preview_lifecycle",
                 "forecast_new_card_timeline", "new_card_timeline_window_controls",
                 "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
                 "default_layout", "branch_move", "snapshot", "window_controls", "review_limits", "list", "double_click",
@@ -3266,6 +3395,10 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
                 "profile", "layout_persistence",
             ]:
                 getattr(desktop, name)()
+                closeTooltip()
+                # The individual checks spin a nested event loop. Deliver deferred
+                # deletes before the next check can unload the profile.
+                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                 print(f"Anki {aqt.appVersion} {name} check passed", flush=True)
             status = 0
         except Exception:
