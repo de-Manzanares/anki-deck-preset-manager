@@ -44,6 +44,14 @@ class ForecastViewTest(TestCase):
         config["new"]["delays"] = []
         self.col.decks.update_config(config)
 
+    def _zero_new_preset(self):
+        preset_id = self.col.decks.add_config_returning_id("Zero new cards")
+        config = self.col.decks.get_config(preset_id)
+        config["new"]["perDay"] = 0
+        config["rev"]["perDay"] = 9999
+        self.col.decks.update_config(config)
+        return preset_id
+
     def test_collection_projection_applies_one_rate_to_root_and_descendants(self):
         from anki_deck_preset_manager.forecast_view import project_view, read_forecast_inputs
 
@@ -152,6 +160,45 @@ class ForecastViewTest(TestCase):
         self.assertEqual(introductions(None, 20, True), [0, 3])
         self.assertEqual(introductions(None, 20), [0, 0])
         self.assertEqual(contents(), before)
+
+    def test_empty_root_shares_rate_across_subdecks_with_zero_saved_limits(self):
+        from anki_deck_preset_manager.forecast_view import project_view, read_forecast_inputs
+
+        zero = self._zero_new_preset()
+        root = add_deck(self.col, "Zero Root", zero)
+        first = add_deck(self.col, "Zero Root::First", zero)
+        second = add_deck(self.col, "Zero Root::Second", zero, newLimit=0)
+        for deck in (first, second):
+            for _ in range(32):
+                note = self.col.new_note(self.col.models.by_name("Basic"))
+                note["Front"] = str(self.col.note_count())
+                self.col.add_note(note, deck)
+
+        inputs = read_forecast_inputs(self.col)
+        days = project_view(inputs, 3, root, 20).days
+        self.assertEqual([introduced for _, introduced, _ in days], [20, 20, 20])
+
+    def test_subdeck_today_only_limit_caps_its_descendants_until_rollover(self):
+        from anki_deck_preset_manager.forecast_view import project_view, read_forecast_inputs
+
+        zero = self._zero_new_preset()
+        today = self.col.sched.today
+        root = add_deck(self.col, "Limited Root", zero)
+        parent = add_deck(self.col, "Limited Root::Parent", zero, newLimitToday={"limit": 3, "today": today})
+        leaf = add_deck(self.col, "Limited Root::Parent::Leaf", zero)
+        for deck_id in (root, parent, leaf):
+            deck = self.col._backend.get_deck(deck_id)
+            deck.common.last_day_studied = today
+            deck.common.new_studied = 1
+            self.col._backend.update_deck(deck)
+        for _ in range(24):
+            note = self.col.new_note(self.col.models.by_name("Basic"))
+            note["Front"] = str(self.col.note_count())
+            self.col.add_note(note, leaf)
+
+        inputs = read_forecast_inputs(self.col)
+        days = project_view(inputs, 2, root, 20).days
+        self.assertEqual([introduced for _, introduced, _ in days], [2, 20])
 
     def test_today_custom_study_extends_saved_rates_and_selected_rate_stays_a_maximum(self):
         from anki_deck_preset_manager.forecast_view import project_view, read_forecast_inputs

@@ -90,8 +90,8 @@ class ForecastDialog(QDialog):
         self._rate = _RateSpinBox()
         self._rate.setAccessibleName("Introductions per day")
         self._rate.setToolTip(
-            "Maximum new cards per study day in the selected deck and its subdecks. "
-            "Today’s study, daily limits, and sibling burying can reduce introductions."
+            "Shared new-card maximum per study day for the selected deck and its subdecks. "
+            "Today’s study, Today only limits, review capacity, and sibling burying can reduce introductions."
         )
         self._rate.setRange(0, 2_147_483_647)
         self._rate.setKeyboardTracking(False)

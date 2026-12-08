@@ -211,11 +211,12 @@ introductions and their follow-ups change which cards fit in the scenario.
 
 Choose a top-level deck under **Introduce new cards from** and set
 **Introductions per day** to give that deck and its ordinary subdecks a
-shared maximum. Today’s study and active **Today only** cap can reduce
-that maximum. Subdeck limits, review capacity, and sibling burying also
-apply. Check **Include other decks at saved rates** to introduce cards
-from the other top-level decks and their subdecks at their saved rates.
-With **None** selected, the checkbox includes every ordinary top-level
+shared maximum. This rate replaces recurring preset and deck-specific
+new-card limits throughout the selected deck tree. Today’s study and
+active **Today only** limits can reduce introductions. Review capacity and
+sibling burying also apply. Check **Include other decks at saved rates** to
+introduce cards from the other top-level decks and their subdecks at their
+saved rates. With **None** selected, the checkbox includes every ordinary top-level
 deck at its saved rates. The chart still projects scheduled study across
 all ordinary decks when the box is off. After an inline edit or a confirmed
 zero-rate action, the manager refreshes the chart at saved rates with the

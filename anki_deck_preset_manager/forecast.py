@@ -7,6 +7,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from heapq import heapify, heappop, heappush
 from json import dumps
+from math import inf
 from random import Random
 from time import time
 from types import MappingProxyType
@@ -457,7 +458,12 @@ def _daily_limits(snapshot, paths, overrides, saved_rates, day):
             rate = overrides[deck_id]
             today_limit = rate if deck.new.today is None else min(rate, deck.new.today)
             new[deck_id] = min(rate, today_limit - deck.new_studied) if day == 0 else rate
-        elif saved_rates or root in overrides:
+        elif root in overrides:
+            # The root carries the shared allowance. Descendants only add
+            # a local new-card constraint when a Today only limit is active.
+            today_limit = deck.new.today if day == 0 else None
+            new[deck_id] = today_limit - deck.new_studied if today_limit is not None else inf
+        elif saved_rates:
             new[deck_id] = _remaining(deck.new, day, deck.new_studied)
         else:
             new[deck_id] = 0

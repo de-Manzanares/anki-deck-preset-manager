@@ -91,8 +91,10 @@ cards and introductions with their follow-ups.
 The simulator assumes a study session per top-level deck per day in
 Anki’s deck order. It gathers intraday learning, interday learning,
 reviews, and introductions in that order. It applies deck and ancestor
-limits, Today-only overrides, and current study counters. Interday learning
-and reviews share review capacity. New cards also use that capacity when
+limits, Today-only overrides, and current study counters. A simulated
+introduction rate replaces the recurring new-card limits throughout its
+top-level deck tree with one shared maximum. Interday learning and reviews
+share review capacity. New cards also use that capacity when
 Anki’s setting couples the limits. Intraday learning runs independently.
 Burying uses each card’s owning preset and note ID. Cards that cannot
 be studied can return on a later study day with their original due priority.
