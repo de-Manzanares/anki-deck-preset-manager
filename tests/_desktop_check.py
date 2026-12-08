@@ -282,106 +282,6 @@ class DesktopCheck:
                 None,
             )
 
-        def open_flat():
-            point = self.details.visualItemRect(self.details.item(0, 1)).center()
-            QTest.mouseClick(self.details.viewport(), Qt.MouseButton.LeftButton, pos=point)
-            QTest.mouseDClick(self.details.viewport(), Qt.MouseButton.LeftButton, pos=point)
-            return wait_until(editor, "the inline Flat editor")
-
-        def apply(field, value):
-            field.setText(value)
-            QTest.keyClick(field, Qt.Key.Key_Return)
-
-        field = open_flat()
-        assert field.text() == str(old_limit)
-        undo_before = col.undo_status()
-        apply(field, "-1")
-        assert editor() is field
-        QTest.keyClick(field, Qt.Key.Key_Escape)
-        wait_until(lambda: not editor(), "the canceled editor")
-        assert col.undo_status() == undo_before
-        field = open_flat()
-        apply(field, str(old_limit))
-        wait_until(lambda: not editor(), "the unchanged editor closed")
-        assert col.undo_status() == undo_before
-        apply(open_flat(), "32")
-        wait_until(lambda: "32 · This deck" in self.new_limit(path), "the updated Flat row")
-        assert col.decks.get_legacy(did)["newLimit"] == 32
-
-        chart = self.open_forecast()
-        saved = self.forecast_control(chart, QCheckBox, "Include other decks at saved rates")
-        sources = self.forecast_control(chart, QComboBox, "Introduce new cards from")
-        wait_until(sources.isEnabled, "the saved-rate source choices")
-        assert saved.isChecked() and sources.currentText() == "None"
-        status = self.forecast_control(chart, QLabel, "Predicted Daily Load status")
-        web = chart.findChild(StatsWebView)
-
-        def wait_for_introductions(expected):
-            wait_until(lambda: not status.text() and self.forecast_presented(web), "the inline edit chart")
-            assert self.first_day_introductions(web) == expected
-
-        wait_for_introductions(4)
-        self.forecast_ranges(chart)["3 months"].click()
-        sources.setCurrentIndex(1)
-        saved.setChecked(False)
-
-        self.dialog.setFocus()
-        menu = self.dialog.findChild(QMenuBar)
-        menu.actions()[0].menu().actions()[0].trigger()
-        settings = wait_until(lambda: next(
-            (window for window in self.dialog.findChildren(QDialog)
-             if window.windowTitle() == "Settings" and window.isVisible()), None,
-        ), "layout settings")
-        settings.findChild(QComboBox).setCurrentText("Nested")
-        settings.close()
-        tree = self.dialog.findChild(QTreeWidget)
-        context = tree.topLevelItem(0)
-        self.double_click_tree_item(tree, context)
-        assert not editor()
-        french = context.child(0)
-        point = tree.visualItemRect(french).center()
-        point.setX(tree.header().sectionViewportPosition(1) + tree.columnWidth(1) // 2)
-        QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=point)
-        QTest.mouseDClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=point)
-        apply(wait_until(editor, "the inline Nested editor"), "")
-        wait_until(
-            lambda: col.decks.get_legacy(did)["newLimit"] is None and not editor()
-            and saved.isChecked() and sources.currentText() == "None" and sources.isEnabled(),
-            "the cleared override and refreshed saved rates",
-        )
-        assert self.forecast_ranges(chart)["3 months"].isChecked()
-        wait_for_introductions(4)
-        undo(parent=self.mw).run_in_background()
-        wait_until(lambda: col.decks.get_legacy(did)["newLimit"] == 32, "native Undo of clear")
-        undo(parent=self.mw).run_in_background()
-        wait_until(
-            lambda: col.decks.get_legacy(did)["newLimit"] == old_limit, "native Undo of save",
-        )
-        self.dialog.close()
-
-    def edit_deck_rates(self):
-        col = self.mw.col
-        previous_fsrs = col.get_config("fsrs")
-        col.set_config("fsrs", True)
-        self.open_inventory(count=len(col.decks.all_config()), layout="flat")
-        self.choose_preset("Language Review")
-        path = "Languages::French"
-        did = col.decks.id_for_name(path)
-        old_limit = col.decks.get_legacy(did)["newLimit"]
-        cards = []
-        for index in range(4):
-            note = col.new_note(col.models.by_name("Basic"))
-            note["Front"] = f"Inline rate fixture {index}"
-            col.add_note(note, did)
-            cards.append(note.id)
-
-        def editor():
-            return next(
-                (field for field in self.dialog.findChildren(QLineEdit)
-                 if field.isVisible() and field.accessibleName() == "This deck new cards per day"),
-                None,
-            )
-
         def click_cell(view, point):
             QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=point)
             QTest.mouseDClick(view.viewport(), Qt.MouseButton.LeftButton, pos=point)
@@ -439,6 +339,7 @@ class DesktopCheck:
         settings.close()
         tree = self.dialog.findChild(QTreeWidget)
         context = tree.topLevelItem(0)
+
         def click_tree_rate(item):
             point = tree.visualItemRect(item).center()
             point.setX(tree.header().sectionViewportPosition(1) + tree.columnWidth(1) // 2)
@@ -455,6 +356,7 @@ class DesktopCheck:
             "the cleared override and refreshed saved rates",
         )
         assert self.forecast_ranges(chart)["3 months"].isChecked()
+        wait_for_introductions(4)
         undo(parent=self.mw).run_in_background()
         wait_until(lambda: col.decks.get_legacy(did)["newLimit"] == 32, "native Undo of clear")
         undo(parent=self.mw).run_in_background()
