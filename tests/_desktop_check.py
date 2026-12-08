@@ -278,17 +278,20 @@ class DesktopCheck:
         col = self.mw.col
         previous_fsrs = col.get_config("fsrs")
         col.set_config("fsrs", True)
-        self.open_inventory(count=len(col.decks.all_config()), layout="flat")
-        self.choose_preset("Language Review")
         path = "Languages::French"
         did = col.decks.id_for_name(path)
-        old_limit = col.decks.get_legacy(did)["newLimit"]
+        original_deck = col.decks.get_legacy(did)
+        old_limit = original_deck["newLimit"]
+        # Isolate the persistent limit in the chart by expiring the fixture's Today-only rate.
+        col.decks.update_dict({**original_deck, "newLimitToday": None})
         cards = []
         for index in range(4):
             note = col.new_note(col.models.by_name("Basic"))
             note["Front"] = f"Inline rate fixture {index}"
             col.add_note(note, did)
             cards.append(note.id)
+        self.open_inventory(count=len(col.decks.all_config()), layout="flat")
+        self.choose_preset("Language Review")
 
         def editor():
             return next(
@@ -320,9 +323,9 @@ class DesktopCheck:
         apply(open_flat(), str(old_limit))
         wait_until(lambda: not editor(), "the unchanged editor closed")
         assert col.undo_status() == undo_before
-        apply(open_flat(), "32")
-        wait_until(lambda: "32 · This deck" in self.new_limit(path), "the updated Flat row")
-        assert col.decks.get_legacy(did)["newLimit"] == 32
+        apply(open_flat(), "2")
+        wait_until(lambda: "2 · This deck" in self.new_limit(path), "the updated Flat row")
+        assert col.decks.get_legacy(did)["newLimit"] == 2
 
         chart = self.open_forecast()
         saved = self.forecast_control(chart, QCheckBox, "Include other decks at saved rates")
@@ -336,7 +339,7 @@ class DesktopCheck:
             wait_until(lambda: not status.text() and self.forecast_presented(web), "the inline edit chart")
             assert self.first_day_introductions(web) == expected
 
-        wait_for_introductions(4)
+        wait_for_introductions(2)
         self.forecast_ranges(chart)["3 months"].click()
         sources.setCurrentText("Languages")
         saved.setChecked(False)
@@ -373,13 +376,14 @@ class DesktopCheck:
         assert self.forecast_ranges(chart)["3 months"].isChecked()
         wait_for_introductions(4)
         undo(parent=self.mw)
-        wait_until(lambda: col.decks.get_legacy(did)["newLimit"] == 32, "native Undo of clear")
+        wait_until(lambda: col.decks.get_legacy(did)["newLimit"] == 2, "native Undo of clear")
         undo(parent=self.mw)
         wait_until(
             lambda: col.decks.get_legacy(did)["newLimit"] == old_limit, "native Undo of save",
         )
         self.dialog.close()
         col.remove_notes(cards)
+        col.decks.update_dict(original_deck)
         col.set_config("fsrs", previous_fsrs)
 
     def zero_new_card_rates(self):
@@ -2672,9 +2676,10 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
                 "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
                 "default_layout", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "rollover", "rollover_timer", "deck_layout",
-                "external_operations", "operation_bursts", "forecast_chart", "forecast_trends",
-                "forecast_loading", "forecast_refresh", "forecast_rate_input", "forecast_fsrs_disabled",
+                "external_operations", "operation_bursts",
                 "edit_deck_rates", "zero_new_card_rates",
+                "forecast_chart", "forecast_trends", "forecast_loading", "forecast_refresh",
+                "forecast_rate_input", "forecast_fsrs_disabled",
                 "profile", "layout_persistence",
             ]:
                 getattr(desktop, name)()
