@@ -98,7 +98,8 @@ confirmed change into a single undo step where Anki supports it.
 Show how introducing new cards changes the projected workload over a
 user-selected number of Anki study days. Start from a read-only snapshot of
 the active collection's due dates, review history, deck and preset assignments,
-and unseen cards. Keep all simulated answers and due-date changes in memory.
+daily new-card rates, and unseen cards. Keep all simulated answers and due-date
+changes in memory.
 
 ### Build the forecast
 
@@ -108,19 +109,20 @@ and unseen cards. Keep all simulated answers and due-date changes in memory.
    Exclude manual rescheduling and practice that leaves scheduling unchanged.
    For each completed answer count, turn the recorded next intervals into an
    empirical probability distribution by dividing the frequency of each
-   interval by the number of observations at that count. Preserve sub-day
-   delays so the simulation can schedule same-day repeats. Freeze these
-   distributions for the whole run.
+   interval by the number of observations at that count. Preserve day- and
+   second-based intervals in their recorded units. Freeze these distributions
+   for the whole run.
    [Anki statistics](https://docs.ankiweb.net/manual/stats#today) ·
    [Anki 26.09.5 review-log fields and helpers](https://github.com/ankitects/anki/blob/26.09.5/rslib/src/revlog/mod.rs#L32-L122)
-2. Seed previously studied cards with their actual due dates and completed
-   answer counts. Start each introduced card with zero completed answers and
-   simulate its first answer on its introduction day. Process due events in
-   order within the forecast. Each simulated answer increments that card's
-   count, draws a delay from its preset's distribution for the new count, and
-   schedules the next answer. Process a repeat that falls on the same study
-   day before advancing to the next day. Use only real answers to build the
-   distributions, even as simulated cards accumulate answers.
+2. Seed previously studied cards with their completed answer counts and their
+   actual due dates, interpreted according to their Anki queues. Start each
+   introduced card with zero completed answers and simulate its first answer
+   on its introduction day. Process due events in order within the forecast.
+   Each simulated answer increments that card's count, draws a delay from its
+   preset's distribution for the new count, and schedules the next answer.
+   Use Anki's study-day boundary to determine which repeats to process before
+   advancing to the next day. Use only real answers to build the distributions,
+   even as simulated cards accumulate answers.
 
 ### Controls and chart
 
@@ -165,9 +167,10 @@ projected from previously studied French and Spanish cards.
 2. Build the forward simulation with controlled draws in tests. Verify the
    zero-introduction baseline, same-day repeats, and daily introduction rates
    when decks have more or fewer unseen cards than their rates allow.
-   Backtest daily counts over short horizons by forecasting from historical
-   cutoffs using only the real history available at each cutoff, then compare
-   the forecasts with the days that followed.
+   Backtest daily counts over short horizons from saved collection snapshots.
+   Use only the card state, deck settings and assignments, and real answer
+   history available at each cutoff. Use later answers only to score the
+   forecast.
 3. Add independent scope and length controls, stacked bars, and per-day detail.
    Verify the forecast in a disposable Anki Desktop profile, including that
    the forecast leaves real due dates and review history intact.
