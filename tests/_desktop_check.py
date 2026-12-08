@@ -357,9 +357,9 @@ class DesktopCheck:
         )
         assert self.forecast_ranges(chart)["3 months"].isChecked()
         wait_for_introductions(4)
-        undo(parent=self.mw).run_in_background()
+        undo(parent=self.mw)
         wait_until(lambda: col.decks.get_legacy(did)["newLimit"] == 32, "native Undo of clear")
-        undo(parent=self.mw).run_in_background()
+        undo(parent=self.mw)
         wait_until(
             lambda: col.decks.get_legacy(did)["newLimit"] == old_limit, "native Undo of save",
         )
@@ -458,7 +458,7 @@ class DesktopCheck:
         chart.close()
         chart = self.open_forecast()
         assert self.forecast_control(chart, QCheckBox, "Include other decks at saved rates").isChecked()
-        undo(parent=self.mw).run_in_background()
+        undo(parent=self.mw)
         wait_until(lambda: col.decks.get_legacy(did)["newLimit"] == 2, "Undo of the zero-rate action")
         assert col.decks.get_config(unused["id"])["new"]["perDay"] == 33
         self.dialog.close()
