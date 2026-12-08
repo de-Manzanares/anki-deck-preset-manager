@@ -23,12 +23,14 @@ from aqt.operations.deck import remove_decks, rename_deck, update_deck_configs
 from aqt.profiles import ProfileManager
 from aqt.qt import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QItemSelectionModel, QLabel, QLineEdit,
-    QListWidget, QMenuBar, QPalette, QPushButton, QTableWidget, QTimer, QTreeWidget, Qt,
+    QListWidget, QMenuBar, QPalette, QPlainTextEdit, QPushButton, QTableWidget, QTimer, QTreeWidget, Qt,
 )
 from PyQt6.QtTest import QTest
 
 from tests.fixtures import add_deck, add_example
-from tests.fsrs_fixture import CLASS_PRESET, ELIGIBLE_SEARCH, add_optimization_example, fit_fsrs
+from tests.fsrs_fixture import (
+    CLASS_PRESET, ELIGIBLE_SEARCH, add_optimization_example, add_review_history, fit_fsrs,
+)
 
 
 ADDON = "anki_deck_preset_manager"
@@ -793,6 +795,119 @@ class DesktopCheck:
         picker.close()
         self.dialog.close()
 
+        self.switch_profile("Inventory Test")
+
+    def source_fit(self):
+        from anki_deck_preset_manager import source_fit, source_preview
+
+        profile = "Source Fit Test"
+        self.mw.pm.create(profile)
+        self.switch_profile(profile)
+        col = self.mw.col
+        biology = add_deck(col, "Biology", DEFAULT_DECK_CONF_ID)
+        chemistry = add_deck(col, "Chemistry", DEFAULT_DECK_CONF_ID)
+        add_review_history(col, biology, long_interval_recall=0.30)
+        add_review_history(col, chemistry, long_interval_recall=0.35)
+        defaults = col.decks.get_deck_configs_for_update(biology).defaults.config
+        expected = fit_fsrs(col, "deck:Biology OR deck:Chemistry", defaults).params
+
+        def preset_ids():
+            return {config["id"] for config in col.decks.all_config()}
+
+        before = preset_ids()
+        self.open_inventory(count=len(before))
+        picker = self.open_source_picker()
+        buttons = {button.text(): button for button in picker.findChildren(QPushButton)}
+        fit = buttons["Fit FSRS"]
+        cancel = buttons["Cancel Fit"]
+        save = buttons["Save Preset"]
+        name = picker.findChild(QLineEdit)
+        params = picker.findChild(QPlainTextEdit)
+        assert not fit.isEnabled() and not save.isVisible()
+        deck_list = next(
+            view for view in picker.findChildren(QListWidget) if view.accessibleName() == "Source decks"
+        )
+        for row in range(deck_list.count()):
+            item = deck_list.item(row)
+            if item.text() in {"Biology", "Chemistry"}:
+                item.setCheckState(Qt.CheckState.Checked)
+        assert fit.isEnabled()
+        scope = next(
+            view for view in picker.findChildren(QListWidget)
+            if view.accessibleName() == "Contributing decks"
+        )
+        assert [scope.item(row).text() for row in range(scope.count())] == ["Biology", "Chemistry"]
+
+        entered = Event()
+        release = Event()
+
+        def held_fit(collection, selection, shown):
+            entered.set()
+            assert release.wait(8)
+            return source_fit.fit_sources(collection, selection, shown)
+
+        with patch.object(source_preview, "fit_sources", side_effect=held_fit):
+            fit.click()
+            try:
+                wait_until(entered.is_set, "fit to start in the background")
+                assert cancel.isVisible() and not save.isVisible()
+                cancel.click()
+            finally:
+                release.set()
+            wait_until(fit.isEnabled, "cancelled fit to finish")
+        assert not params.isVisible() and preset_ids() == before
+
+        fit.click()
+        wait_until(params.isVisible, "fit result to display")
+        assert params.toPlainText() == ", ".join(f"{weight:.9g}" for weight in expected)
+        assert preset_ids() == before
+        assert not save.isEnabled()
+        name.setText("Default")
+        save.click()
+        wait_until(save.isEnabled, "rejected duplicate name to allow editing")
+        assert preset_ids() == before and params.isVisible()
+
+        name.setText("Science classes")
+        save.click()
+        save.click()
+        created = wait_until(lambda: preset_ids() - before, "one named preset saved")
+        new_id, = created
+        wait_until(fit.isEnabled, "picker to finish saving")
+        preset = col._backend.get_deck_config(new_id)
+        assert preset.name == "Science classes"
+        assert preset.config.fsrs_params_6 == expected and preset.config.param_search == ""
+        assert all(deck["conf"] == DEFAULT_DECK_CONF_ID for deck in col.decks.all() if not deck["dyn"])
+        assert not col.decks.get_deck_configs_for_update(biology).fsrs
+
+        fit.click()
+        wait_until(params.isVisible, "second fit result before profile closes")
+        finished = []
+        picker.finished.connect(finished.append)
+        self.switch_profile("Other Profile")
+        assert finished
+        self.switch_profile(profile)
+        col = self.mw.col
+        assert preset_ids() == before | {new_id}
+
+        small = add_deck(col, "Small class", DEFAULT_DECK_CONF_ID)
+        add_review_history(col, small, long_interval_recall=0.20, cards=1, reviews=2)
+        self.open_inventory(count=len(before) + 1)
+        picker = self.open_source_picker()
+        deck_list = next(
+            view for view in picker.findChildren(QListWidget) if view.accessibleName() == "Source decks"
+        )
+        next(deck_list.item(row) for row in range(deck_list.count())
+             if deck_list.item(row).text() == "Small class").setCheckState(Qt.CheckState.Checked)
+        next(button for button in picker.findChildren(QPushButton)
+             if button.text() == "Fit FSRS").click()
+        wait_until(
+            lambda: any(label.isVisible() and label.text() == "Anki retained its default FSRS parameters."
+                        for label in picker.findChildren(QLabel)),
+            "the retained-default disclosure",
+        )
+        assert preset_ids() == before | {new_id}
+        picker.close()
+        self.dialog.close()
         self.switch_profile("Inventory Test")
 
     def removal_action(self):
@@ -1572,7 +1687,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
         try:
             desktop = DesktopCheck(base)
             for name in checks or [
-                "source_picker", "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
+                "source_picker", "source_fit", "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
                 "default_layout", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "optimize_current_preset", "rollover", "rollover_timer", "deck_layout",
                 "external_operations", "operation_bursts", "profile", "layout_persistence",

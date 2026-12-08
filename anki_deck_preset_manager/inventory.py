@@ -1,5 +1,6 @@
 """Read the preset inventory from one open Anki collection."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from anki.collection import Collection
@@ -42,6 +43,16 @@ class Inventory:
     source_decks: tuple[SourceDeck, ...]
 
 
+def source_decks_for(decks: Iterable[DeckDict]) -> tuple[SourceDeck, ...]:
+    return tuple(sorted(
+        (
+            SourceDeck(DeckId(int(deck["id"])), deck["name"], DeckConfigId(int(deck["conf"])))
+            for deck in decks if not deck["dyn"]
+        ),
+        key=lambda deck: (deck.path.casefold(), deck.id),
+    ))
+
+
 def _limit(deck: DeckDict, key: str, preset: int, study_day: int) -> Limit:
     temporary = deck.get(f"{key}Today")
     active = temporary["limit"] if temporary and temporary["today"] == study_day else None
@@ -57,13 +68,11 @@ def read_inventory(col: Collection) -> Inventory:
     decks = col.decks.all()
     day_cutoff = col.sched.day_cutoff
     study_day = col.sched.today
-    source_decks = []
     for deck in decks:
         if deck["dyn"]:
             continue
         preset_id = DeckConfigId(int(deck["conf"]))
         deck_id = DeckId(int(deck["id"]))
-        source_decks.append(SourceDeck(deck_id, deck["name"], preset_id))
         if (config := configs.get(preset_id)) is not None:
             assignments[preset_id].append(
                 AssignedDeck(
@@ -85,5 +94,5 @@ def read_inventory(col: Collection) -> Inventory:
             for preset_id, config in configs.items()
         ),
         day_cutoff,
-        tuple(sorted(source_decks, key=lambda deck: (deck.path.casefold(), deck.id))),
+        source_decks_for(decks),
     )

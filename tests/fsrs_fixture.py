@@ -61,6 +61,7 @@ def fit_fsrs(col: Collection, search: str, config: DeckConfig.Config) -> Compute
 
 def add_review_history(
     col: Collection, deck_id: DeckId, *, long_interval_recall: float, cram_only: bool = False,
+    cards: int = 96, reviews: int = 22,
 ) -> None:
     """Seed repeatable learning and review histories for the native optimizer."""
     random = Random(82)
@@ -71,7 +72,7 @@ def add_review_history(
     start_ms = (col.sched.day_cutoff - 43_200) * 1000 - 800 * day_ms + offset_ms
     rows = []
     factor = 0 if cram_only else 2500
-    for card_number in range(96):
+    for card_number in range(cards):
         note = col.new_note(model)
         note["Front"] = f"{deck_id}:{cram_only}:{card_number}"
         if cram_only:
@@ -80,7 +81,7 @@ def add_review_history(
         card_id = note.cards()[0].id
         timestamp = start_ms + card_number
         previous_interval = 0
-        for review_number in range(22):
+        for review_number in range(reviews):
             interval = random.randint(1, 25)
             timestamp += interval * day_ms
             recall = 0.98 if interval <= 4 else long_interval_recall

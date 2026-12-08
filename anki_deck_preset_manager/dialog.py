@@ -662,9 +662,12 @@ class PresetDialog(QDialog):
         ))
 
     def _open_source_preview(self) -> None:
-        if not self._preview_sources.isEnabled() or self._inventory is None:
+        col = self._col
+        if col is None or self._mw.col is not col or not self._preview_sources.isEnabled():
             return
-        preview = SourcePreview(self, self._inventory)
+        if self._inventory is None:
+            return
+        preview = SourcePreview(self, self._inventory, self._mw, col)
         self._source_preview = preview
         preview.finished.connect(self._close_source_preview)
         self._update_tool_actions()

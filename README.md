@@ -56,7 +56,15 @@ unless you check **Include subdecks of selected decks**. A selected preset
 contributes every ordinary deck directly assigned to it.
 
 **Contributing decks** lists each included deck once, by full path. Filtered
-decks are excluded. The preview makes no changes to the collection.
+decks are excluded as sources.
+
+Click **Fit FSRS** to have Anki fit its default FSRS settings using eligible
+reviews from the contributing decks. Review the resulting parameters alongside
+the deck paths. The preview tells you if Anki retained its defaults.
+Enter a name and click **Save Preset** to create an unassigned preset. You can
+undo or redo the creation in Anki. To use the new preset later, assign it
+through Anki's Deck Options. Subsequent optimization uses Anki's normal scope
+for decks assigned to the preset.
 
 ## Remove unused presets
 

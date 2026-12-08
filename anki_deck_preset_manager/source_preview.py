@@ -1,14 +1,25 @@
-"""Read-only picker for the ordinary decks that contribute to a source selection."""
+"""Preview source decks and review a fitted preset before saving it."""
+
+from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable
+from typing import TYPE_CHECKING
+
+from anki.errors import Interrupted
+from aqt.operations import CollectionOp, QueryOp
 
 from aqt.qt import (
-    QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QListWidget,
-    QListWidgetItem, QSignalBlocker, Qt, QVBoxLayout,
+    QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QPlainTextEdit, QPushButton, QSignalBlocker, Qt, QVBoxLayout, QWidget,
 )
 
 from .inventory import Inventory, Preset
+from .source_fit import DeckScope, SourceFit, SourceSelection, StaleSourceScope, fit_sources, save_source_fit
+
+if TYPE_CHECKING:
+    from anki.collection import Collection, OpChanges
+    from aqt.main import AnkiQt
 
 
 SOURCE_PREVIEW_TITLE = "Preview Preset Sources"
@@ -44,8 +55,18 @@ def _preset_choices(presets: tuple[Preset, ...]) -> list[tuple[int, str]]:
 
 
 class SourcePreview(QDialog):
-    def __init__(self, parent: QDialog, inventory: Inventory) -> None:
+    def __init__(
+        self, parent: QDialog, inventory: Inventory, mw: AnkiQt, col: Collection,
+    ) -> None:
         super().__init__(parent)
+        self._mw = mw
+        self._col: Collection | None = col
+        self._scope: DeckScope = ()
+        self._draft: SourceFit | None = None
+        self._fitting = False
+        self._fit_cancelled = False
+        self._saving = False
+        self.finished.connect(self._on_finished)
         self.setWindowTitle(SOURCE_PREVIEW_TITLE)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.resize(720, 520)
@@ -70,13 +91,51 @@ class SourcePreview(QDialog):
         layout.addLayout(selectors, 2)
         self._add_list(layout, self._contributing, "Contributing decks")
         layout.addWidget(self._empty)
+
+        self._weights = QPlainTextEdit()
+        self._weights.setReadOnly(True)
+        self._weights.setMaximumHeight(100)
+        self._weights.setAccessibleName("FSRS parameters")
+        weights_label = QLabel("FSRS parameters")
+        weights_label.setBuddy(self._weights)
+        self._name = QLineEdit()
+        self._name.setAccessibleName("Preset name")
+        name_label = QLabel("Preset &name")
+        name_label.setBuddy(self._name)
+        self._save_button = QPushButton("Save Preset")
+        self._save_button.setAutoDefault(False)
+        self._save_button.clicked.connect(self._save_fit)
+        name_row = QHBoxLayout()
+        name_row.addWidget(name_label)
+        name_row.addWidget(self._name, 1)
+        name_row.addWidget(self._save_button)
+
+        self._result = QWidget()
+        result_layout = QVBoxLayout(self._result)
+        result_layout.setContentsMargins(0, 0, 0, 0)
+        result_layout.addWidget(weights_label)
+        result_layout.addWidget(self._weights)
+        result_layout.addLayout(name_row)
+        self._result.hide()
+        layout.addWidget(self._result)
+
+        self._status = QLabel()
+        self._status.setTextFormat(Qt.TextFormat.PlainText)
+        self._status.setWordWrap(True)
+        layout.addWidget(self._status)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
+        self._close_button = buttons.button(QDialogButtonBox.StandardButton.Close)
+        self._fit_button = buttons.addButton("Fit FSRS", QDialogButtonBox.ButtonRole.ActionRole)
+        self._fit_button.clicked.connect(self._start_fit)
+        self._cancel_button = buttons.addButton("Cancel Fit", QDialogButtonBox.ButtonRole.ActionRole)
+        self._cancel_button.clicked.connect(self._cancel_fit)
         layout.addWidget(buttons)
 
         self._decks.itemChanged.connect(self._update_contributions)
         self._presets.itemChanged.connect(self._update_contributions)
         self._descendants.toggled.connect(self._update_contributions)
+        self._name.textChanged.connect(self._update_controls)
         self.set_inventory(inventory)
 
     @staticmethod
@@ -113,18 +172,136 @@ class SourcePreview(QDialog):
                 )
                 view.addItem(item)
 
+    def _selection(self) -> SourceSelection:
+        return SourceSelection(
+            frozenset(self._checked(self._decks)),
+            frozenset(self._checked(self._presets)),
+            self._descendants.isChecked(),
+        )
+
     def _update_contributions(self) -> None:
-        deck_ids = self._checked(self._decks)
-        preset_ids = self._checked(self._presets)
-        decks = self._inventory.source_decks
-        prefixes = ()
-        if self._descendants.isChecked():
-            prefixes = tuple(f"{deck.path}::" for deck in decks if deck.id in deck_ids)
-        paths = [
-            deck.path
-            for deck in decks
-            if deck.id in deck_ids or deck.preset_id in preset_ids or deck.path.startswith(prefixes)
-        ]
+        selection = self._selection()
+        self._scope = selection.scope(self._inventory.source_decks)
         self._contributing.clear()
-        self._contributing.addItems(paths)
-        self._empty.setVisible(not paths)
+        self._contributing.addItems([path for _, path in self._scope])
+        self._empty.setVisible(not self._scope)
+        if self._draft is not None and not self._matches(self._draft):
+            self._discard_result()
+            self._status.setText("The source decks changed. Review the current scope and fit it again.")
+        self._update_controls()
+
+    def _matches(self, draft: SourceFit) -> bool:
+        return draft.scope == self._scope and draft.selection == self._selection()
+
+    def _discard_result(self) -> None:
+        self._draft = None
+        self._result.hide()
+
+    def _update_controls(self) -> None:
+        busy = self._fitting or self._saving
+        self._decks.setEnabled(not busy)
+        self._presets.setEnabled(not busy)
+        self._descendants.setEnabled(not busy)
+        self._fit_button.setEnabled(not busy and bool(self._scope))
+        self._cancel_button.setVisible(self._fitting)
+        self._cancel_button.setEnabled(not self._fit_cancelled)
+        self._close_button.setEnabled(not self._saving)
+        self._name.setEnabled(not self._saving)
+        self._save_button.setEnabled(
+            not busy and self._draft is not None and bool(self._name.text().strip())
+        )
+
+    def _on_finished(self) -> None:
+        self._col = None
+
+    def _is_open(self) -> bool:
+        return self._col is not None and self._mw.col is self._col
+
+    def _start_fit(self) -> None:
+        col = self._col
+        if col is None or not self._is_open() or not self._fit_button.isEnabled():
+            return
+        self._discard_result()
+        self._fitting = True
+        self._fit_cancelled = False
+        self._status.setText("Fitting FSRS parameters…")
+        self._update_controls()
+        selection = self._selection()
+        scope = self._scope
+
+        def run(active_col: Collection | None) -> SourceFit:
+            if not self._fit_cancelled and active_col is col and self._col is col and col.db is not None:
+                return fit_sources(col, selection, scope)
+            raise RuntimeError("The fit was cancelled or the collection is unavailable.")
+
+        QueryOp(parent=self, op=run, success=self._show_fit).failure(
+            self._report_fit_error
+        ).run_in_background()
+
+    def _cancel_fit(self) -> None:
+        self._fit_cancelled = True
+        self._status.setText("Fit cancelled. Waiting for Anki to finish…")
+        self._update_controls()
+
+    def _finish_fit(self) -> bool:
+        if not self._is_open():
+            return False
+        self._fitting = False
+        self._update_controls()
+        if self._fit_cancelled:
+            self._status.setText("Fit cancelled.")
+            return False
+        return True
+
+    def _show_fit(self, draft: SourceFit) -> None:
+        if not self._finish_fit():
+            return
+        if not self._matches(draft):
+            self._status.setText("The source decks changed. Review the current scope and fit it again.")
+            return
+        self._draft = draft
+        self._weights.setPlainText(", ".join(f"{value:.9g}" for value in draft.parameters))
+        self._result.show()
+        self._status.setText(
+            "Anki retained its default FSRS parameters." if draft.retained_defaults
+            else "Anki fitted FSRS parameters for the contributing decks."
+        )
+        self._update_controls()
+
+    def _report_fit_error(self, error: Exception) -> None:
+        if self._finish_fit():
+            self._status.setText("Fit cancelled." if isinstance(error, Interrupted) else str(error))
+
+    def _save_fit(self) -> None:
+        col, draft = self._col, self._draft
+        if col is None or draft is None or not self._is_open() or not self._save_button.isEnabled():
+            return
+        name = self._name.text()
+        self._saving = True
+        self._status.setText("Saving preset…")
+        self._update_controls()
+
+        def run(active_col: Collection | None) -> OpChanges:
+            if active_col is not col or self._col is not col or col.db is None:
+                raise RuntimeError("The collection is unavailable.")
+            return save_source_fit(col, draft, name)
+
+        def saved(_changes: OpChanges) -> None:
+            if self._is_open():
+                self._saving = False
+                self._discard_result()
+                self._name.clear()
+                self._status.setText(f"Created preset “{name.strip()}”.")
+                self._update_controls()
+
+        def failed(error: Exception) -> None:
+            if self._is_open():
+                self._saving = False
+                if isinstance(error, StaleSourceScope):
+                    self._discard_result()
+                self._status.setText(str(error))
+                self._update_controls()
+
+        CollectionOp(parent=self, op=run).success(saved).failure(failed).run_in_background(
+            initiator=self,
+        )
