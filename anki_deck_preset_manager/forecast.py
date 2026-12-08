@@ -102,25 +102,30 @@ class _DueAnswer:
     introduced_day: int | None = field(default=None, compare=False)
 
 
+def _configured_timezone(col: Collection, key: str) -> timezone | None:
+    minutes_west = col.get_config(key)
+    if type(minutes_west) is int and -1_440 < minutes_west < 1_440:
+        return timezone(timedelta(minutes=-minutes_west))
+    return None
+
+
 def _read_clock(col: Collection, now: int) -> StudyDayClock:
     # The native scheduler timing call may initialize rollover or write the
     # local offset. Read its inputs instead, following Anki 26.09.5 timing.rs.
     local_now = datetime.fromtimestamp(now).astimezone()
     if col.server:
-        offset = col.get_config("localOffset", 0) or 0
-        local_now = local_now.astimezone(timezone(timedelta(minutes=-offset)))
-    configured_rollover = col.get_config("rollover")
-    rollover_hour = 4 if configured_rollover is None else configured_rollover
-    rollover = local_now.replace(hour=rollover_hour % 24, minute=0, second=0)
+        local_now = local_now.astimezone(_configured_timezone(col, "localOffset") or timezone.utc)
+    rollover_hour = col.get_preferences().scheduling.rollover
+    rollover = local_now.replace(hour=rollover_hour, minute=0, second=0)
     rollover_at = int(rollover.timestamp())
     passed = now >= rollover_at
-    creation_offset = col.get_config("creationOffset")
-    if creation_offset is None:
+    creation_timezone = _configured_timezone(col, "creationOffset")
+    if creation_timezone is None:
         created = datetime.fromtimestamp(col.crt, local_now.tzinfo)
         creation_rollover = created.replace(hour=rollover.hour, minute=0, second=0)
         today = (now - int(creation_rollover.timestamp())) // _SECONDS_PER_DAY
     else:
-        created = datetime.fromtimestamp(col.crt, timezone(timedelta(minutes=-creation_offset)))
+        created = datetime.fromtimestamp(col.crt, creation_timezone)
         today = (local_now.date() - created.date()).days - (not passed)
     return StudyDayClock(
         today=max(0, today),

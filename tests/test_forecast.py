@@ -230,6 +230,22 @@ class ForecastTest(unittest.TestCase):
         self.assertEqual(snapshot.clock.today, self.col.sched.today)
         self.assertEqual(snapshot.clock.next_rollover, self.col.sched.day_cutoff)
 
+    def test_persisted_clock_settings_follow_native_normalization(self):
+        for rollover, creation_offset in ((24, 0), (-1, 0), ("4", 0), (0, 1440)):
+            with self.subTest(rollover=rollover, creation_offset=creation_offset):
+                self.col.close()
+                self.col.reopen()
+                self.col.set_config("rollover", rollover)
+                self.col.set_config("creationOffset", creation_offset)
+                self.col.add_custom_undo_entry("Before reading clock")
+                before = self._collection_state()
+
+                snapshot = capture_forecast_snapshot(self.col)
+
+                self.assertEqual(self._collection_state(), before)
+                self.assertEqual(snapshot.clock.today, self.col.sched.today)
+                self.assertEqual(snapshot.clock.next_rollover, self.col.sched.day_cutoff)
+
     def test_backtest_scores_held_out_answers_after_reopening_cutoff(self):
         self._training(self.second, 1, 1, 90)
         existing = self._card(self.first, queue=QUEUE_TYPE_REV, due=self.today)
