@@ -252,9 +252,7 @@
             const coincide = baseline.every((value, index) => value === total[index]);
             function equation([slope, intercept]) {
                 const sign = intercept < 0 ? "-" : "+";
-                // The rendered fit uses native days. Convert its slope before rounding.
-                const groupSlope = coefficientFormat.format(slope * bucketWidth);
-                return `${groupSlope}x ${sign} ${coefficientFormat.format(Math.abs(intercept))}`;
+                return `${coefficientFormat.format(slope)}x ${sign} ${coefficientFormat.format(Math.abs(intercept))}`;
             }
             const baselineLabel = coincide ? "No-new and total trend · N(x) = T(x)" : "No-new trend · N(x)";
             baselineTrend.lastChild.textContent = `${baselineLabel} = ${equation(baseline)}`;
@@ -264,7 +262,8 @@
             const span = bucketWidth === 1 ? "1 study day" : `${bucketWidth} study days`;
             const workload = bucketWidth === 1 ? "Cards per study day" : "Daily averages in cards per study day";
             svg.setAttribute("aria-label", "Predicted Daily Load. "
-                + `Horizontal axis: bar spans from today. Each step spans ${span}. Vertical axis: ${workload.toLowerCase()}. `
+                + `Horizontal axis: elapsed study days from today. Each bar spans ${span}. `
+                + `Vertical axis: ${workload.toLowerCase()}. `
                 + "Use Left and Right arrow keys to inspect bars.");
         }
 
@@ -349,9 +348,8 @@
                 return;
             }
 
-            // Native x positions count days and native heights use summed counts.
-            // Equal-width bins let the labels show groups and daily averages.
-            for (const tick of svg.querySelectorAll(".x-ticks .tick, .y-ticks .tick")) {
+            // Native heights use summed counts. Label the vertical axis in daily averages.
+            for (const tick of svg.querySelectorAll(".y-ticks .tick")) {
                 tick.querySelector("text").textContent = numberFormat.format(tick.__data__ / bucketWidth);
             }
             drawTrends(anchor, buckets[0].bar);

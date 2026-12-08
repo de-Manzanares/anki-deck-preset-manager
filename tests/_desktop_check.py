@@ -1724,13 +1724,15 @@ class DesktopCheck:
             assert data["settled"], "Loading cleared before the native bar and axis transitions ended."
             assert data["nativeRanges"] == ranges_expected + [[length, length]]
             assert data["xTicks"][0] == [0, 0], data["xTicks"]
-            assert all(raw / bucket_width == label for raw, label in data["xTicks"]), data["xTicks"]
+            assert all(raw == label for raw, label in data["xTicks"]), data["xTicks"]
             assert all(raw / bucket_width == label for raw, label in data["ticks"]), data["ticks"]
             span = f"{bucket_width} study days" if bucket_width > 1 else "1 study day"
             workload = "Daily averages in cards per study day" if bucket_width > 1 else "Cards per study day"
             assert not any("Each x step spans" in entry for entry in data["legend"]), data["legend"]
             assert data["legendVisible"] and data["lastTickVisible"]
-            assert f"Each step spans {span}." in data["accessibleName"], data["accessibleName"]
+            if bucket_width > 1:
+                assert "Horizontal axis: elapsed study days from today." in data["accessibleName"], data["accessibleName"]
+                assert f"Each bar spans {span}." in data["accessibleName"], data["accessibleName"]
             assert f"Vertical axis: {workload.lower()}." in data["accessibleName"], data["accessibleName"]
             left, right = data["bars"][0]["x"], float(data["anchor"])
             half_bucket = (right - left) * bucket_width / (2 * length)
@@ -1927,6 +1929,8 @@ class DesktopCheck:
         assert short["bars"][-1]["width"] > resized["bars"][-1]["width"]
         last_detail = hover(31, "3 previously studied · 0 introductions · 3 follow-ups · 6 total")
         assert last_detail.splitlines()[0] == first_tail.splitlines()[0]
+        ranges["6 months"].click()
+        native_days(180, bucket_width=2)
 
         def check_ordinary_stats():
             active_col = self.mw.col
@@ -2034,7 +2038,7 @@ class DesktopCheck:
                         .slice("translate(".length, -1).split(",").map(Number);
                     const tickX = tick => translation(tick)[0] - 0.5;
                     const xZero = tickX(xTicks[0]);
-                    const xUnit = (tickX(xTicks[1]) - xZero) * bucketWidth / xTicks[1].__data__;
+                    const xUnit = (tickX(xTicks[1]) - xZero) / xTicks[1].__data__;
                     const yTicks = [...svg.querySelectorAll(".y-ticks .tick")];
                     const [zero, positive] = yTicks;
                     const y = tick => translation(tick)[1];
@@ -2049,7 +2053,9 @@ class DesktopCheck:
                             x: ["x1", "x2"].map(attr => (Number(line.getAttribute(attr)) - xZero) / xUnit),
                             y: ["y1", "y2"].map(attr => (baseline - Number(line.getAttribute(attr))) / unit),
                         })),
-                        groups: xTicks.map(tick => Number(tick.textContent)),
+                        days: xTicks.map(tick => Number(tick.textContent)),
+                        settled: ![svg, ...svg.querySelectorAll("*")].some(node => node.__transition),
+                        barScreenWidth: firstBar.getBoundingClientRect().width,
                         barHeight: Number(firstBar.getAttribute("height")),
                         highest: yTicks.at(-1).__data__ / bucketWidth,
                         legend: [...document.querySelector(".forecast-legend").children]
@@ -2068,7 +2074,7 @@ class DesktopCheck:
 
             def check_fit(state, label, fit, series, bucket_width=1):
                 starts = range(0, len(series), bucket_width)
-                centers = [index + 0.5 for index in range(len(starts))]
+                centers = [start + bucket_width / 2 for start in starts]
                 averages = [sum(series[start:start + bucket_width]) / bucket_width for start in starts]
                 slope, intercept = linear_regression(centers, averages)
                 entry = next((item for item in state["legend"] if item.startswith(label + " = ")), None)
@@ -2102,13 +2108,32 @@ class DesktopCheck:
 
                 x1, x2 = fit["x"]
                 y1, y2 = fit["y"]
-                ticks = [group for group in state["groups"] if x1 < group < x2]
+                ticks = [day for day in state["days"] if x1 < day < x2]
                 assert ticks, fit
-                group = ticks[len(ticks) // 2]
-                drawn = y1 + (y2 - y1) * (group - x1) / (x2 - x1)
-                rounding = coefficient_tolerance(slope) * group + coefficient_tolerance(intercept)
-                assert abs(drawn - (printed_slope * group + printed_intercept)) <= rounding + geometry_tolerance, entry
+                for day in ticks:
+                    drawn = y1 + (y2 - y1) * (day - x1) / (x2 - x1)
+                    rounding = coefficient_tolerance(slope) * day + coefficient_tolerance(intercept)
+                    assert abs(drawn - (printed_slope * day + printed_intercept)) <= rounding + geometry_tolerance, entry
                 return entry
+
+            def check_distinct_fits(state, series, bucket_width=1):
+                def check_visible_fits(current):
+                    fits = {fit["name"]: fit for fit in current["fits"]}
+                    assert set(fits) == {"baseline", "total"}
+                    check_fit(current, no_new, fits["baseline"], series.zero_new, bucket_width)
+                    check_fit(current, total, fits["total"], list(map(sum, series.days)), bucket_width)
+
+                check_visible_fits(state)
+                dialog.resize(dialog.width() + 80, dialog.height() + 25)
+
+                def resized_fits():
+                    resized = trends(bucket_width)
+                    if resized["settled"] and resized["barScreenWidth"] > state["barScreenWidth"] + .1:
+                        return resized
+
+                resized = wait_until(resized_fits, "the resized trend chart")
+                assert resized["legend"] == state["legend"]
+                check_visible_fits(resized)
 
             state = trends()
             assert not any(label.accessibleName() == "Daily workload comparison"
@@ -2124,8 +2149,7 @@ class DesktopCheck:
                 fits["total"]["color"], fits["total"]["dash"],
             )
             series = project(None, 31, None, 1)
-            check_fit(state, no_new, fits["baseline"], series.zero_new)
-            check_fit(state, total, fits["total"], list(map(sum, series.days)))
+            check_distinct_fits(state, series)
 
             rate.setValue(2)
             state = trends()
@@ -2142,9 +2166,7 @@ class DesktopCheck:
             rate.setValue(7)
             state = trends(2)
             series = project(None, 180, None, 7)
-            fits = {fit["name"]: fit for fit in state["fits"]}
-            check_fit(state, no_new, fits["baseline"], series.zero_new, 2)
-            check_fit(state, total, fits["total"], list(map(sum, series.days)), 2)
+            check_distinct_fits(state, series, 2)
             self.eval_web(web, """document.querySelector("[data-forecast-chart] svg")
                 .dispatchEvent(new KeyboardEvent("keydown", { key: "Home" }))""")
             detail = self.forecast_detail(web)
@@ -2152,6 +2174,7 @@ class DesktopCheck:
             assert "Without new cards: 5.5 per study day" in detail, detail
 
             self.forecast_ranges(dialog)["9 months"].click()
+            check_distinct_fits(trends(5), project(None, 270, None, 7), 5)
             rate.setValue(3)
             first_day = trends(5)
             rate.setValue(4)
@@ -2166,9 +2189,8 @@ class DesktopCheck:
             rate.setValue(6)
             state = trends(5)
             fit, = state["fits"]
-            # Rounding the daily slope first would produce -0.00081 per five-day group.
             entry = check_fit(state, combined, fit, [2] + [0] * 269, 5)
-            assert entry.endswith(" = -0.000808x + 0.0292"), entry
+            assert entry.endswith(" = -0.000162x + 0.0292"), entry
             dialog.close()
 
     def forecast_loading(self):

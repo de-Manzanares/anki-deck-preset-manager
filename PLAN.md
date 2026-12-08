@@ -119,9 +119,10 @@ limit and scenario controls. [Predicted Daily Load](README.md#predicted-daily-lo
 The no-new and scenario-total trends use ordinary least squares at the
 centers of the displayed bars, including zeros and grouped daily averages.
 The no-new values match the tooltips. The legend shows `N(x)` and `T(x)`
-in cards per study day. Each step in `x` spans one displayed bar. The
-equations use up to three significant figures per coefficient. The chart
-draws one line and legend entry when both fits coincide.
+in cards per study day. The horizontal axis and both equations use elapsed
+study days, with today at zero. The equations use up to three significant
+figures per coefficient. The chart draws one line and legend entry when
+both fits coincide.
 
 A valid typed rate applies after one second or on Enter. A rate-only update
 keeps the previous complete chart visible and suspends chart readouts
@@ -140,7 +141,7 @@ The default Desktop acceptance run exercises the following behavior.
   rates with and without a selected source, refresh after source deletion,
   and reset of the scenario controls on reopening.
 - Separate and coinciding trend fits, trends extending above bars, clipping
-  at zero, and ticks and equations that use the displayed bar span.
+  at zero, and horizontal ticks and equations in elapsed study days.
 - Delayed capture, projection, and paint acknowledgements, plus stale
   results, chart retention while typing, and recovery from capture,
   projection, and rendering failures.
