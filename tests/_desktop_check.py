@@ -1665,6 +1665,21 @@ class DesktopCheck:
                         int(dialog.winId()), bounds.x(), bounds.y(), bounds.width(), bounds.height(),
                     ).toImage()
 
+                def settled_pixels(previous=None):
+                    reference = None
+                    stable_since = 0.0
+
+                    def painted():
+                        nonlocal reference, stable_since
+                        image = pixels()
+                        now = time.monotonic()
+                        if image != reference:
+                            reference, stable_since = image, now
+                        elif image != previous and now - stable_since >= .15:
+                            return image
+
+                    return wait_until(painted, "a settled reference image after publication")
+
                 def inspect():
                     self.eval_web(web, """(() => {
                         const svg = document.querySelector("[data-forecast-chart] svg");
@@ -1703,8 +1718,7 @@ class DesktopCheck:
                 chart, ack = wait_until(lambda: acks and acks.pop(0), "the initial rate fixture")
                 deliver_command(chart, ack)
                 wait_until(present, "the complete initial rate fixture")
-                QTest.qWait(150)
-                old_pixels = pixels()
+                old_pixels = settled_pixels()
                 inspect()
                 assert "3 introductions" in self.forecast_detail(web)
                 wait_until(lambda: pixels() != old_pixels, "the painted old tooltip")
@@ -1734,8 +1748,7 @@ class DesktopCheck:
                 assert pixels() == old_pixels, "The superseded ACK must leave the complete preview in place."
                 deliver_command(chart, ack)
                 wait_until(present, "only the final rate should be presented")
-                wait_until(lambda: pixels() != old_pixels, "the final rate's painted chart")
-                final_pixels = pixels()
+                final_pixels = settled_pixels(old_pixels)
                 inspect()
                 assert "5 introductions" in self.forecast_detail(web)
 
@@ -1748,8 +1761,7 @@ class DesktopCheck:
                 assert pixels() == final_pixels, "A drawn chart superseded before paint must never be presented."
                 deliver_command(chart, ack)
                 wait_until(present, "the rate requested before the preceding paint")
-                wait_until(lambda: pixels() != final_pixels, "the latest painted chart")
-                final_pixels = pixels()
+                final_pixels = settled_pixels(final_pixels)
 
                 rate.setValue(8)
                 chart, expired_ack = wait_until(lambda: acks and acks.pop(0), "the superseded render to expire")
@@ -1761,8 +1773,7 @@ class DesktopCheck:
                 assert pixels() == final_pixels, "A renderer restart must keep the complete preview."
                 deliver_command(chart, ack)
                 wait_until(present, "the latest rate after renderer reload")
-                wait_until(lambda: pixels() != final_pixels, "the repainted chart after reload")
-                final_pixels = pixels()
+                final_pixels = settled_pixels(final_pixels)
                 inspect()
                 assert "9 introductions" in self.forecast_detail(web)
 
@@ -1792,8 +1803,7 @@ class DesktopCheck:
                 chart, ack = wait_until(lambda: acks and acks.pop(0), "the render after a paint timeout")
                 deliver_command(chart, ack)
                 wait_until(present, "successful retry after a paint timeout")
-                wait_until(lambda: pixels() != final_pixels, "the new chart after a paint timeout")
-                final_pixels = pixels()
+                final_pixels = settled_pixels(final_pixels)
 
                 rate.setValue(12)
                 chart, interrupted_ack = wait_until(lambda: acks and acks.pop(0), "the interrupted rate ACK")
