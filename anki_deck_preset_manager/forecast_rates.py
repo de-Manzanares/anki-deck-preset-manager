@@ -55,9 +55,9 @@ def save_rates(col: Collection, confirmed: RatePreview) -> OpChanges:
             for deck in updates:
                 col._backend.update_deck(deck)
         except Exception as error:
-            # SQL rollback leaves Anki's in-memory history intact. Keep any
-            # recorded writes in one entry before rolling the data back, so
-            # traversing that entry cannot replay a failed deck update.
+            # SQL rollback does not rewind Anki's in-memory history. Group any
+            # recorded writes before rolling back their data. A native backend
+            # failure can already have cleared the entry and earlier history.
             try:
                 col.merge_undo_entries(undo_step)
             except Exception as undo_error:

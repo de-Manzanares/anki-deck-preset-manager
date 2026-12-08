@@ -176,10 +176,9 @@ for each affected deck, including any active **Today only** setting.
 **Apply Rates** saves the chosen preset or deck overrides and refreshes the
 chart. If the rates or assignments changed, check the latest preview before
 confirming again. Each successful save is one step in Anki’s **Undo**.
-If a deck batch fails during the native write, its rates roll back. Anki may
-still show a step for the failed attempt in **Undo** or **Redo**, and its
-earlier **Redo** history may be cleared. The failed step leaves rates as
-they were before the attempt.
+Canceling a review leaves your saved rates alone. If an unexpected native
+write error interrupts a batch, the rates roll back. Anki may show an inert
+step for the failed attempt or clear earlier **Undo** and **Redo** history.
 
 ## Development
 

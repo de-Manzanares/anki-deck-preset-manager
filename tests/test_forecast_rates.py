@@ -6,6 +6,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from anki.collection import Collection
+from anki.errors import DBError
 
 from anki_deck_preset_manager.forecast_view import RateEdit, preview_rates
 from anki_deck_preset_manager.inventory import read_inventory
@@ -166,3 +167,24 @@ class ForecastRateTest(TestCase):
         self.col.undo()
         self.assertIsNotNone(self.col.decks.by_name("Trips"))
         self.assertIsNone(self.col.decks.by_name("Updated Trips"))
+
+    def test_native_storage_failure_rolls_back_all_deck_rates(self):
+        from anki_deck_preset_manager.forecast_rates import save_rates
+
+        targets = {self.example.french, self.example.vocabulary}
+        preview = self.preview("deck", targets, 12)
+        self.col.db.execute(
+            f"CREATE TEMP TRIGGER refuse_deck_rate BEFORE UPDATE ON decks "
+            f"WHEN NEW.id = {self.example.vocabulary} "
+            "BEGIN SELECT RAISE(ABORT, 'deck rate storage failure'); END"
+        )
+        self.col.decks.rename(self.example.trips, "Updated Trips")
+        before = {did: self.deck(did) for did in targets}
+        self.assertEqual(self.col.undo_status().undo, "Rename Deck")
+
+        with self.assertRaisesRegex(DBError, "deck rate storage failure"):
+            save_rates(self.col, preview)
+
+        self.assertEqual({did: self.deck(did) for did in targets}, before)
+        self.assertIsNotNone(self.col.decks.by_name("Updated Trips"))
+        self.assertFalse(self.col.undo_status().redo)
