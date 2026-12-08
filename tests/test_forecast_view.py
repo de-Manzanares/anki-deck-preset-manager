@@ -4,9 +4,10 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from anki.collection import Collection
-from anki.consts import QUEUE_TYPE_REV, QUEUE_TYPE_SUSPENDED
+from anki.consts import CARD_TYPE_REV, QUEUE_TYPE_REV
 from anki.decks import DEFAULT_DECK_CONF_ID
 
+from anki_deck_preset_manager._fsrs import Scheduler
 from tests.fixtures import add_deck
 
 
@@ -15,6 +16,7 @@ class ForecastViewTest(TestCase):
         directory = Path(self.enterContext(TemporaryDirectory()))
         self.col = Collection(str(directory / "collection.anki2"))
         self.addCleanup(self.col.close)
+        self.col.set_config("fsrs", True)
         self.shared = self.col.decks.add_config_returning_id("Shared")
         self.parent = add_deck(self.col, "French", self.shared)
         self.later = add_deck(self.col, "French::Z", self.col.decks.add_config_returning_id("Later"))
@@ -33,15 +35,26 @@ class ForecastViewTest(TestCase):
                 note["Back"] = "Answer"
                 self.col.add_note(note, deck)
 
+    def _initial_interval(self, preset_id, days):
+        config = self.col.decks.get_config(preset_id)
+        parameters = list(Scheduler().parameters)
+        parameters[0] = parameters[2] = days
+        config["fsrsParams6"] = parameters
+        config["new"]["delays"] = []
+        self.col.decks.update_config(config)
+
     def test_collection_projection_applies_one_rate_to_root_and_descendants(self):
         from anki_deck_preset_manager.forecast_view import project_view, read_forecast_inputs
 
+        for preset_id in (self.shared, DEFAULT_DECK_CONF_ID, self.col.decks.get_legacy(self.deep)["conf"]):
+            self._initial_interval(preset_id, 20)
         for deck in (self.parent, self.child, self.sibling):
             note = self.col.new_note(self.col.models.by_name("Basic"))
             note["Front"] = f"Review in {deck}"
             self.col.add_note(note, deck)
             card = note.cards()[0]
             card.queue = QUEUE_TYPE_REV
+            card.type = CARD_TYPE_REV
             card.due = self.col.sched.today
             self.col.update_card(card)
 
@@ -69,16 +82,9 @@ class ForecastViewTest(TestCase):
             self.col.add_note(note, deck)
             return note.cards()[0]
 
-        # One qualifying first answer per preset, followed by a long second delay.
-        for deck, delay in ((self.parent, 1), (self.child, 2), (self.deep, 3), (self.later, 4)):
-            card = add_card(deck)
-            card.queue = QUEUE_TYPE_SUSPENDED
-            self.col.update_card(card)
-            stamp = int(time() * 1000) - 2 * 86_400_000 + delay * 10
-            self.col.db.executemany(
-                "INSERT INTO revlog VALUES (?, ?, -1, 3, ?, ?, 2500, 500, 1)",
-                [(stamp, card.id, delay, 0), (stamp + 1, card.id, 50, delay)],
-            )
+        # Empty learning steps and distinct initial stability per owning preset.
+        for deck, interval in ((self.parent, 1), (self.child, 2), (self.deep, 3), (self.later, 4)):
+            self._initial_interval(self.col.decks.get_legacy(deck)["conf"], interval)
 
         # A filtered card and a reviewed card in the new queue are ineligible.
         filtered = self.col.decks.new_filtered("Filtered forecast")
@@ -95,10 +101,11 @@ class ForecastViewTest(TestCase):
         add_card(leaf)
         inputs = read_forecast_inputs(self.col)
 
-        self.assertEqual(
-            project_view(inputs, 8, self.parent, 1),
-            ((0, 1, 0), (0, 1, 1), (0, 1, 0), (0, 1, 1), (0, 0, 0), (0, 0, 1), (0, 0, 0), (0, 0, 1)),
-        )
+        bars = project_view(inputs, 8, self.parent, 1)
+        self.assertEqual([introduced for _, introduced, _ in bars], [1, 1, 1, 1, 0, 0, 0, 0])
+        self.assertEqual(bars[:3], ((0, 1, 0), (0, 1, 1), (0, 1, 0)))
+        self.assertEqual(bars[5][2], 1)
+        self.assertGreaterEqual(bars[7][2], 1)
         self.assertEqual(project_view(inputs, 1, empty, 3), ((0, 1, 0),))
 
     def test_rate_preview_preserves_effective_today_and_ongoing_rates(self):

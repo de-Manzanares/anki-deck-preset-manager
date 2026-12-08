@@ -93,136 +93,6 @@ confirmed change into a single undo step where Anki supports it.
   for the combined scope. Leave the policy for subsequent manual or
   scheduled reoptimization open. [Anki manual on FSRS parameters](https://docs.ankiweb.net/manual/deck-options#fsrs-parameters)
 
-## New-card workload forecast
-
-This section records the original interval-sampling design. See
-[Predicted Daily Load](#predicted-daily-load) for the current controls and
-[Native FSRS forecast](#native-fsrs-forecast) for the planned scheduling model.
-
-Show how introducing new cards changes the projected workload over a
-user-selected number of Anki study days. Start from a read-only snapshot of
-the active collection's due dates, review history, deck and preset assignments,
-daily new-card rates, and unseen cards. Keep all simulated answers and due-date
-changes in memory.
-
-### Build the forecast
-
-1. For each preset, pool the history of cards in all decks using that preset
-   at the start of the run. For each card, count real graded answers that
-   affect scheduling in chronological order, including each same-day answer.
-   Exclude manual rescheduling and practice that leaves scheduling unchanged.
-   For each completed answer count, turn the recorded next intervals into an
-   empirical probability distribution by dividing the frequency of each
-   interval by the number of observations at that count. Preserve day- and
-   second-based intervals in their recorded units. Freeze these distributions
-   for the whole run.
-   [Anki statistics](https://docs.ankiweb.net/manual/stats#today) ·
-   [Anki 26.09.5 review-log fields and helpers](https://github.com/ankitects/anki/blob/26.09.5/rslib/src/revlog/mod.rs#L32-L122)
-2. Seed previously studied cards with their completed answer counts and their
-   actual due dates, interpreted according to their Anki queues. Start each
-   introduced card with zero completed answers and simulate its first answer
-   on its introduction day. Process due events in order within the forecast.
-   Each simulated answer advances that card's count by one, draws a positive
-   delay from its preset's distribution for the new count, and schedules the
-   next answer. If the new count has no positive delay, draw from the closest
-   count with a positive delay in the same preset, choosing the lower count
-   on a tie. With no usable delay anywhere in the preset, include the current
-   answer and omit later returns for that card. Use Anki's study-day boundary
-   to process repeats before advancing to the next day. Use only real answers
-   to build the distributions.
-
-### Controls and chart
-
-- **Introduce new cards.** Choose no decks, selected decks, or all decks.
-  Introduce unseen cards from the chosen decks at their daily new-card rates,
-  limited by each deck's remaining supply. Introduce each card only once.
-  Introduction sources follow the workload selection by default. The user can
-  choose sources independently by deck, preset, or collection, or turn them off.
-- **Show workload for.** Choose selected ordinary decks, selected presets, or
-  the collection. A deck selection is direct and a preset selection is the
-  union of its direct ordinary assignments. Both controls leave the preset
-  history pools unchanged.
-- **Forecast length.** Choose 1 to 60 Anki study days starting today. The
-  default is 14 days.
-- **New-card rate preview.** Compare a proposed shared preset rate, a This deck
-  override for selected decks, or clearing overrides. Use an active Today only
-  value on the first forecast day and the ongoing rate on later days.
-
-Use Anki Desktop's bundled Future Due renderer inside the forecast window
-with the day's total distinct cards as the native bar height. Use the
-projected workload with zero introductions in the native bar color. Build that baseline by simulating forward from the current due dates.
-Stack colored tips for workload from the selected introductions and show
-first introductions and follow-ups separately in the day detail. Use the
-same simulated workload for previously studied cards in the base and the
-comparison so the tips isolate the added cohort.
-
-The proposed bar unit is distinct cards per study day. A new card counts once
-as an introduction on its first day, even if it takes several answers that
-day. On later days it can count once per day as a follow-up. Keep every
-answer event in the simulation and decide separately whether to show answer
-totals in the day detail. Missing usable preset history is recorded only in
-internal diagnostics, with no chart alert.
-
-### Worked example
-
-French and Spanish share a preset. Its pooled first-answer history has two
-one-day intervals and one two-day interval, so the one-day draw has probability
-two thirds. Its second-answer history yields a three-day delay. The user
-introduces new cards from French and views the whole collection. One unseen
-French card gets its first answer on Monday and draws one day. Its second
-answer is due Tuesday and draws three days, placing its third answer on Friday.
-That card adds one introduction to Monday's bar and one follow-up to both
-Tuesday's and Friday's bars. The base on each day still includes the work
-projected from previously studied French and Spanish cards.
-
-### Implementation stages
-
-1. Read an active-collection snapshot and verify which review-log entries
-   represent graded answers that affect scheduling. Build per-preset interval
-   distributions and test their counts and probabilities with a small fixture.
-2. Build the forward simulation with controlled draws in tests. Verify the
-   zero-introduction baseline, same-day repeats, and daily introduction rates
-   when decks have more or fewer unseen cards than their rates allow.
-   Backtest daily counts over short horizons from saved collection snapshots.
-   Use only the card state, deck settings and assignments, and real answer
-   history available at each cutoff. Use later answers only to score the
-   forecast.
-3. Add independent scope and length controls, stacked bars, and per-day detail.
-   Verify the forecast in a disposable Anki Desktop profile, including that
-   the forecast leaves real due dates and review history intact.
-
-### Acceptance criteria
-
-- Two qualifying historical answers on the same study day contribute to two
-  successive answer counts. Two simulated answers on a card's introduction
-  day advance its count twice and the day's tip shows one introduced card.
-- A fixture with two one-day delays and one two-day delay at the same answer
-  count yields probabilities of two thirds and one third. Running simulated
-  answers leaves those probabilities unchanged.
-- With the example's draws, a Monday introduction produces follow-ups on
-  Tuesday and Friday. A forecast ending Thursday omits Friday.
-- With two decks sharing a preset, both sets of eligible history contribute
-  even when only one deck introduces cards or is shown. Selecting one deck
-  to introduce cards adds tips only for its cards, and switching the view
-  between one deck and the collection leaves the introductions unchanged.
-- With zero introductions, the chart shows only the simulated workload from
-  previously studied cards, including their projected later due dates.
-- A deck with two unseen cards and a daily rate of five introduces both on
-  its first forecast day and introduces none on later days. Its scheduled
-  follow-ups still appear.
-
-### Open decisions
-
-- Decide how to handle incomplete histories, including cards imported with
-  partial records or moved between presets.
-- Decide whether a parent deck selection includes its descendants for each
-  scope and how to handle filtered decks and overlapping selections.
-- Decide how to apply native deck and preset limits, today's overrides,
-  parent limits, review caps, and overdue work. Verify the intended rules
-  against Anki when defining how much work the chart projects on each day.
-- Choose a default and maximum forecast length, and decide how to communicate
-  uncertainty when longer forecasts require many simulated answers.
-
 ## Predicted Daily Load
 
 [Predicted Daily Load](README.md#predicted-daily-load) uses one collection-wide
@@ -237,15 +107,14 @@ The Desktop acceptance checks cover the following behavior.
 1. **Whole collection and one introduction source.** Choose **None** or one
    top-level ordinary deck. Its unseen cards and those of its ordinary
    subdecks share a single pool. Take cards from the root and then its
-   descendants in path order, using each card's owning preset for its
-   follow-ups. The simulation pools qualifying history by preset across
-   the collection.
+   descendants in path order. Each card uses its owning preset and the
+   effective desired retention of its deck.
 
    Verify with a parent, child, deeper descendant, similarly named root,
    and filtered deck. Selecting the parent draws unseen stock from the
    parent and both descendants. Verify that an empty root still draws
    from its descendants and that cards from a subdeck with a different
-   preset follow that preset's observed intervals. Scheduled work from
+   preset follow that preset's FSRS settings. Scheduled work from
    unrelated ordinary decks still contributes to the baseline.
 
 2. **Introductions per day.** The scenario uses a nonnegative whole-number
@@ -335,7 +204,7 @@ The Desktop acceptance checks cover the following behavior.
    of a fresh preview.
 
 2. **Reuse within the active profile session.** Keep a bounded in-memory
-   cache across forecast dialog openings. Cache the snapshot and history
+   cache across forecast dialog openings. Cache the snapshot
    data separately from the no-new-card baseline and source scenarios.
    Key forecast results by snapshot identity, study day, and horizon,
    adding source deck ID and scenario rate for introductions. Reuse a
@@ -358,123 +227,35 @@ The Desktop acceptance checks cover the following behavior.
    Exercise the chosen same-day expiry around a day-zero event, and check
    that cache growth stays bounded as inputs change.
 
-## Native FSRS forecast
+## FSRS forecast validation
 
-Use Anki's native FSRS scheduling transitions to project previously studied
-cards and new introductions in [Predicted Daily Load](#predicted-daily-load).
-Keep the collection-wide baseline at zero introductions and apply the scenario
-rate once to the selected top-level deck and its ordinary descendants. Each
-introduced card uses its own deck's effective settings and starts in the native
-new-card state with an empty review history.
+Predicted Daily Load uses Py-FSRS 6.3.4 for both previously studied cards
+and introductions. The [developer guide](DEVELOPMENT.md#verify-the-workload-simulator)
+describes the snapshot, the per-answer model, and the forecasting assumptions.
 
-### Snapshot and simulated answers
+A controlled-clock probe exercised Anki Desktop 26.09.5 on disposable copies.
+It compared native per-answer transitions for new, learning, review, and
+relearning cards, including a deck retention override, configured and empty
+steps, and rollover. Supplying only `answered_at_millis` yielded a 3-day
+interval where the controlled clock yielded 11 days. Anki also reads the
+backend time when building scheduling states. The Linux clock interposer
+was used only for the comparison.
+[Pinned native answer transition](https://github.com/ankitects/anki/blob/26.09.5/rslib/src/scheduler/answering/mod.rs#L217-L248)
+· [Pinned scheduler timing](https://github.com/ankitects/anki/blob/26.09.5/rslib/src/scheduler/mod.rs#L30-L47)
 
-1. Snapshot each eligible card's actual queue and due value at the forecast
-   cutoff, including the distinction between timestamp-based and study-day
-   queues. Preserve that first due event. Process already-due work on the first
-   forecast day. Resolve the effective FSRS parameters and desired retention
-   from the card's current deck and preset, using the deck's desired-retention
-   override when enabled. Capture the preset's learning and relearning steps,
-   including empty lists, and the other inputs needed by the native transition.
-2. Initialize previously studied cards from valid stored native memory state,
-   or reconstruct it with Anki's native rules from real scheduler-affecting
-   review history through the cutoff. Preserve the real last-review timing and
-   other queue state needed for the next transition. Apply each historical
-   answer at most once, including any answer already represented in stored
-   memory state. Keep real card data and history frozen and read-only.
-3. At each simulated event, draw **Good** with probability equal to the card's
-   effective desired retention and **Again** with the remaining probability.
-   Use separate provisional assumptions for first exposure, learning,
-   relearning, and early, on-time, and overdue review. The first model uses
-   the same probability rule for all of them. Desired retention still enters
-   the native scheduler as a scheduling target.
-4. Apply the native transition for the chosen grade. In initial learning,
-   **Good** advances or graduates the card and **Again** stays in learning
-   at the step Anki selects. A lapse in review enters relearning when steps
-   are configured. **Again** can repeat or restart relearning and **Good**
-   advances it or returns the card to review. With empty steps, use the
-   native FSRS decision for the next due time. Record the answer timestamp,
-   grade, resulting state, queue, and interval in that simulation branch
-   and use them for the next event. Use native
-   queue and review-log classifications to distinguish first exposure,
-   learning, relearning, and review answers. Process same-day repeats as
-   separate answers that advance native state. Count a card once per Anki
-   study day in the workload chart, including on its introduction day.
-   [Anki manual on learning and relearning steps](https://docs.ankiweb.net/manual/deck-options#learning-and-relearning-steps)
+The Py-FSRS comparison matched Anki's stability and difficulty within 0.002
+on 21 fixed transitions after aligning elapsed days to Anki's study-day
+cutoff. The default and custom-weight fixtures paired 24 grade sequences for
+each of four cohorts, with stored native state or a fresh card. Over 90 days,
+cutoff-adjusted Py-FSRS totals were within five distinct card-days of Anki
+for each cohort. A card studied again on a different day adds another
+card-day. Individual days differed because the schedulers can assign
+different intervals. The fixture does not establish accuracy for other
+histories or predict anyone's actual answer patterns.
 
-### Feasibility on Anki 26.09.5
-
-A Linux test process with its own controlled clock ran native Good and Again
-transitions on disposable copies of a fixture collection. It reproduced the
-native due values, queues, memory state, and review-log classifications for
-new, learning, review, and relearning cards. The probe crossed study-day
-rollover, compared configured and empty steps, and observed a change in the
-interval when the deck's desired retention overrode the preset's. A stored
-memory state and one reconstructed from the fixture's review history produced
-the same results across a lapse, a repeat, and graduation. Review-log entries,
-deck counters, sibling burying, and leech suspension stayed in the copies.
-The closed source database's checksum was unchanged.
-
-The same future Good answer gave an 11-day interval with the test clock and a
-3-day interval with only the answer timestamp supplied. The scheduler also
-reads the backend clock for elapsed time, rollover, and timestamp-based due
-values. The pinned Python interface has no event-time input for obtaining
-scheduling states. Load balancing depends on the scheduler's built queues,
-which the isolated per-card probe did not exercise.
-
-This checkpoint establishes that native transitions work with a controlled
-clock. Standard Anki installations remain the compatibility target. Predicted
-Daily Load continues using its current projection until Anki exposes a native
-scheduler interface that accepts simulated time. The Linux clock shim is a
-test tool.
-[Pinned native answer transition](https://github.com/ankitects/anki/blob/26.09.5/rslib/src/scheduler/answering/mod.rs#L217-L248) ·
-[Pinned scheduler timing](https://github.com/ankitects/anki/blob/26.09.5/rslib/src/scheduler/mod.rs#L30-L47)
-
-### Implementation and validation
-
-1. First, verify that the pinned Anki scheduler can make per-answer
-   transitions with controlled timestamps, grades, and settings on isolated
-   state. Evaluate a supported callable entry point or a private disposable
-   collection for simulation. The aggregate FSRS simulation request has no
-   field for a per-event grade stream. Confirm which native calls may write
-   and verify isolation of all scheduling, review-log, and statistics changes
-   from the active profile. Check how sibling burying, leech suspension, and
-   load balancing affect the shared baseline. Record a blocker if neither
-   route can meet the isolation and scheduling requirements.
-   [Pinned scheduler request and response definitions](https://github.com/ankitects/anki/blob/26.09.5/proto/anki/scheduler.proto#L398-L425)
-2. Compare fixed grade sequences and event times against native scheduling in
-   a disposable collection on the pinned release. Check the resulting
-   memory state, due value, interval, queue, and answer classification after
-   every grade. Cover a stored state and a history reconstruction, existing
-   learning, relearning and review cards, early and overdue reviews, and a
-   new card's first answer. Exercise **Good** and **Again**, a deck override,
-   configured and empty learning and relearning steps, and repeats on both
-   sides of the study-day boundary. Check that equivalent stored and
-   reconstructed starting states give the same results across several grades
-   without replaying the last real answer twice.
-3. Run the forecast from a snapshot containing a future timestamp-based
-   learning card, a future study-day review card, and an overdue card.
-   Verify the original queues, the time or study day of each first answer,
-   and that the overdue card starts once on day zero. Simulate different
-   grade sequences from the same snapshot and verify that a branch's
-   simulated grades and states never enter another branch.
-4. Verify that identical snapshots and seeds reproduce the same event
-   sequences and daily counts. Reuse one previously studied workload across
-   scenarios so a change in source or rate affects only introductions and
-   their follow-ups. Test a root and descendants with different presets,
-   unrelated ordinary decks, and an exhausted unseen pool. Check the
-   31- and 90-day chart totals and averages against distinct daily cards.
-   Use controlled draws to verify the Good and Again probabilities in every
-   phase, including the effect of a deck override.
-5. Backtest both horizons on held-out snapshots. Fit or choose any phase
-   assumptions using only data available before the validation cutoffs. Use
-   later real answers only to score workload and observed grades by phase.
-   Compare distinct daily cards and answer totals with the current forecast,
-   and note differences in actual introductions or study timing when
-   interpreting errors.
-6. Before switching the model, decide how the forecast handles FSRS being
-   disabled or native state being unrecoverable from available history.
-   Exercise both cases on a disposable profile, including imported and
-   partial histories and cards moved between presets.
-   If the existing projection is used for continuity, track the affected
-   cases and their workload separately in validation.
+Validate against more saved cutoffs and compare distinct daily cards and
+answer totals at both ranges. Use only the card state, settings, and
+scheduling grades present at each cutoff to initialize the forecast.
+Use later answers to score it. Account for differences in actual
+introductions and study timing before interpreting errors or changing how
+grades are drawn.

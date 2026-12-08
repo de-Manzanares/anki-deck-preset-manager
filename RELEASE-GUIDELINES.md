@@ -78,7 +78,9 @@ files = {
         "__init__.py", "config.json", "dialog.py", "inventory.py", "removal.py",
         "rename.py", "forecast.py", "forecast_chart.py", "forecast_chart.js",
         "forecast_dialog.py", "forecast_view.py", "forecast_rates.py", "rate_dialog.py",
-        "preset_updates.py", "review_history.py", "LICENSE", "NOTICE",
+        "forecast_fsrs.py", "preset_updates.py", "review_history.py", "LICENSE", "NOTICE",
+        "_fsrs/__init__.py", "_fsrs/card.py", "_fsrs/rating.py", "_fsrs/review_log.py",
+        "_fsrs/scheduler.py", "_fsrs/state.py", "_fsrs/LICENSE",
     )
 }
 version_assignments = [
@@ -120,15 +122,16 @@ PY
 
 Confirm that the add-on runtime files, `config.json`, `manifest.json`,
 `LICENSE`, and `NOTICE` are at the archive root.
-The archive should exclude the enclosing
-package folder, caches, tests, development files, and local metadata such as
-`meta.json`. Retain the file and SHA-256 for publication.
+Keep the private Py-FSRS runtime and its MIT license in `_fsrs/` inside
+the archive. Exclude the enclosing package folder, caches, tests, development
+files, the Py-FSRS optimizer, and local metadata such as `meta.json`. Retain the file and SHA-256 for publication.
 [Anki add-on sharing and manifest format](https://docs.ankiweb.net/addons/sharing)
 
 With the [pinned development environment](DEVELOPMENT.md#set-up-the-test-environment)
 active, run the archive import check from the repository root in the same
 shell. It loads the exact archive without the checkout on Python's import
-path and compares the loaded version with the manifest.
+path, compares the loaded version with the manifest, and runs a scheduling
+transition through the extracted Py-FSRS package.
 
 ```sh
 python -m tests.archive_check "$build_dir/deck-preset-manager-$release_version.ankiaddon"

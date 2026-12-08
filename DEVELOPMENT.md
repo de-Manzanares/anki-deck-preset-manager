@@ -82,33 +82,49 @@ draws for existing workload.
 The simulator assumes every due card is answered each day. Today's due or
 overdue work and new introductions start at capture time. On later days,
 day-based work starts at the study-day rollover. Intraday learning uses its
-actual timestamp, or capture time when overdue. The forecast uses the cutoff's
-UTC offset for the horizon, so future daylight-saving or timezone changes can
-shift projected boundaries. Deck and preset caps, parent-deck limits, and
-temporary overrides are outside this model. The snapshot excludes currently
-buried, suspended, and filtered-deck cards from the simulated workload.
-Filtered cards' qualifying histories still train the preset of their original
-deck. Cards in the new queue with prior graded scheduling history are outside
-the unseen stock. Observed answer counts use the available history, which can
-be incomplete for imported cards.
+actual timestamp, or capture time when overdue. Projected desktop study
+days follow the local calendar's rollover time across daylight-saving
+changes. The answer calculation uses the fixed UTC offset at the event,
+as Anki does when calculating timing afresh. Around clock changes a running
+Anki scheduler can briefly retain its previous cutoff. Server forecasts
+use the configured fixed UTC offset. It excludes currently buried,
+suspended, and filtered-deck cards. The unseen stock excludes cards in the
+new queue with prior graded scheduling history, including reset cards.
 
-Each answer draws a positive delay from the card's frozen preset distribution
-at its new completed answer count. If that count has no positive delay, use
-the closest count with a positive delay in the same preset, choosing the lower
-count on a tie. The card advances by one answer each time. If the preset has
-no usable delay, include the current answer and omit later returns for that
-card. The simulator records this case in its internal diagnostics.
+Both cohorts use the bundled Py-FSRS 6.3.4 runtime. Each card uses its
+owning preset's weights, learning and relearning steps, and maximum review
+interval. A deck's desired-retention override takes precedence over the
+preset's desired retention. At each answer, the simulator uses that value
+as both the interval target and the probability of drawing **Good**.
+It draws **Again** otherwise. Introductions start with empty memory. An
+existing card starts with its stored FSRS stability, difficulty and
+last-review time when usable. Otherwise the snapshot replays available
+scheduling grades beginning with initial learning through the capture
+cutoff and after any reset. If the preset’s ignore-history date splits
+that learning run, the snapshot treats the history as incomplete. Imported or
+truncated logs starting mid-review may leave memory unrecoverable. Such
+cards and invalid projected returns count the current scheduled event and
+produce an internal diagnostic. An FSRS-disabled collection has no forecast.
 
-Run the forecast tests, including the saved-cutoff backtest, with the pinned
-environment from [Set up the test environment](#set-up-the-test-environment).
+Py-FSRS advances a separate simulation state for each card. Elapsed days
+are whole 24-hour periods between the real previous answer and the next
+study-day cutoff. Same-day learning and relearning steps use timestamps.
+Learning delays that reach the answer cutoff become day-based and are
+scheduled at that study day's rollover, as are whole-day review intervals. The model omits Anki's native interval adjustments
+and fuzz, review load balancing, sibling burying, leech actions, deck and
+preset caps, parent limits, and temporary rate overrides. Individual bars
+can differ from Anki even when memory states agree. See the [model
+validation and limits](PLAN.md#fsrs-forecast-validation).
+
+Run the forecast tests with the [pinned environment](#set-up-the-test-environment).
 
 ```sh
-python -m unittest tests.test_forecast -v
+python -m unittest tests.test_forecast tests.test_forecast_view -v
 ```
 
-The backtest saves a disposable Anki collection before adding synthetic
-held-out answers and reopens the saved file for forecasting. It groups later
-graded answers by distinct card, forecast study day, and deck assignment at
-the cutoff. Over four days the fixture projects 2, 2, 1, and 0 cards for the
-tracked deck. The held-out counts are 2, 1, 1, and 0. This exercises the cutoff
-and scoring on one deterministic fixture.
+The saved-cutoff backtest reopens a disposable collection saved before
+synthetic held-out answers. It groups later scheduling grades by distinct
+card, forecast study day, and deck at capture. It exercises the cutoff and
+scoring over four days. The native-reference tests also check memory values
+from pinned Anki for stored and replayed grades and for a learning step at
+rollover.

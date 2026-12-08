@@ -1075,9 +1075,18 @@ class DesktopCheck:
         })()""")
 
     def forecast_chart(self):
+        from anki.cards_pb2 import FsrsMemoryState
+        from anki.consts import CARD_TYPE_REV
+
         col = self.mw.col
+        col.set_config("fsrs", True)
         shared = col.decks.add_config("Forecast Chart Test")
         shared["new"]["perDay"] = 1
+        # Give the chart fixture a predictable daily FSRS return regardless of
+        # the seeded grades. Other review cards have only a first due event.
+        shared["new"]["delays"] = []
+        shared["lapse"]["delays"] = []
+        shared["rev"]["maxIvl"] = 1
         col.decks.update_config(shared)
         french = "Forecast French"
         vocabulary = "Forecast French::Vocabulary"
@@ -1109,6 +1118,10 @@ class DesktopCheck:
             if queue is not None:
                 added.queue = queue
                 added.due = col.sched.today + day
+                added.type = CARD_TYPE_REV
+                if path in (french, vocabulary):
+                    added.memory_state = FsrsMemoryState(stability=3, difficulty=5)
+                    added.last_review_time = int(time.time()) - 86_400
                 col.update_card(added)
             return added.id
 
@@ -1118,11 +1131,6 @@ class DesktopCheck:
         card(vocabulary, QUEUE_TYPE_REV)
         for offset in (0, 30, 31, 89, 90):
             card(unrelated, QUEUE_TYPE_REV, offset)
-        training = card(vocabulary, QUEUE_TYPE_SUSPENDED)
-        col.db.execute(
-            "INSERT INTO revlog VALUES (?, ?, -1, 3, 1, 0, 2500, 500, 1)",
-            int(time.time() * 1000) - 86_400_000, training,
-        )
         before_cards = col.db.all("select * from cards order by id")
         before_answers = col.db.all("select * from revlog order by id")
         before_configs = {cfg["id"]: cfg for cfg in col.decks.all_config()}
@@ -1339,6 +1347,7 @@ class DesktopCheck:
         self.switch_profile("Other Profile")
         assert not any(window.isVisible() and window.windowTitle() == "Predicted Daily Load"
                        for window in self.mw.app.topLevelWidgets())
+        self.mw.col.set_config("fsrs", True)
         other = self.open_forecast()
         other_sources = self.forecast_control(other, QComboBox, "Introduce new cards from")
         wait_until(other_sources.isEnabled, "the other profile's forecast")
@@ -1351,6 +1360,8 @@ class DesktopCheck:
 
     def forecast_summary(self):
         from anki_deck_preset_manager import forecast_dialog
+
+        self.mw.col.set_config("fsrs", True)
 
         # Use sparse bars so totals, horizon selection, and the zero-day denominator are distinct.
         scenarios = {
@@ -1389,6 +1400,8 @@ class DesktopCheck:
 
     def forecast_loading(self):
         from anki_deck_preset_manager import forecast_dialog
+
+        self.mw.col.set_config("fsrs", True)
         from anki_deck_preset_manager.forecast_chart import ForecastChart
 
         read_started, release_read = Event(), Event()
@@ -1526,6 +1539,8 @@ class DesktopCheck:
     def forecast_refresh(self):
         from anki_deck_preset_manager import forecast_dialog
 
+        self.mw.col.set_config("fsrs", True)
+
         col = self.mw.col
         prefs = col.get_preferences()
         original_rollover = prefs.scheduling.rollover
@@ -1570,6 +1585,35 @@ class DesktopCheck:
         restored = []
         set_preferences(parent=self.mw, preferences=prefs).success(restored.append).run_in_background()
         wait_until(lambda: restored, "restored study-day preferences")
+
+    def forecast_fsrs_disabled(self):
+        col = self.mw.col
+        col.set_config("fsrs", False)
+        try:
+            chart = self.open_forecast()
+            status = self.forecast_control(chart, QLabel, "Predicted Daily Load status")
+            wait_until(lambda: "Enable FSRS in Anki’s Deck Options" in status.text(),
+                       "FSRS-disabled forecast explanation")
+            assert not self.forecast_control(chart, QComboBox, "Introduce new cards from").isEnabled()
+            assert not self.forecast_control(chart, QSpinBox, "Introductions per day").isEnabled()
+            assert not self.forecast_presented(chart.findChild(StatsWebView))
+            rates = self.open_rates()
+            mode = self.forecast_control(rates, QComboBox, "Rate preview mode")
+            wait_until(mode.isEnabled, "rate editor while FSRS is disabled")
+            mode.setCurrentText("Set This deck override")
+            decks = self.forecast_control(rates, QListWidget, "Rate preview decks")
+            decks.findItems("Languages::French", Qt.MatchFlag.MatchExactly)[0].setSelected(True)
+            review = next(button for button in rates.findChildren(QPushButton)
+                          if button.text() == "Review rate change…")
+            wait_until(review.isEnabled, "rate preview while FSRS is disabled")
+            review.click()
+            preview = next(child for child in rates.findChildren(QDialog) if child.isVisible())
+            assert preview.findChild(QTableWidget).rowCount() == 1
+            preview.reject()
+            rates.close()
+            chart.close()
+        finally:
+            col.set_config("fsrs", True)
 
     def forecast_rates(self):
         col = self.mw.col
@@ -2044,7 +2088,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
                 "default_layout", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "rollover", "rollover_timer", "deck_layout",
                 "external_operations", "operation_bursts", "forecast_chart", "forecast_summary",
-                "forecast_loading", "forecast_refresh", "forecast_rates",
+                "forecast_loading", "forecast_refresh", "forecast_fsrs_disabled", "forecast_rates",
                 "profile", "layout_persistence",
             ]:
                 getattr(desktop, name)()

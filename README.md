@@ -148,12 +148,14 @@ assignments.
 The development checkout includes **Tools → Predicted Daily Load…** in the
 manager. Use the **1 month** and **3 months** radio buttons to switch
 between 31 and 90 study days, including today. The chart defaults to
-**1 month**.
+**1 month**. Enable FSRS in Anki’s Deck Options to use the chart. You can
+edit new-card rates with either scheduler.
 [Copy the add-on folder](#copy-the-add-on-folder)
 
 The chart uses Anki’s Future Due bars to show distinct cards per day from
 the whole collection. The base projects workload from previously studied
-cards using their due dates and past answers. Colored tips show first
+cards starting on their actual due dates. It uses Py-FSRS to project returns
+from the card’s memory state and the effective settings of its deck. Colored tips show first
 introductions and follow-ups from the what-if scenario. Hover over a bar
 to see its date and counts. With the chart focused, use the left and right
 arrow keys to inspect adjacent days.
@@ -167,10 +169,16 @@ without a multiplier.
 For a what-if scenario, choose a top-level deck under **Introduce new cards
 from** and set **Introductions per day**. That daily rate applies to the
 combined pool of unseen cards from the deck and its ordinary subdecks.
-Each card's follow-ups use the preset of the deck it belongs to.
+Each card uses its own preset parameters and learning steps, plus its deck’s
+desired-retention override if set. The forecast draws **Good** with
+probability equal to that retention target and **Again** otherwise.
 **None** or a rate of zero shows the same baseline. Each time you open the
 chart, the scenario rate starts at zero. Changing it leaves saved rates,
 card scheduling, and review history intact.
+
+The chart is an estimate. Py-FSRS projects intervals without Anki’s native
+fuzz, load balancing, or daily limits. Cards whose memory state cannot be
+recovered contribute their first scheduled event only.
 
 ## Edit new-card rates
 

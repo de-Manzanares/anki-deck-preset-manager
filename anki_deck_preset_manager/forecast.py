@@ -1,6 +1,5 @@
 """Capture and simulate a read-only projection of Anki study workload."""
 
-from bisect import bisect_left
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
 from concurrent.futures import CancelledError
@@ -12,25 +11,30 @@ from random import Random
 from time import time
 from types import MappingProxyType
 
-from anki.cards import CardId
+from anki.cards import Card as AnkiCard, CardId
 from anki.collection import Collection
 from anki.consts import (
+    CARD_TYPE_LRN,
+    CARD_TYPE_NEW,
+    CARD_TYPE_RELEARNING,
+    CARD_TYPE_REV,
     QUEUE_TYPE_DAY_LEARN_RELEARN,
     QUEUE_TYPE_LRN,
     QUEUE_TYPE_NEW,
     QUEUE_TYPE_REV,
+    REVLOG_LRN,
 )
-from anki.decks import DeckConfigId, DeckId
+from anki.decks import DeckConfigDict, DeckConfigId, DeckId
+from anki.utils import from_json_bytes
 
-from .review_history import (
-    AnswerDistribution,
-    IntervalFrequency,
-    SCHEDULING_ANSWER_SQL,
-    read_interval_distributions,
+from ._fsrs import Card, Rating, State
+from .forecast_fsrs import (
+    SECONDS_PER_DAY, FsrsSettings, MemoryState, effective_weights, next_review, replay_memory, utc,
 )
+from .review_history import SCHEDULING_ANSWER_SQL
 
 
-_SECONDS_PER_DAY = 86_400
+FSRS_REQUIRED = "Enable FSRS in Anki’s Deck Options to see Predicted Daily Load."
 
 
 @dataclass(frozen=True)
@@ -38,25 +42,62 @@ class StudyDayClock:
     today: int
     captured_at: int
     next_rollover: int
+    local_day_start: datetime | None = None
 
     def day_index(self, at: int) -> int:
         """Map a timestamp to a day relative to the capture's study day."""
-        return (at - self.next_rollover) // _SECONDS_PER_DAY + 1
+        if self.local_day_start is None:
+            return (at - self.next_rollover) // SECONDS_PER_DAY + 1
+        local = datetime.fromtimestamp(at)
+        return (local.date() - self.local_day_start.date()).days - (
+            local.hour < self.local_day_start.hour
+        )
 
     def start_at(self, day: int) -> int:
-        return self.next_rollover + (day - 1) * _SECONDS_PER_DAY
+        if self.local_day_start is not None:
+            try:
+                # A naive local datetime consults the OS offset for that date,
+                # while astimezone() would keep one fixed offset across dates.
+                return int((self.local_day_start + timedelta(days=day)).timestamp())
+            except (OverflowError, OSError, ValueError):
+                # Out-of-range imported due dates still sort outside the forecast.
+                pass
+        return self.next_rollover + (day - 1) * SECONDS_PER_DAY
+
+    def answer_cutoff(self, at: int) -> int:
+        if self.local_day_start is None:
+            return self.start_at(self.day_index(at) + 1)
+        # Anki calculates the answering cutoff with the UTC offset at the
+        # event. Across a DST change this can differ from the civil rollover
+        # when cards with day-number due dates become available.
+        local = datetime.fromtimestamp(at).astimezone()
+        rollover = local.replace(hour=self.local_day_start.hour, minute=0, second=0)
+        return int(rollover.timestamp()) + (SECONDS_PER_DAY if local >= rollover else 0)
 
 
 @dataclass(frozen=True)
 class ScheduledCard:
     card_id: CardId
     due_at: int
-    completed_answers: int
+    queue: int
+    state: State | None
+    step: int | None
+    memory: MemoryState | None
+
+    def model_card(self, at: int) -> Card | None:
+        if self.memory is None or self.state is None:
+            return None
+        return Card(
+            card_id=self.card_id, state=self.state, step=self.step, due=utc(at),
+            stability=self.memory.stability, difficulty=self.memory.difficulty,
+            last_review=utc(self.memory.last_review_at),
+        )
 
 
 @dataclass(frozen=True)
 class DeckForecastSnapshot:
     preset_id: DeckConfigId
+    settings: FsrsSettings | None
     scheduled_cards: tuple[ScheduledCard, ...]
     unseen_card_ids: tuple[CardId, ...]
 
@@ -65,7 +106,7 @@ class DeckForecastSnapshot:
 class ForecastSnapshot:
     clock: StudyDayClock
     decks: Mapping[DeckId, DeckForecastSnapshot]
-    distributions: Mapping[DeckConfigId, Mapping[int, AnswerDistribution]]
+    fsrs_enabled: bool
 
 
 @dataclass(frozen=True)
@@ -91,7 +132,7 @@ class ProjectionGap:
     card_id: CardId
     preset_id: DeckConfigId
     day: int
-    answer_count: int
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -105,7 +146,7 @@ class _DueAnswer:
     at: int
     card_id: CardId
     deck_id: DeckId = field(compare=False)
-    answer_count: int = field(compare=False)
+    card: Card | None = field(compare=False)
     introduced_day: int | None = field(default=None, compare=False)
 
 
@@ -131,116 +172,177 @@ def read_study_day_clock(col: Collection, *, now: int | None = None) -> StudyDay
     if creation_timezone is None:
         created = datetime.fromtimestamp(col.crt, local_now.tzinfo)
         creation_rollover = created.replace(hour=rollover.hour, minute=0, second=0)
-        today = (now - int(creation_rollover.timestamp())) // _SECONDS_PER_DAY
+        today = (now - int(creation_rollover.timestamp())) // SECONDS_PER_DAY
     else:
         created = datetime.fromtimestamp(col.crt, creation_timezone)
         today = (local_now.date() - created.date()).days - (not passed)
     return StudyDayClock(
         today=max(0, today),
         captured_at=now,
-        next_rollover=rollover_at + _SECONDS_PER_DAY if passed else rollover_at,
+        next_rollover=rollover_at + SECONDS_PER_DAY if passed else rollover_at,
+        local_day_start=None if col.server else (
+            rollover.replace(tzinfo=None) - timedelta(days=not passed)
+        ),
+    )
+
+
+def _deck_settings(col: Collection, deck_id: DeckId, config: DeckConfigDict) -> FsrsSettings | None:
+    normal = col._backend.get_deck(deck_id).normal
+    retention = (
+        normal.desired_retention if normal.HasField("desired_retention")
+        else config["desiredRetention"]
+    )
+    weights = config["fsrsParams6"] or config["fsrsParams5"] or config["fsrsWeights"]
+    ignored_date = config["ignoreRevlogsBeforeDate"]
+    try:
+        if not 0 < retention < 1:
+            return None
+        ignored_before = 0
+        if ignored_date:
+            date = datetime.strptime(ignored_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+            ignored_before = int(date.timestamp()) * 1000
+        return FsrsSettings(
+            parameters=effective_weights(weights),
+            desired_retention=retention,
+            learning_steps=tuple(timedelta(minutes=m) for m in config["new"]["delays"]),
+            relearning_steps=tuple(timedelta(minutes=m) for m in config["lapse"]["delays"]),
+            maximum_interval=max(1, config["rev"]["maxIvl"]),
+            ignore_history_before_ms=ignored_before,
+        )
+    except (ArithmeticError, ValueError):
+        return None
+
+
+def _card_history(
+    col: Collection, card_id: CardId, cutoff_ms: int,
+) -> list[tuple[int, int, int]]:
+    return col.db.all(
+        f"""
+        SELECT r.id, r.ease, r.type
+        FROM revlog AS r
+        WHERE r.cid = ? AND r.id < ?
+          AND r.id > coalesce((
+              SELECT max(id) FROM revlog
+              WHERE cid = ? AND id < ? AND type = 4 AND factor = 0
+          ), 0)
+          AND {SCHEDULING_ANSWER_SQL}
+        ORDER BY r.id
+        """,
+        card_id, cutoff_ms, card_id, cutoff_ms,
+    )
+
+
+def _starting_memory(
+    col: Collection, card: AnkiCard, settings: FsrsSettings, clock: StudyDayClock,
+) -> MemoryState | None:
+    cutoff_ms = (clock.captured_at + 1) * 1000
+    last = card.last_review_time
+    if last is not None and not 0 < last <= clock.captured_at:
+        last = None
+    stored = card.memory_state
+    if stored is not None and (last is not None or not card.last_review_time):
+        if last is None:
+            history = _card_history(col, card.id, cutoff_ms)
+            if history:
+                last = history[-1][0] // 1000
+        valid = MemoryState.from_values(stored.stability, stored.difficulty, last)
+        if valid is not None:
+            return valid
+
+    history = _card_history(col, card.id, cutoff_ms)
+    # The most recent run of initial learning marks a new history even for
+    # older resets that did not record a reset entry. A review-only tail
+    # cannot establish a defensible initial memory state. Find the beginning
+    # before considering the preset cutoff, which can bisect a learning run.
+    learning_start = None
+    for index in range(len(history) - 1, -1, -1):
+        if history[index][2] == REVLOG_LRN:
+            learning_start = index
+        elif learning_start is not None:
+            break
+    if (learning_start is None
+            or history[learning_start][0] < settings.ignore_history_before_ms
+            or (last is not None and last > history[-1][0] // 1000)):
+        return None
+    return replay_memory(
+        settings, card.id,
+        [(stamp // 1000, ease) for stamp, ease, _ in history[learning_start:]],
+        clock.next_rollover,
     )
 
 
 def capture_forecast_snapshot(col: Collection, *, now: int | None = None) -> ForecastSnapshot:
-    """Read ordinary decks, eligible cards and training data from an open collection.
-
-    Call as one serialized collection operation. When reopening a historical
-    backup for a backtest, pass the Unix timestamp of its actual cutoff as now.
-    """
+    """Freeze ordinary-deck settings and eligible cards using only collection reads."""
     clock = read_study_day_clock(col, now=now)
+    if col.get_config("fsrs") is not True:
+        return ForecastSnapshot(clock, MappingProxyType({}), False)
+
     assignments = {
-        DeckId(deck["id"]): DeckConfigId(deck["conf"])
+        DeckId(deck["id"]): DeckConfigId(int(deck["conf"]))
         for deck in col.decks.all() if not deck["dyn"]
     }
-    distributions = {
-        preset_id: read_interval_distributions(col, preset_id)
-        for preset_id in sorted(set(assignments.values()))
-    }
+    configs = {config["id"]: config for config in col.decks.all_config()}
+    default_config = None
+    settings = {}
+    for deck_id, preset_id in assignments.items():
+        config = configs.get(preset_id)
+        if config is None:
+            if default_config is None:
+                default_config = from_json_bytes(col._backend.new_deck_config_legacy())
+            config = default_config
+        settings[deck_id] = _deck_settings(col, deck_id, config)
+
     rows = col.db.all(
         f"""
-        SELECT c.id, c.did, c.queue, c.due, count(r.id)
+        SELECT c.id, c.did, c.queue, c.due
         FROM cards AS c
-        LEFT JOIN revlog AS r ON r.cid = c.id AND {SCHEDULING_ANSWER_SQL}
         WHERE c.odid = 0 AND c.did IN (SELECT value FROM json_each(?))
-          AND c.queue IN (?, ?, ?, ?)
-        GROUP BY c.id
+          AND (
+              c.queue IN (?, ?, ?)
+              OR (c.queue = ? AND c.type = ? AND NOT EXISTS (
+                  SELECT 1 FROM revlog AS r WHERE r.cid = c.id AND r.id < ?
+                  AND {SCHEDULING_ANSWER_SQL}
+              ))
+          )
         ORDER BY c.due, c.id
         """,
-        dumps(list(assignments)), QUEUE_TYPE_NEW, QUEUE_TYPE_LRN, QUEUE_TYPE_REV,
-        QUEUE_TYPE_DAY_LEARN_RELEARN,
+        dumps(list(assignments)), QUEUE_TYPE_LRN, QUEUE_TYPE_REV,
+        QUEUE_TYPE_DAY_LEARN_RELEARN, QUEUE_TYPE_NEW, CARD_TYPE_NEW,
+        (clock.captured_at + 1) * 1000,
     )
     scheduled = defaultdict(list)
     unseen = defaultdict(list)
-    for card_id, deck_id, queue, due, completed_answers in rows:
+    states = {
+        CARD_TYPE_LRN: State.Learning,
+        CARD_TYPE_REV: State.Review,
+        CARD_TYPE_RELEARNING: State.Relearning,
+    }
+
+    for card_id, deck_id, queue, due in rows:
         if queue == QUEUE_TYPE_NEW:
-            if completed_answers == 0:
-                unseen[deck_id].append(card_id)
+            unseen[deck_id].append(card_id)
             continue
-        # Learning may already have a precise time. Review and interday
-        # learning store a collection day and are available at its rollover.
         due_at = due if queue == QUEUE_TYPE_LRN else clock.start_at(due - clock.today)
-        scheduled[deck_id].append(ScheduledCard(card_id, due_at, completed_answers))
+        card = col.get_card(card_id)
+        state = states.get(card.type)
+        schedule = settings[deck_id]
+        step = None
+        memory = None
+        if schedule is not None and state is not None:
+            if state is not State.Review:
+                steps = schedule.relearning_steps if state is State.Relearning else schedule.learning_steps
+                remaining = card.left % 1000
+                step = max(0, len(steps) - remaining)
+            memory = _starting_memory(col, card, schedule, clock)
+        scheduled[deck_id].append(ScheduledCard(card_id, due_at, queue, state, step, memory))
 
     decks = {
         deck_id: DeckForecastSnapshot(
-            preset_id, tuple(scheduled[deck_id]), tuple(unseen[deck_id]),
+            preset_id, settings[deck_id], tuple(scheduled[deck_id]), tuple(unseen[deck_id]),
         )
         for deck_id, preset_id in assignments.items()
     }
-    return ForecastSnapshot(clock, MappingProxyType(decks), MappingProxyType(distributions))
-
-
-@dataclass(frozen=True)
-class _UsableDelays:
-    by_count: Mapping[int, tuple[IntervalFrequency, ...]]
-    counts: tuple[int, ...]
-
-    @classmethod
-    def from_history(cls, history: Mapping[int, AnswerDistribution]) -> "_UsableDelays":
-        by_count = {}
-        for count, distribution in history.items():
-            usable = tuple(
-                interval for interval in distribution.intervals
-                if interval.amount > 0 and interval.frequency > 0
-            )
-            if usable:
-                by_count[count] = usable
-        return cls(by_count, tuple(sorted(by_count)))
-
-    def for_answer(self, answer_count: int) -> tuple[IntervalFrequency, ...]:
-        if not self.counts:
-            return ()
-        index = bisect_left(self.counts, answer_count)
-        # Exact matches have zero distance. Otherwise, favor the lower
-        # neighbor when both sides are equally close.
-        if index == len(self.counts) or (
-            index > 0
-            and answer_count - self.counts[index - 1] <= self.counts[index] - answer_count
-        ):
-            index -= 1
-        return self.by_count[self.counts[index]]
-
-
-def _draw_next_time(
-    intervals: tuple[IntervalFrequency, ...],
-    generator: Random,
-    clock: StudyDayClock,
-    answered_at: int,
-    day: int,
-) -> int | None:
-    if not intervals:
-        return None
-    # Integer frequencies represent the probability ratios exactly, including
-    # when zero-length buckets have been removed.
-    draw = generator.randrange(sum(interval.frequency for interval in intervals))
-    for interval in intervals:
-        if draw < interval.frequency:
-            if interval.unit == "days":
-                return clock.start_at(day + interval.amount)
-            return answered_at + interval.amount
-        draw -= interval.frequency
-    raise AssertionError("An interval draw must select a positive-frequency bucket")
+    return ForecastSnapshot(clock, MappingProxyType(decks), True)
 
 
 def simulate_forecast(
@@ -257,6 +359,8 @@ def simulate_forecast(
 
     An ordered pool uses a single daily rate keyed by its first deck ID.
     """
+    if not snapshot.fsrs_enabled:
+        raise ValueError(FSRS_REQUIRED)
     if type(horizon) is not int or horizon <= 0:
         raise ValueError("Forecast horizon must be a positive integer")
     today_rates = first_day_rates or {}
@@ -277,18 +381,16 @@ def simulate_forecast(
     existing_rng = Random(seed)
     introduced_rng = Random(seed ^ 1)
     forecast_end = clock.start_at(horizon)
-    usable_delays = {
-        preset_id: _UsableDelays.from_history(history)
-        for preset_id, history in snapshot.distributions.items()
+    schedulers = {
+        deck_id: deck.settings.scheduler()
+        for deck_id, deck in snapshot.decks.items() if deck.settings is not None
     }
-    due = [
-        _DueAnswer(
-            max(card.due_at, clock.captured_at), card.card_id, deck_id, card.completed_answers + 1,
-        )
-        for deck_id, deck in snapshot.decks.items()
-        for card in deck.scheduled_cards
-        if card.due_at < forecast_end
-    ]
+    due = []
+    for deck_id, deck in snapshot.decks.items():
+        for card in deck.scheduled_cards:
+            if card.due_at < forecast_end:
+                at = max(card.due_at, clock.captured_at)
+                due.append(_DueAnswer(at, card.card_id, deck_id, card.model_card(at)))
     heapify(due)
     stocks = {
         source: (
@@ -315,7 +417,8 @@ def simulate_forecast(
                 if drawn is None:
                     break
                 deck_id, card_id = drawn
-                heappush(due, _DueAnswer(start, card_id, deck_id, 1, day))
+                card = Card(card_id=card_id, due=utc(start))
+                heappush(due, _DueAnswer(start, card_id, deck_id, card, day))
 
         cards = Counter()
         answers = Counter()
@@ -341,17 +444,28 @@ def simulate_forecast(
                 cards[key] += 1
                 seen.add(event.card_id)
 
-            preset_id = snapshot.decks[event.deck_id].preset_id
-            intervals = usable_delays[preset_id].for_answer(event.answer_count)
-            next_at = _draw_next_time(intervals, generator, clock, event.at, day)
-            if next_at is None:
-                gaps.append(ProjectionGap(
-                    event.deck_id, event.card_id, preset_id, day, event.answer_count,
-                ))
-            elif next_at < forecast_end:
-                heappush(due, _DueAnswer(
-                    next_at, event.card_id, event.deck_id, event.answer_count + 1, event.introduced_day,
-                ))
+            scheduler = schedulers.get(event.deck_id)
+            if scheduler is None:
+                reason = "invalid FSRS settings"
+            elif event.card is None:
+                reason = "missing usable FSRS state"
+            else:
+                rating = (
+                    Rating.Good if generator.random() < scheduler.desired_retention else Rating.Again
+                )
+                try:
+                    updated, next_at = next_review(scheduler, event.card, clock, event.at, rating)
+                except (ArithmeticError, OSError, ValueError) as error:
+                    reason = str(error)
+                else:
+                    if next_at < forecast_end:
+                        heappush(due, _DueAnswer(
+                            next_at, event.card_id, event.deck_id, updated, event.introduced_day,
+                        ))
+                    continue
+            gaps.append(ProjectionGap(
+                event.deck_id, event.card_id, snapshot.decks[event.deck_id].preset_id, day, reason,
+            ))
 
         for deck_id, days in workloads.items():
             days.append(DailyWorkload(*(

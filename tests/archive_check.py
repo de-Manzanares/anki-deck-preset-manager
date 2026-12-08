@@ -19,6 +19,13 @@ def check_archive(artifact: Path) -> None:
             manifest = json.loads(archive.read("manifest.json"))
             if manifest["package"] != PACKAGE:
                 raise ValueError(f"Unexpected add-on package: {manifest['package']!r}")
+            bundled_fsrs = {name for name in archive.namelist() if name.startswith("_fsrs/")}
+            expected_fsrs = {
+                "_fsrs/__init__.py", "_fsrs/card.py", "_fsrs/rating.py",
+                "_fsrs/review_log.py", "_fsrs/scheduler.py", "_fsrs/state.py", "_fsrs/LICENSE",
+            }
+            if bundled_fsrs != expected_fsrs:
+                raise ValueError(f"Unexpected Py-FSRS runtime files: {bundled_fsrs ^ expected_fsrs}")
             archive.extractall(addons / PACKAGE)
 
         # Isolated mode excludes the checkout, PYTHONPATH, and user site packages.
@@ -26,6 +33,7 @@ def check_archive(artifact: Path) -> None:
             [
                 sys.executable, "-I", "-c",
                 """
+from datetime import datetime, timezone
 import importlib
 from pathlib import Path
 import sys
@@ -36,6 +44,14 @@ sys.path.insert(0, str(addons))
 addon = importlib.import_module(package)
 assert Path(addon.__file__).resolve() == addons / package / "__init__.py", addon.__file__
 assert addon.__version__ == version, (addon.__version__, version)
+fsrs = importlib.import_module(f"{package}._fsrs")
+assert Path(fsrs.__file__).resolve() == addons / package / "_fsrs" / "__init__.py"
+assert fsrs.__version__ == "6.3.4"
+review_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+card = fsrs.Card(card_id=1, due=review_at)
+scheduled, _ = fsrs.Scheduler(enable_fuzzing=False).review_card(card, fsrs.Rating.Good, review_at)
+assert scheduled.due > review_at and scheduled.stability == 2.3065
+assert "fsrs" not in sys.modules
 """,
                 PACKAGE, manifest["human_version"],
             ],

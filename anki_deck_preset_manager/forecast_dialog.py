@@ -15,6 +15,7 @@ from aqt.qt import (
     QLabel, QRadioButton, QSignalBlocker, QSpinBox, QTimer, Qt, QVBoxLayout, QWidget,
 )
 
+from .forecast import FSRS_REQUIRED
 from .forecast_chart import TITLE, ChartDays, ForecastChart
 from .forecast_view import ForecastInputs, project_view, read_forecast_inputs
 
@@ -140,8 +141,10 @@ class ForecastDialog(QDialog):
             return
         if self._inputs is None:
             self._capture()
-        else:
+        elif self._inputs.snapshot.fsrs_enabled:
             self._project(self._inputs)
+        else:
+            self._status.setText(FSRS_REQUIRED)
 
     def _capture(self) -> None:
         self._capturing = True
@@ -164,7 +167,12 @@ class ForecastDialog(QDialog):
                 self._status.setText(f"Unable to load {TITLE}. {error}")
                 return
             self._inputs = inputs
-            self._populate_sources(inputs)
+            enabled = inputs.snapshot.fsrs_enabled
+            self._rate.setEnabled(enabled)
+            for button in self._length.buttons():
+                button.setEnabled(enabled)
+            if enabled:
+                self._populate_sources(inputs)
             self._rollover.start(max(100, ceil((inputs.inventory.day_cutoff - time()) * 1000)))
             self._work_timer.start(0)
 

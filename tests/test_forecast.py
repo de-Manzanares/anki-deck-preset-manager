@@ -1,13 +1,19 @@
 from collections import defaultdict
-from datetime import datetime, timedelta
-from fractions import Fraction
+from datetime import datetime, timedelta, timezone
+import os
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 import unittest
+import time
 
+from anki.cards_pb2 import FsrsMemoryState
 from anki.collection import Collection
 from anki.consts import (
+    CARD_TYPE_LRN,
+    CARD_TYPE_RELEARNING,
+    CARD_TYPE_REV,
     QUEUE_TYPE_DAY_LEARN_RELEARN,
     QUEUE_TYPE_LRN,
     QUEUE_TYPE_NEW,
@@ -16,6 +22,8 @@ from anki.consts import (
     QUEUE_TYPE_SUSPENDED,
 )
 
+from anki_deck_preset_manager._fsrs import Card, Rating, Scheduler, State
+from anki_deck_preset_manager.forecast_fsrs import elapsed_days_at, next_review, utc
 from anki_deck_preset_manager.forecast import capture_forecast_snapshot, simulate_forecast
 from tests.fixtures import add_deck
 
@@ -35,6 +43,7 @@ class ForecastTest(unittest.TestCase):
         self.col.crt = int(created.timestamp())
         self.col.set_config("creationOffset", int(-created.utcoffset().total_seconds() / 60))
         self.col.set_config("rollover", 4)
+        self.col.set_config("fsrs", True)
         self.shared = self.col.decks.add_config_returning_id("Shared")
         self.other = self.col.decks.add_config_returning_id("Other")
         self.first = add_deck(self.col, "French", self.shared)
@@ -44,7 +53,7 @@ class ForecastTest(unittest.TestCase):
         self.rollover = int(datetime(2026, 8, 11, 4).timestamp())
         self.log_id = (NOW - DAY) * 1000
 
-    def _card(self, deck, *, queue=None, due=None):
+    def _card(self, deck, *, queue=None, due=None, kind=None, remaining=0, memory=None, last=None):
         note = self.col.new_note(self.col.models.by_name("Basic"))
         note["Front"] = f"Question {self.col.note_count() + 1}"
         note["Back"] = "Answer"
@@ -53,6 +62,17 @@ class ForecastTest(unittest.TestCase):
         if queue is not None:
             card.queue = queue
             card.due = due
+            if kind is None:
+                kind = {
+                    QUEUE_TYPE_REV: CARD_TYPE_REV,
+                    QUEUE_TYPE_DAY_LEARN_RELEARN: CARD_TYPE_LRN,
+                    QUEUE_TYPE_LRN: CARD_TYPE_LRN,
+                }.get(queue, card.type)
+            card.type = kind
+            card.left = remaining
+            if memory is not None:
+                card.memory_state = FsrsMemoryState(stability=memory[0], difficulty=memory[1])
+            card.last_review_time = last
             self.col.update_card(card)
         return card.id
 
@@ -65,10 +85,6 @@ class ForecastTest(unittest.TestCase):
                 self.log_id if at is None else at * 1000, card, ease, interval, factor, kind,
             )
 
-    def _training(self, deck, *intervals):
-        card = self._card(deck, queue=QUEUE_TYPE_SUSPENDED, due=0)
-        self._log(card, *intervals)
-
     def _capture(self):
         return capture_forecast_snapshot(self.col, now=NOW)
 
@@ -78,215 +94,325 @@ class ForecastTest(unittest.TestCase):
             for day in result.by_deck[deck]
         ]
 
-    def test_pooled_stock_keeps_deck_and_due_order(self):
+    def test_first_answers_preserve_queue_and_due_time_with_hard_horizon(self):
+        overdue = self._card(self.first, queue=QUEUE_TYPE_REV, due=self.today - 2, memory=(4, 5), last=NOW - DAY)
+        timed = self._card(self.first, queue=QUEUE_TYPE_LRN, due=NOW + 123, remaining=1, memory=(2, 3), last=NOW - DAY)
+        before = self._card(self.first, queue=QUEUE_TYPE_LRN, due=self.rollover - 1, remaining=1, memory=(2, 3), last=NOW)
+        exact = self._card(self.first, queue=QUEUE_TYPE_LRN, due=self.rollover, remaining=1, memory=(2, 3), last=NOW)
+        interday = self._card(
+            self.child, queue=QUEUE_TYPE_DAY_LEARN_RELEARN, due=self.today + 1,
+            kind=CARD_TYPE_RELEARNING, remaining=1, memory=(2, 3), last=NOW,
+        )
+        review = self._card(self.first, queue=QUEUE_TYPE_REV, due=self.today + 2, memory=(4, 5), last=NOW)
+        outside = self._card(self.first, queue=QUEUE_TYPE_REV, due=self.today + 3, memory=(4, 5), last=NOW)
+        snapshot = self._capture()
+        self.assertEqual(
+            {card.card_id: card.queue for card in snapshot.decks[self.first].scheduled_cards},
+            {overdue: QUEUE_TYPE_REV, timed: QUEUE_TYPE_LRN, before: QUEUE_TYPE_LRN,
+             exact: QUEUE_TYPE_LRN, review: QUEUE_TYPE_REV, outside: QUEUE_TYPE_REV},
+        )
+        seen = []
+
+        def past_horizon(_scheduler, card, _clock, at, _rating):
+            seen.append((card.card_id, card.state, at))
+            return card, snapshot.clock.start_at(3)
+
+        with patch("anki_deck_preset_manager.forecast.next_review", side_effect=past_horizon):
+            result = simulate_forecast(snapshot, 3, {})
+
+        self.assertEqual(seen[:3], [
+            (overdue, State.Review, NOW), (timed, State.Learning, NOW + 123),
+            (before, State.Learning, self.rollover - 1),
+        ])
+        self.assertCountEqual(seen[3:5], [
+            (exact, State.Learning, self.rollover), (interday, State.Relearning, self.rollover),
+        ])
+        self.assertEqual(seen[5:], [(review, State.Review, self.rollover + DAY)])
+        self.assertEqual(self._counts(result, self.first), [(3, 0, 0, 3), (1, 0, 0, 1), (1, 0, 0, 1)])
+        self.assertFalse(result.gaps)
+
+    def test_stored_and_replayed_native_memory_match_without_reading_pre_reset_or_future_grades(self):
+        last = NOW - DAY
+        # The first two Good answers from the pinned native comparison fixture.
+        stored = self._card(self.first, queue=QUEUE_TYPE_REV, due=self.today, memory=(2.3065, 2.111), last=last)
+        replayed = self._card(self.first, queue=QUEUE_TYPE_REV, due=self.today)
+        invalid = self._card(self.first, queue=QUEUE_TYPE_REV, due=self.today, memory=(0, 3), last=last)
+        for offset, card in enumerate((stored, replayed, invalid)):
+            # SQLite revlog IDs are global. Use distinct milliseconds within each second.
+            for at, ease, kind, factor in (
+                (last - 602, 1, 0, 2500), (last - 601, 0, 4, 0),
+                (last - 600, 3, 0, 0), (last, 3, 0, 200),
+                (last + 60, 1, 3, 0), (last + 61, 0, 5, 2500),
+                (NOW + 1, 1, 2, 200),
+            ):
+                self.col.db.execute(
+                    "INSERT INTO revlog VALUES (?, ?, -1, ?, 2, 0, ?, 1000, ?)",
+                    at * 1000 + offset, card, ease, factor, kind,
+                )
+
+        before = self._collection_state()
+        snapshot = self._capture()
+        self.assertEqual(self._collection_state(), before)
+        self.col.close()
+        self.addCleanup(self.col.reopen)
+        cards = {card.card_id: card for card in snapshot.decks[self.first].scheduled_cards}
+        traces = []
+        for card in (stored, replayed, invalid):
+            memory = cards[card].memory
+            self.assertAlmostEqual(memory.stability, 2.3065, delta=.002)
+            self.assertAlmostEqual(memory.difficulty, 2.111, delta=.002)
+            self.assertEqual(memory.last_review_at, last)
+            scheduler = snapshot.decks[self.first].settings.scheduler()
+            model = cards[card].model_card(NOW)
+            at = NOW
+            trace = []
+            for rating in (Rating.Again, Rating.Again, Rating.Good, Rating.Good):
+                model, at = next_review(scheduler, model, snapshot.clock, at, rating)
+                trace.append((model.state, model.stability, model.difficulty, at))
+            traces.append(trace)
+        self.assertEqual(traces[0][0][0], State.Relearning)
+        self.assertEqual(traces[0][1][0], State.Relearning)
+        self.assertEqual(traces[0][2][0], State.Review)
+        for other in traces[1:]:
+            for baseline, recovered in zip(traces[0], other, strict=True):
+                self.assertEqual((baseline[0], baseline[3]), (recovered[0], recovered[3]))
+                self.assertAlmostEqual(baseline[1], recovered[1], delta=.002)
+                self.assertAlmostEqual(baseline[2], recovered[2], delta=.002)
+
+    def test_rollover_reference_preserves_real_timestamp_and_uses_cutoff_elapsed_days(self):
+        clock = self._capture().clock
+        engine = self._capture().decks[self.first].settings.scheduler()
+        about_to_roll = self.rollover - 60
+        starter = Card(
+            card_id=1, step=1, due=utc(about_to_roll), last_review=utc(self.rollover - 900),
+            stability=2.3065, difficulty=2.118,
+        )
+        again, due = next_review(engine, starter, clock, about_to_roll, Rating.Again)
+        self.assertEqual(due, self.rollover)
+        self.assertEqual(again.last_review, utc(about_to_roll))
+        self.assertEqual(starter.last_review, utc(self.rollover - 900))
+        self.assertAlmostEqual(again.stability, .77510, delta=.002)
+        good, due = next_review(engine, again, clock, self.rollover, Rating.Good)
+        self.assertEqual(good.state, State.Learning)
+        self.assertEqual(due, self.rollover + 600)
+        self.assertAlmostEqual(good.stability, 2.64980, delta=.002)
+        self.assertAlmostEqual(good.difficulty, 7.382, delta=.002)
+        self.assertEqual(elapsed_days_at(self.rollover, self.rollover - DAY), 1)
+        self.assertEqual(elapsed_days_at(self.rollover, self.rollover - DAY + 1), 0)
+        # One second before rollover keeps the exact same learning step intraday.
+        _, due = next_review(engine, starter, clock, about_to_roll - 1, Rating.Again)
+        self.assertEqual(due, self.rollover - 1)
+
+    def test_invalid_fsrs_output_counts_current_event_and_stops_one_card(self):
+        self._card(self.first)
+        self._card(self.second)
+        original = Scheduler.review_card
+
+        snapshot = self._capture()
+        bad = snapshot.decks[self.first].unseen_card_ids[0]
+        for stability, valid_delay in ((float("nan"), True), (1, False)):
+            def invalid(scheduler, card, rating, *, review_datetime):
+                updated, log = original(scheduler, card, rating, review_datetime=review_datetime)
+                if card.card_id == bad:
+                    updated.stability = stability
+                    if not valid_delay:
+                        updated.due = review_datetime
+                return updated, log
+
+            with self.subTest(stability=stability, valid_delay=valid_delay), patch.object(
+                Scheduler, "review_card", new=invalid,
+            ):
+                result = simulate_forecast(snapshot, 3, {self.first: 1, self.second: 1}, seed=1)
+                self.assertEqual(self._counts(result, self.first), [(0, 1, 0, 1), (0, 0, 0, 0), (0, 0, 0, 0)])
+                self.assertGreater(sum(day.answers for day in result.by_deck[self.second]), 1)
+                self.assertEqual([(gap.deck_id, gap.card_id) for gap in result.gaps], [(self.first, bad)])
+
+    def test_effective_retention_sets_good_threshold_and_review_interval(self):
+        self._card(self.first)
+        self._card(self.second)
+        deck = self.col._backend.get_deck(self.second)
+        deck.normal.desired_retention = .8
+        self.col._backend.update_deck(deck)
+        snapshot = self._capture()
+
+        high = simulate_forecast(snapshot, 1, {self.first: 1}, seed=1)
+        low = simulate_forecast(snapshot, 1, {self.second: 1}, seed=1)
+        # Introduction draws for this seed begin .844, .758, .421. At .80
+        # the first answer is Again, then two Goods graduate the same card.
+        self.assertEqual(self._counts(high, self.first), [(0, 1, 0, 2)])
+        self.assertEqual(self._counts(low, self.second), [(0, 1, 0, 3)])
+
+        native = Card(
+            card_id=1, state=State.Review, due=utc(NOW), stability=5, difficulty=4,
+            last_review=utc(NOW - 5 * DAY),
+        )
+        high_engine = snapshot.decks[self.first].settings.scheduler()
+        low_engine = snapshot.decks[self.second].settings.scheduler()
+        _, high_due = next_review(high_engine, native, snapshot.clock, NOW, Rating.Good)
+        _, low_due = next_review(low_engine, native, snapshot.clock, NOW, Rating.Good)
+        self.assertGreater(low_due, high_due)
+
+    def test_rate_pool_keeps_owning_weights_and_does_not_change_seeded_baseline(self):
+        for preset_id, initial_good in ((self.shared, 2.3065), (self.other, 7)):
+            config = self.col.decks.get_config(preset_id)
+            weights = list(Scheduler().parameters)
+            weights[2] = initial_good
+            config["fsrsParams6"] = weights
+            config["new"]["delays"] = []
+            self.col.decks.update_config(config)
+
         later = self._card(self.first, queue=QUEUE_TYPE_NEW, due=20)
         earlier = self._card(self.first, queue=QUEUE_TYPE_NEW, due=10)
-        child = self._card(self.child)
-        self.assertLess(later, earlier)
-
-        result = simulate_forecast(self._capture(), 3, {self.first: 1}, pooled_decks=(self.first, self.child))
-        self.assertEqual(
-            [(gap.day, gap.deck_id, gap.card_id) for gap in result.gaps],
-            [(0, self.first, earlier), (1, self.first, later), (2, self.child, child)],
-        )
-
-    def test_introduction_follows_monday_tuesday_friday_and_stops_at_horizon(self):
-        self._training(self.second, 1, 3, 90)
-        self._card(self.first)
+        descendant = self._card(self.child)
+        self._card(self.second)
+        self._card(self.second, queue=QUEUE_TYPE_REV, due=self.today, memory=(3, 3), last=NOW - DAY)
         snapshot = self._capture()
+        self.assertEqual(snapshot.decks[self.first].unseen_card_ids, (earlier, later))
+        self.assertEqual(snapshot.decks[self.child].unseen_card_ids, (descendant,))
 
-        forecast = simulate_forecast(snapshot, 5, {self.first: 1})
-        short = simulate_forecast(snapshot, 4, {self.first: 1})
-
-        self.assertEqual(self._counts(forecast, self.first), [
-            (0, 1, 0, 1), (0, 0, 1, 1), (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 1, 1),
-        ])
-        self.assertEqual(short.by_deck[self.first], forecast.by_deck[self.first][:4])
-        self.assertEqual(forecast.gaps, ())
-        self.assertEqual(self._counts(forecast, self.second), [(0, 0, 0, 0)] * 5)
-
-    def test_same_day_repeats_and_exact_rollover_from_intraday_due_times(self):
-        self._training(self.first, -10, 18, 18)
-        self._training(self.child, -10, 18)
-        before = self._card(self.first, queue=QUEUE_TYPE_LRN, due=self.rollover - 11)
-        at = self._card(self.child, queue=QUEUE_TYPE_LRN, due=self.rollover - 10)
-        self._log(before, 6, ease=0, kind=4)
-        self._log(at, 6, kind=3, factor=0)
-        self._card(self.first)
-
-        forecast = simulate_forecast(self._capture(), 2, {self.first: 1})
-
-        self.assertEqual(self._counts(forecast, self.first), [(1, 1, 0, 4), (0, 0, 0, 0)])
-        self.assertEqual(self._counts(forecast, self.child), [(1, 0, 0, 1), (1, 0, 0, 1)])
-        self.assertEqual(forecast.by_deck[self.first][0].introductions.answers, 2)
-        self.assertEqual(forecast.gaps, ())
-
-    def test_stock_is_bounded_by_rate_and_direct_deck_assignment(self):
-        self._training(self.first, 1, 90)
-        self._training(self.child, 2, 90)
-        self._card(self.first)
-        self._card(self.first)
-        for _ in range(3):
-            self._card(self.second)
-        self._card(self.child)
-        reset = self._card(self.first)
-        self._log(reset, 1)
-        self._card(self.first, queue=QUEUE_TYPE_SIBLING_BURIED, due=0)
-
-        snapshot = self._capture()
-        forecast = simulate_forecast(snapshot, 4, {self.first: 5, self.second: 1, self.child: 0})
-
-        self.assertEqual(self._counts(forecast, self.first), [
-            (0, 2, 0, 2), (0, 0, 2, 2), (0, 0, 0, 0), (0, 0, 0, 0),
-        ])
-        self.assertEqual(self._counts(forecast, self.second), [
-            (0, 1, 0, 1), (0, 1, 1, 2), (0, 1, 1, 2), (0, 0, 1, 1),
-        ])
-        self.assertEqual(self._counts(forecast, self.child), [(0, 0, 0, 0)] * 4)
-        self.assertEqual(snapshot.distributions[self.shared][1].sample_size, 2)
-
-    def test_existing_workload_retains_seeded_draws_across_intro_selection(self):
-        self._training(self.first, 1, 0, 1, 90)
-        self._training(self.second, 3, 0, 3, 90)
-        for index in range(12):
-            card = self._card(self.second, queue=QUEUE_TYPE_REV, due=self.today)
-            self._log(card, 1 if index % 2 else 3)
-            self._card(self.first)
-        snapshot = self._capture()
-
-        baseline = simulate_forecast(snapshot, 5, {}, seed=37)
-        forecast = simulate_forecast(snapshot, 5, {self.first: 3, self.second: 1}, seed=37)
-
-        self.assertEqual(forecast, simulate_forecast(
-            snapshot, 5, {self.second: 1, self.first: 3}, seed=37,
-        ))
+        baseline = simulate_forecast(snapshot, 12, {}, seed=1)
+        forecast = simulate_forecast(snapshot, 12, {self.first: 3}, seed=1, pooled_decks=(self.first, self.child))
+        short = simulate_forecast(snapshot, 7, {self.first: 3}, seed=1, pooled_decks=(self.first, self.child))
+        self.assertEqual(forecast, simulate_forecast(snapshot, 12, {self.first: 3}, seed=1, pooled_decks=(self.first, self.child)))
         for deck_id, days in baseline.by_deck.items():
-            self.assertEqual([day.existing for day in days], [
-                day.existing for day in forecast.by_deck[deck_id]
-            ])
-            self.assertTrue(all(day.answers == day.existing.answers for day in days))
-        self.assertGreater(baseline.by_deck[self.second][1].existing.cards, 0)
-        self.assertGreater(baseline.by_deck[self.second][3].existing.cards, 0)
+            self.assertEqual([day.existing for day in days], [day.existing for day in forecast.by_deck[deck_id]])
+            self.assertEqual(short.by_deck[deck_id], forecast.by_deck[deck_id][:7])
+        self.assertEqual(forecast.by_deck[self.first][0].introductions.cards, 2)
+        self.assertEqual(forecast.by_deck[self.first][2].follow_ups.cards, 2)
+        self.assertEqual(forecast.by_deck[self.child][0].introductions.cards, 1)
+        self.assertEqual(forecast.by_deck[self.child][7].follow_ups.cards, 1)
+        self.assertEqual(sum(day.introductions.cards for day in forecast.by_deck[self.second]), 0)
+        self.assertEqual(sum(day.introductions.cards for day in forecast.by_deck[self.first]), 2)
 
-    def test_native_review_and_interday_use_day_numbers_and_actual_answer_counts(self):
-        self._training(self.first, 99, 3, 99, 90)
-        self._training(self.child, 99, 1, 90)
-        overdue = self._card(self.first, queue=QUEUE_TYPE_REV, due=self.today - 1)
-        interday = self._card(self.child, queue=QUEUE_TYPE_DAY_LEARN_RELEARN, due=self.today + 1)
-        outside = self._card(self.child, queue=QUEUE_TYPE_REV, due=self.today + 5)
-        self._log(overdue, 99)
-        self._log(interday, 99)
-        self._log(outside, 99)
-        self._log(overdue, 700, ease=0, kind=5)
-
-        forecast = simulate_forecast(self._capture(), 5, {})
-
-        self.assertEqual([day.existing.cards for day in forecast.by_deck[self.first]], [1, 0, 0, 1, 0])
-        self.assertEqual([day.existing.cards for day in forecast.by_deck[self.child]], [0, 1, 1, 0, 0])
-        self.assertEqual(forecast.gaps, ())
-
-    def test_exact_usable_bucket_takes_precedence_over_neighbors(self):
-        self._training(self.first, 1, 0, 3)
-        self._training(self.second, 1, 2, 3)
-        card = self._card(self.first, queue=QUEUE_TYPE_REV, due=self.today)
-        self._log(card, 1)
-
-        snapshot = self._capture()
-        forecast = simulate_forecast(snapshot, 4, {}, seed=1)
-
-        self.assertEqual(
-            [day.existing.cards for day in forecast.by_deck[self.first]],
-            [1, 0, 1, 0],
-        )
-        self.assertEqual(
-            [(entry.amount, entry.frequency) for entry in snapshot.distributions[self.shared][2].intervals],
-            [(0, 1), (2, 1)],
-        )
-        self.assertEqual(forecast.gaps, ())
-
-    def test_nearest_usable_count_selects_delay_without_changing_answer_ordinal(self):
-        cases = (
-            ("Closer lower", (2, 0, 0, 11), 2, [0, 2]),
-            ("Closer upper", (12, 0, 0, 3, 17), 3, [0, 3, 6]),
-            ("Only upper", (0, 3, 17), 1, [0, 3, 6]),
-            ("Tie picks lower", (2, 0, 11), 2, [0, 2]),
-        )
-        for name, intervals, first_answer, expected_days in cases:
-            with self.subTest(name=name):
-                preset = self.col.decks.add_config_returning_id(name)
-                deck = add_deck(self.col, name, preset)
-                self._training(deck, *intervals)
-                card = self._card(deck, queue=QUEUE_TYPE_REV, due=self.today)
-                self._log(card, *intervals[:first_answer - 1])
-
-                forecast = simulate_forecast(self._capture(), 8, {})
-
-                self.assertEqual(
-                    [index for index, day in enumerate(forecast.by_deck[deck]) if day.existing.cards],
-                    expected_days,
-                )
-                self.assertEqual(forecast.gaps, ())
-
-    def test_tail_fallback_repeats_inside_horizon_without_recording_gaps(self):
-        self._training(self.second, 2)
-        self._card(self.first)
-
-        forecast = simulate_forecast(self._capture(), 5, {self.first: 1})
-
-        self.assertEqual(self._counts(forecast, self.first), [
-            (0, 1, 0, 1), (0, 0, 0, 0), (0, 0, 1, 1), (0, 0, 0, 0), (0, 0, 1, 1),
-        ])
-        self.assertEqual(forecast.gaps, ())
-
-    def test_preset_without_usable_history_counts_only_current_answer(self):
-        self._training(self.second, 1)
-        self._training(self.child, 0)
-        self._card(self.first)
-        zero_only = self._card(self.child)
-        no_history_intro = self._card(1)
-        no_history_review = self._card(1, queue=QUEUE_TYPE_REV, due=self.today)
-
-        forecast = simulate_forecast(self._capture(), 3, {self.first: 1, self.child: 1, 1: 1})
-
-        self.assertEqual(self._counts(forecast, self.first), [
-            (0, 1, 0, 1), (0, 0, 1, 1), (0, 0, 1, 1),
-        ])
-        self.assertEqual(self._counts(forecast, self.child), [(0, 1, 0, 1), (0, 0, 0, 0), (0, 0, 0, 0)])
-        self.assertEqual(self._counts(forecast, 1), [(1, 1, 0, 2), (0, 0, 0, 0), (0, 0, 0, 0)])
-        self.assertEqual({
-            (gap.card_id, gap.deck_id, gap.preset_id, gap.day, gap.answer_count)
-            for gap in forecast.gaps
-        }, {
-            (zero_only, self.child, self.other, 0, 1),
-            (no_history_intro, 1, 1, 0, 1),
-            (no_history_review, 1, 1, 0, 1),
-        })
-
-    def test_capture_freezes_training_and_card_state_without_writes(self):
+    def test_unseen_stock_excludes_filtered_suspended_buried_and_reset_cards(self):
         borrowed = self._card(self.second, queue=QUEUE_TYPE_REV, due=self.today)
-        unseen = self._card(self.first)
-        self._log(borrowed, 1)
+        self._log(borrowed, 1, kind=0)
         filtered = self.col.decks.new_deck_legacy(filtered=True)
         filtered["name"] = "Temporary study"
         filtered["terms"][0][0] = "deck:Spanish"
         filtered_id = self.col.decks.add_deck_legacy(filtered).id
         self.col.sched.rebuild_filtered_deck(filtered_id)
         self.assertEqual(self.col.get_card(borrowed).odid, self.second)
-        self.assertEqual(self.col.get_card(unseen).odid, 0)
+        self._card(self.first, queue=QUEUE_TYPE_SUSPENDED, due=0)
+        self._card(self.first, queue=QUEUE_TYPE_SIBLING_BURIED, due=0)
+        reset = self._card(self.first)
+        self._log(reset, 1)
+        self._log(reset, 0, ease=0, kind=4, factor=0)
+        unseen = self._card(self.first)
+        self._log(unseen, -60, kind=3, factor=0)
+        self._log(unseen, 10, kind=4, ease=0)
         before = self._collection_state()
 
         snapshot = self._capture()
+
         self.assertEqual(self._collection_state(), before)
-        self.assertEqual(snapshot.distributions[self.shared][1].intervals[0].probability, Fraction(1))
         self.assertNotIn(filtered_id, snapshot.decks)
         self.assertEqual(snapshot.decks[self.second].scheduled_cards, ())
-        with self.assertRaises(TypeError):
-            snapshot.distributions[self.shared][2] = snapshot.distributions[self.shared][1]
-        self._log(unseen, 90)
-        self.col.close()
+        self.assertEqual(snapshot.decks[self.first].unseen_card_ids, (unseen,))
+        self.assertEqual(snapshot.decks[self.first].scheduled_cards, ())
 
-        forecast = simulate_forecast(snapshot, 2, {self.first: 1})
-        self.assertEqual(self._counts(forecast, self.first), [(0, 1, 0, 1), (0, 0, 1, 1)])
+    def test_older_saved_weights_are_converted_and_latest_preset_model_takes_precedence(self):
+        config = self.col.decks.get_config(self.shared)
+        parts = Scheduler().parameters
+        config["fsrsWeights"] = list(parts[:17])
+        self.col.decks.update_config(config)
+        converted = self._capture().decks[self.first].settings.parameters
+        self.assertAlmostEqual(converted[4], parts[4] + 2 * parts[5], places=5)
+        self.assertEqual(converted[17:], (0, 0, 0, .5))
+        config["fsrsParams5"] = list(parts[:19])
+        self.col.decks.update_config(config)
+        converted = self._capture().decks[self.first].settings.parameters
+        self.assertAlmostEqual(converted[4], parts[4], places=5)
+        self.assertEqual(converted[19:], (0, .5))
+        config["fsrsParams6"] = list(parts)
+        self.col.decks.update_config(config)
+        converted = self._capture().decks[self.first].settings.parameters
+        self.assertAlmostEqual(converted[20], parts[20], places=5)
+
+    @unittest.skipUnless(hasattr(time, "tzset"), "requires a controllable local time zone")
+    def test_dst_by_civil_study_day_and_native_answer_cutoff(self):
+        self.addCleanup(time.tzset)
+        with patch.dict(os.environ, {"TZ": "America/Los_Angeles"}):
+            time.tzset()
+
+            def stamp(month, day, hour, minute=0):
+                return int(datetime(2026, month, day, hour, minute).timestamp())
+
+            capture = stamp(10, 30, 10)
+            timed = self._card(
+                self.first, queue=QUEUE_TYPE_LRN, due=stamp(11, 1, 3, 30),
+                remaining=1, memory=(2, 3), last=stamp(10, 31, 4),
+            )
+            fall = capture_forecast_snapshot(self.col, now=capture)
+            self.assertEqual(fall.clock.start_at(1), stamp(10, 31, 4))
+            self.assertEqual(fall.clock.start_at(2), stamp(11, 1, 4))
+            self.assertEqual(fall.clock.day_index(stamp(11, 1, 3, 30)), 1)
+            self.assertEqual(fall.clock.day_index(stamp(11, 1, 4)), 2)
+            self.assertEqual(fall.clock.answer_cutoff(stamp(10, 31, 4)), stamp(11, 1, 3))
+            self.assertEqual(fall.clock.answer_cutoff(stamp(11, 1, 3, 30)), stamp(11, 1, 4))
+            result = simulate_forecast(fall, 2, {}, seed=1)
+            self.assertGreater(result.by_deck[self.first][1].existing.cards, 0)
+            self.assertEqual(fall.decks[self.first].scheduled_cards[0].card_id, timed)
+
+            # Native promotes a learning step reaching its fixed-offset cutoff;
+            # its new day-number due becomes available at the civil rollover.
+            at = stamp(10, 31, 10)
+            engine = Scheduler(learning_steps=(timedelta(hours=18),), enable_fuzzing=False)
+            _, due = next_review(engine, Card(card_id=1, due=utc(at)), fall.clock, at, Rating.Again)
+            self.assertEqual(due, stamp(11, 1, 4))
+
+            at = stamp(3, 7, 10)
+            spring = capture_forecast_snapshot(self.col, now=at)
+            self.assertEqual(spring.clock.next_rollover, stamp(3, 8, 5))
+            self.assertEqual(spring.clock.start_at(1), stamp(3, 8, 4))
+            self.assertEqual(spring.clock.day_index(stamp(3, 8, 3, 59)), 0)
+            self.assertEqual(spring.clock.day_index(stamp(3, 8, 4)), 1)
+            self.assertEqual(spring.clock.answer_cutoff(at), stamp(3, 8, 5))
+            engine = Scheduler(learning_steps=(timedelta(hours=17, minutes=30),), enable_fuzzing=False)
+            _, due = next_review(engine, Card(card_id=1, due=utc(at)), spring.clock, at, Rating.Again)
+            self.assertEqual(due, stamp(3, 8, 4, 30))
+
+            self.col.server = True
+            self.col.set_config("localOffset", 480)
+            server = capture_forecast_snapshot(self.col, now=at)
+            self.assertEqual(server.clock.start_at(1), stamp(3, 8, 5))
+            self.assertEqual(server.clock.answer_cutoff(at), stamp(3, 8, 5))
+
+    def test_history_cutoff_cannot_turn_late_learning_steps_into_initial_history(self):
+        config = self.col.decks.get_config(self.shared)
+        config["ignoreRevlogsBeforeDate"] = "2026-08-10"
+        self.col.decks.update_config(config)
+        cutoff = int(datetime(2026, 8, 10, tzinfo=timezone.utc).timestamp())
+        partial = self._card(self.first, queue=QUEUE_TYPE_REV, due=self.today)
+        complete = self._card(self.first, queue=QUEUE_TYPE_REV, due=self.today)
+        self._log(partial, -60, at=cutoff - 60, ease=1, kind=0)
+        self._log(partial, -600, at=cutoff + 1, kind=0)
+        self._log(partial, 2, at=cutoff + 601, kind=0)
+        self._log(complete, -600, at=cutoff, kind=0)
+        self._log(complete, 2, at=cutoff + 602, kind=0)
+
+        snapshot = self._capture()
+        cards = {card.card_id: card for card in snapshot.decks[self.first].scheduled_cards}
+        self.assertIsNone(cards[partial].memory)
+        self.assertAlmostEqual(cards[complete].memory.stability, 2.3065, delta=.002)
+        result = simulate_forecast(snapshot, 12, {}, seed=1)
+        self.assertEqual([gap.card_id for gap in result.gaps], [partial])
+
+    def test_learning_with_no_remaining_steps_graduates_on_good_and_restarts_on_again(self):
+        zero = self._card(self.first, queue=QUEUE_TYPE_LRN, due=NOW, remaining=0, memory=(2, 3), last=NOW)
+        legacy_zero = self._card(
+            self.first, queue=QUEUE_TYPE_LRN, due=NOW, remaining=1000, memory=(2, 3), last=NOW,
+        )
+        snapshot = self._capture()
+        engine = snapshot.decks[self.first].settings.scheduler()
+        for scheduled in snapshot.decks[self.first].scheduled_cards:
+            with self.subTest(card=scheduled.card_id):
+                self.assertIn(scheduled.card_id, (zero, legacy_zero))
+                model = scheduled.model_card(NOW)
+                good, _ = next_review(engine, model, snapshot.clock, NOW, Rating.Good)
+                again, due = next_review(engine, model, snapshot.clock, NOW, Rating.Again)
+                self.assertEqual(good.state, State.Review)
+                self.assertEqual((again.state, again.step, due), (State.Learning, 0, NOW + 60))
 
     def test_default_clock_matches_anki_without_initializing_missing_rollover(self):
         self.col.remove_config("rollover")
@@ -315,11 +441,10 @@ class ForecastTest(unittest.TestCase):
                 self.assertEqual(snapshot.clock.next_rollover, self.col.sched.day_cutoff)
 
     def test_backtest_scores_held_out_answers_after_reopening_cutoff(self):
-        self._training(self.second, 1, 1, 90)
         existing = self._card(self.first, queue=QUEUE_TYPE_REV, due=self.today)
         unseen = self._card(self.first)
         preview = self._card(self.first, queue=QUEUE_TYPE_SUSPENDED, due=0)
-        self._log(existing, 1)
+        self._log(existing, 1, kind=0)
         cutoff_decks = dict(self.col.db.all("SELECT id, did FROM cards"))
 
         # Persist the cutoff independently before generating any held-out answers.
@@ -360,7 +485,7 @@ class ForecastTest(unittest.TestCase):
             for day in result.by_deck[self.first]
         ]
         self.assertEqual(first_actual, [2, 1, 1, 0])
-        self.assertEqual(first_projected, [2, 2, 1, 0])
+        self.assertEqual(first_projected, [2, 0, 1, 0])
         errors = [abs(projected - actual) for projected, actual in zip(
             first_projected, first_actual, strict=True,
         )]
@@ -375,6 +500,32 @@ class ForecastTest(unittest.TestCase):
         for rates in ({self.first: -1}, {self.first: 1.5}, {999: 1}):
             with self.subTest(rates=rates), self.assertRaisesRegex(ValueError, "rate|deck"):
                 simulate_forecast(snapshot, 1, rates)
+
+    def test_unseen_cohort_uses_fsrs_without_prior_preset_history(self):
+        self._card(self.first)
+        snapshot = self._capture()
+        forecast = simulate_forecast(snapshot, 3, {self.first: 1}, seed=1)
+        self.assertEqual(self._counts(forecast, self.first), [
+            (0, 1, 0, 2), (0, 0, 0, 0), (0, 0, 1, 1),
+        ])
+        self.assertFalse(forecast.gaps)
+
+    def test_snapshot_recovers_complete_history_but_omits_unrecoverable_returns(self):
+        recoverable = self._card(self.first, queue=QUEUE_TYPE_REV, due=self.today)
+        self._log(recoverable, -600, at=NOW - DAY - 600, kind=0)
+        self._log(recoverable, 2, at=NOW - DAY, kind=0)
+        unrecoverable = self._card(self.second, queue=QUEUE_TYPE_REV, due=self.today)
+        self._log(unrecoverable, 2, kind=1)
+        snapshot = self._capture()
+        forecast = simulate_forecast(snapshot, 12, {}, seed=1)
+        self.assertGreater(sum(day.existing.cards for day in forecast.by_deck[self.first]), 1)
+        self.assertEqual(sum(day.existing.answers for day in forecast.by_deck[self.second]), 1)
+        self.assertEqual([(gap.card_id, gap.deck_id) for gap in forecast.gaps], [(unrecoverable, self.second)])
+
+    def test_fsrs_disabled_is_unavailable(self):
+        self.col.set_config("fsrs", False)
+        with self.assertRaisesRegex(ValueError, "Enable FSRS"):
+            simulate_forecast(self._capture(), 3, {})
 
     def _collection_state(self):
         return (
