@@ -146,9 +146,29 @@ where it comes from.
 
 See **Maximum reviews/day** in Anki's Deck Options.
 
+## Edit a deck’s new-card limit
+
+On the `v0.2.0` development branch, double-click **New cards per day** for
+an assigned deck in either layout, or select the deck and press **F2**.
+Enter a whole number from 0 to 9,999 for **This deck**, or leave the field
+blank to inherit the preset. Click **Save** or press **Enter**. Use
+**Cancel** or **Esc** to dismiss the editor. An active **Today only** limit
+takes precedence until the next study day. Anki’s **Undo** restores the
+previous deck override. [Install the development version](#install-locally)
+
+## Set new cards to zero for the profile
+
+Choose **Tools → Set New Cards to Zero…** and review the current and proposed
+rates for every shared preset, including Default and unused presets. The
+preview also lists each ordinary deck’s saved **This deck** override and
+active **Today only** override. Confirm to set those shared rates to zero and
+clear the listed overrides. Every ordinary deck then uses a preset with a
+zero new-card rate. If the preview changes, review the updated values and
+confirm again. One native **Undo** restores the previous rates and overrides.
+
 ## Edit in Anki Deck Options
 
-Double-click an assigned deck, or select it and click **Open Deck Options**.
+Double-click an assigned deck’s name, or select it and click **Open Deck Options**.
 Changing a shared preset setting affects all decks using it. Choosing a
 different preset for the selected deck moves that deck to the chosen preset.
 A deck-specific limit applies to that deck.
@@ -197,13 +217,15 @@ apply. Check **Include other decks at saved rates** to introduce cards
 from the other top-level decks and their subdecks at their saved rates.
 With **None** selected, the checkbox includes every ordinary top-level
 deck at its saved rates. The chart still projects scheduled study across
-all ordinary decks when the box is off. The box starts unchecked and the
-rate starts at zero each time the chart opens. A valid typed rate applies
+all ordinary decks when the box is off. After an inline edit or a confirmed
+zero-rate action, the manager refreshes the chart at saved rates with the
+current horizon. Opening the chart later in the same manager session also
+starts in saved-rates view. The what-if rate starts at zero when the chart
+opens. A valid typed rate applies
 one second after the last edit, or immediately when you press Enter. During
 a rate-only update, the previous complete chart stays visible with a loading
-message until the new chart is ready. Use Anki's Deck Options to change saved
-new-card rates. The forecast refreshes when Anki reports those changes and
-when the study day rolls over.
+message until the new chart is ready. The forecast also refreshes when Anki
+reports edits from Deck Options and when the study day rolls over.
 
 ### How the forecast works
 

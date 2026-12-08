@@ -19,6 +19,7 @@ from aqt.qt import (
     QDialogButtonBox,
     QHBoxLayout,
     QHeaderView,
+    QKeySequence,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -26,6 +27,7 @@ from aqt.qt import (
     QMenuBar,
     QPalette,
     QPushButton,
+    QShortcut,
     QSignalBlocker,
     QSplitter,
     QStackedWidget,
@@ -43,6 +45,15 @@ from aqt.qt import (
 
 from .forecast_dialog import TITLE as FORECAST_TITLE, ForecastDialog
 from .inventory import AssignedDeck, Inventory, Limit, Preset, read_inventory
+from .new_card_rates import (
+    StaleDeckRate,
+    StaleZeroPreview,
+    ZeroPreview,
+    edit_deck_rate,
+    read_zero_preview,
+    zero_new_card_rates,
+)
+from .rate_widgets import ZERO_TITLE, DeckRateEditor, ZeroRatePreview
 from .removal import (
     RemovalPreview,
     StaleRemoval,
@@ -65,6 +76,7 @@ RENAME_TITLE = "Rename Presets from Deck Names"
 NO_ELIGIBLE_RENAMES = "No presets are eligible to rename."
 DECK_LAYOUT = "deck_layout"
 DECK_ROLE = Qt.ItemDataRole.UserRole
+NEW_RATE_COLUMN = 1
 
 
 class _DeckTreeDelegate(QStyledItemDelegate):
@@ -367,6 +379,12 @@ class PresetDialog(QDialog):
         self._ascending = True
         self._native_options: DeckOptionsDialog | None = None
         self._forecast: ForecastDialog | None = None
+        self._forecast_saved_rates = False
+        self._rate_editor: DeckRateEditor | None = None
+        self._rate_item: QTableWidgetItem | QTreeWidgetItem | None = None
+        self._saving_rate = False
+        self._zero_preview: ZeroRatePreview | None = None
+        self._zeroing = False
         self._removal_preview: _RemovalPreview | None = None
         self._removing = False
         self._rename_preview: _RenamePreview | None = None
@@ -389,6 +407,8 @@ class PresetDialog(QDialog):
         self._remove_unused.setEnabled(False)
         self._rename_presets = tools.addAction(f"{RENAME_TITLE}…", self._preview_rename)
         self._rename_presets.setEnabled(False)
+        self._zero_rates = tools.addAction(f"{ZERO_TITLE}…", self._preview_zero_rates)
+        self._zero_rates.setEnabled(False)
         tools.addAction(f"{FORECAST_TITLE}…", self._open_forecast)
 
         self._search = QLineEdit()
@@ -431,12 +451,16 @@ class PresetDialog(QDialog):
             for column in (1, 2):
                 header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
             deck_view.setColumnHidden(2, True)
+            shortcut = QShortcut(QKeySequence(Qt.Key.Key_F2), deck_view)
+            shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
+            shortcut.activated.connect(self._edit_selected_deck_rate)
 
         self._deck_views = QStackedWidget()
         self._deck_views.addWidget(self._deck_table)
         self._deck_views.addWidget(self._deck_tree)
         self._deck_views.hide()
         self._deck_status = QLabel()
+        self._deck_status.setWordWrap(True)
         self._open_options = QPushButton("Open Deck Options")
         self._open_options.setEnabled(False)
         self._open_options.hide()
@@ -474,7 +498,9 @@ class PresetDialog(QDialog):
         if col is None or self._mw.col is not col:
             return
         if self._forecast is None:
-            self._forecast = ForecastDialog(self, self._mw, col)
+            self._forecast = ForecastDialog(
+                self, self._mw, col, saved_rates=self._forecast_saved_rates,
+            )
             self._forecast.finished.connect(self._forecast_closed)
         self._forecast.show()
         self._forecast.raise_()
@@ -486,6 +512,13 @@ class PresetDialog(QDialog):
     def refresh_forecast(self) -> None:
         if self._forecast is not None:
             self._forecast.refresh()
+
+    def _saved_rates_changed(self, feedback: str) -> None:
+        self._tool_feedback = feedback
+        self._forecast_saved_rates = True
+        if self._forecast is not None:
+            self._forecast.show_saved_rates()
+        self.request_refresh()
 
     def _open_settings(self) -> None:
         settings = QDialog(self)
@@ -530,6 +563,8 @@ class PresetDialog(QDialog):
         self._visible_decks = ()
         if self._forecast is not None:
             self._forecast.close()
+        if self._zero_preview is not None:
+            self._zero_preview.reject()
         if self._removal_preview is not None:
             self._removal_preview.reject()
         if self._rename_preview is not None:
@@ -662,11 +697,82 @@ class PresetDialog(QDialog):
         ready = (
             not self._loading and not self._removing and not self._renaming
             and self._removal_preview is None and self._rename_preview is None
+            and self._rate_editor is None and not self._saving_rate
+            and self._zero_preview is None and not self._zeroing
         )
+        self._zero_rates.setEnabled(ready and bool(self._presets) and self._native_options is None)
         self._remove_unused.setEnabled(ready and bool(self._unused_presets))
         self._rename_presets.setEnabled(ready and any(
             preset.decks and preset.id != DEFAULT_DECK_CONF_ID for preset in self._presets
         ))
+
+    def _preview_zero_rates(self) -> None:
+        col = self._col
+        if col is None or not self._zero_rates.isEnabled():
+            return
+        self._tool_feedback = ""
+        self._zeroing = True
+        self._update_tool_actions()
+        self._update_options_button()
+
+        def load(active_col: Collection | None) -> ZeroPreview | None:
+            if not self._closed and active_col is col and col.db is not None:
+                return read_zero_preview(col)
+            return None
+
+        def loaded(snapshot: ZeroPreview | None) -> None:
+            if self._col is not col or self._mw.col is not col:
+                return
+            self._zeroing = False
+            if snapshot is not None:
+                self._show_zero_preview(snapshot)
+
+        QueryOp(parent=self, op=load, success=loaded).failure(self._report_zero_error).run_in_background()
+
+    def _show_zero_preview(self, snapshot: ZeroPreview, *, stale: bool = False) -> None:
+        preview = ZeroRatePreview(self, snapshot, stale=stale)
+        self._zero_preview = preview
+        self._update_tool_actions()
+        preview.finished.connect(lambda result: self._finish_zero_preview(preview, result))
+        preview.open()
+
+    def _finish_zero_preview(self, preview: ZeroRatePreview, result: int) -> None:
+        self._zero_preview = None
+        col = self._col
+        if col is None or self._mw.col is not col:
+            return
+        snapshot = preview.snapshot
+        if result != QDialog.DialogCode.Accepted or not snapshot.has_changes:
+            self._update_tool_actions()
+            self._update_options_button()
+            return
+        self._zeroing = True
+        self._update_tool_actions()
+
+        def perform(active_col: Collection | None) -> OpChanges:
+            if self._closed or active_col is not col or col.db is None:
+                raise RuntimeError("The collection is unavailable.")
+            return zero_new_card_rates(col, snapshot)
+
+        def succeeded(_changes: OpChanges) -> None:
+            if self._col is col and self._mw.col is col:
+                self._zeroing = False
+                self._saved_rates_changed("Set new cards to zero for this profile.")
+
+        CollectionOp(parent=self, op=perform).success(succeeded).failure(
+            self._report_zero_error
+        ).run_in_background(initiator=self)
+
+    def _report_zero_error(self, error: Exception) -> None:
+        if self._col is None or self._mw.col is not self._col:
+            return
+        self._zeroing = False
+        if isinstance(error, StaleZeroPreview):
+            self._show_zero_preview(error.preview, stale=True)
+        else:
+            self._mw.update_undo_actions()
+            self._tool_feedback = f"Unable to set new cards to zero. {error}"
+        self.request_refresh()
 
     def _preview_rename(self) -> None:
         col = self._col
@@ -869,8 +975,14 @@ class PresetDialog(QDialog):
         selected = self._selected_deck()
         selected_id = selected.id if selected else None
         preset = self._selected_preset()
-        self._visible_decks = preset.decks if preset is not None else ()
+        decks = preset.decks if preset is not None else ()
         view = self._deck_tree if self._nested else self._deck_table
+        if self._rate_editor is not None:
+            if decks == self._visible_decks and view is self._deck_views.currentWidget():
+                return
+            self._stop_deck_rate_edit()
+            self._tool_feedback = "The deck list changed. Reopen the new-card limit to edit it."
+        self._visible_decks = decks
         self._deck_views.setCurrentWidget(view)
         self._deck_views.setVisible(bool(self._visible_decks))
         with QSignalBlocker(view):
@@ -879,7 +991,7 @@ class PresetDialog(QDialog):
             else:
                 self._show_flat_decks(selected_id)
         self._deck_status.setText(
-            "No decks use this preset." if preset is not None and not preset.decks else ""
+            "No decks use this preset." if preset is not None and not preset.decks else self._rate_hint()
         )
         self._update_options_button()
 
@@ -892,7 +1004,10 @@ class PresetDialog(QDialog):
             path.setToolTip(deck.path)
             table.setItem(row, 0, path)
             for column, limit in enumerate(_deck_limits(deck), start=1):
-                table.setItem(row, column, QTableWidgetItem(limit))
+                item = QTableWidgetItem(limit)
+                if column == NEW_RATE_COLUMN:
+                    item.setToolTip(f"{limit}\n{self._rate_hint()}")
+                table.setItem(row, column, item)
             if deck.id == selected_id:
                 selected_row = row
         table.resizeRowsToContents()
@@ -923,6 +1038,9 @@ class PresetDialog(QDialog):
                     else:
                         for column, limit in enumerate(_deck_limits(deck), start=1):
                             item.setText(column, limit)
+                        item.setToolTip(
+                            NEW_RATE_COLUMN, f"{item.text(NEW_RATE_COLUMN)}\n{self._rate_hint()}",
+                        )
                         item.setData(0, DECK_ROLE, deck)
                         if default is None:
                             default = item
@@ -937,6 +1055,7 @@ class PresetDialog(QDialog):
         self._open_options.setVisible(bool(self._visible_decks))
         self._open_options.setEnabled(
             not self._loading and self._native_options is None and self._selected_deck() is not None
+            and self._rate_editor is None and not self._saving_rate and not self._zeroing
         )
 
     def _open_clicked_deck_options(self, row: int, column: int) -> None:
@@ -945,14 +1064,123 @@ class PresetDialog(QDialog):
             and self._deck_table.item(row, column) is not None
             and not self._deck_table.isColumnHidden(column)
         ):
-            self._open_deck_options(self._visible_decks[row])
+            if column == NEW_RATE_COLUMN:
+                self._start_deck_rate_edit(
+                    self._deck_table.item(row, column), self._visible_decks[row],
+                )
+            else:
+                self._open_deck_options(self._visible_decks[row])
 
     def _open_clicked_tree_options(self, item: QTreeWidgetItem, column: int) -> None:
         if (
             self._deck_views.currentWidget() is self._deck_tree
             and not self._deck_tree.isColumnHidden(column)
         ):
-            self._open_deck_options(item.data(0, DECK_ROLE))
+            deck = item.data(0, DECK_ROLE)
+            if column == NEW_RATE_COLUMN:
+                self._start_deck_rate_edit(item, deck)
+            else:
+                self._open_deck_options(deck)
+
+    def _rate_hint(self) -> str:
+        return "Double-click a new-card limit or press F2 to edit." if self._visible_decks else ""
+
+    def _edit_selected_deck_rate(self) -> None:
+        view = self._deck_views.currentWidget()
+        item = (
+            self._deck_tree.currentItem() if view is self._deck_tree
+            else self._deck_table.item(self._deck_table.currentRow(), NEW_RATE_COLUMN)
+        )
+        if item is not None:
+            self._start_deck_rate_edit(item, self._selected_deck())
+
+    def _start_deck_rate_edit(
+        self, item: QTableWidgetItem | QTreeWidgetItem, deck: AssignedDeck | None,
+    ) -> None:
+        preset = self._selected_preset()
+        if (
+            preset is None or deck is None or self._loading or self._native_options is not None
+            or self._rate_editor is not None or self._saving_rate or self._zeroing
+        ):
+            return
+        editor = self._rate_editor = DeckRateEditor(deck.new.this_deck)
+        self._rate_item = item
+        if isinstance(item, QTableWidgetItem):
+            self._deck_table.setCellWidget(item.row(), NEW_RATE_COLUMN, editor)
+            self._deck_table.resizeRowToContents(item.row())
+            header = self._deck_table.horizontalHeader()
+        else:
+            self._deck_tree.setItemWidget(item, NEW_RATE_COLUMN, editor)
+            header = self._deck_tree.header()
+        width = max(header.sectionSize(NEW_RATE_COLUMN), editor.minimumSizeHint().width())
+        header.setSectionResizeMode(NEW_RATE_COLUMN, QHeaderView.ResizeMode.Interactive)
+        header.resizeSection(NEW_RATE_COLUMN, width)
+        today = "" if deck.new.today is None else f" The Today only limit of {deck.new.today} takes precedence."
+        hint = f"This deck · Leave blank to use the preset rate of {deck.new.preset}.{today}"
+        self._deck_status.setText(hint)
+        editor.validation_changed.connect(lambda message: self._deck_status.setText(message or hint))
+        editor.canceled.connect(self._stop_deck_rate_edit)
+        editor.submitted.connect(lambda rate: self._save_deck_rate(preset.id, deck, rate))
+        self._update_tool_actions()
+        self._update_options_button()
+        editor.field.setFocus()
+        editor.field.selectAll()
+
+    def _stop_deck_rate_edit(self) -> None:
+        item, editor = self._rate_item, self._rate_editor
+        if item is None or editor is None:
+            return
+        self._rate_editor = None
+        self._rate_item = None
+        editor.hide()
+        if isinstance(item, QTableWidgetItem):
+            self._deck_table.removeCellWidget(item.row(), NEW_RATE_COLUMN)
+            self._deck_table.resizeRowToContents(item.row())
+            view = self._deck_table
+            header = view.horizontalHeader()
+        else:
+            self._deck_tree.removeItemWidget(item, NEW_RATE_COLUMN)
+            view = self._deck_tree
+            header = view.header()
+        header.setSectionResizeMode(NEW_RATE_COLUMN, QHeaderView.ResizeMode.ResizeToContents)
+        view.setFocus()
+        self._deck_status.setText(self._rate_hint())
+        self._update_tool_actions()
+        self._update_options_button()
+
+    def _save_deck_rate(self, preset_id: DeckConfigId, deck: AssignedDeck, rate: int | None) -> None:
+        col = self._col
+        self._stop_deck_rate_edit()
+        if col is None or col is not self._mw.col or rate == deck.new.this_deck:
+            return
+        self._saving_rate = True
+        self._update_tool_actions()
+        self._update_options_button()
+
+        def perform(active_col: Collection | None) -> OpChanges:
+            if self._closed or active_col is not col or col.db is None:
+                raise RuntimeError("The collection is unavailable.")
+            return edit_deck_rate(col, preset_id, deck, rate)
+
+        def succeeded(_changes: OpChanges) -> None:
+            if self._col is col and self._mw.col is col:
+                self._saving_rate = False
+                self._saved_rates_changed("Saved the deck’s new-card limit.")
+
+        def failed(error: Exception) -> None:
+            if self._col is not col or self._mw.col is not col:
+                return
+            self._saving_rate = False
+            self._tool_feedback = (
+                "The new-card limit changed. Review it before editing again."
+                if isinstance(error, StaleDeckRate)
+                else f"Unable to save the new-card limit. {error}"
+            )
+            self.request_refresh()
+
+        CollectionOp(parent=self, op=perform).success(succeeded).failure(failed).run_in_background(
+            initiator=self,
+        )
 
     def _open_deck_options(self, assigned: AssignedDeck | None) -> None:
         col = self._col
@@ -962,6 +1190,9 @@ class PresetDialog(QDialog):
             or col is not self._mw.col
             or self._loading
             or self._native_options is not None
+            or self._rate_editor is not None
+            or self._saving_rate
+            or self._zeroing
         ):
             return
 
@@ -973,6 +1204,7 @@ class PresetDialog(QDialog):
         self._native_options = DeckOptionsDialog(self._mw, deck)
         self._native_options.finished.connect(self._native_options_closed)
         self._update_options_button()
+        self._update_tool_actions()
 
     def _native_options_closed(self) -> None:
         self._native_options = None

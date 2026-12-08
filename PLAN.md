@@ -150,51 +150,18 @@ The default Desktop acceptance run exercises the following behavior.
 The fast suite covers the simulator, scenario limits, and trend calculations
 on pinned Anki. [Developer verification](DEVELOPMENT.md#verify)
 
+The development branch also supports [editing deck new-card limits](README.md#edit-a-decks-new-card-limit)
+and [setting the profile’s new-card rates to zero](README.md#set-new-cards-to-zero-for-the-profile).
+Both changes refresh the separate forecast with actual saved rates. Pinned
+collection and Desktop checks cover the edit scope, override precedence,
+stale previews, failure recovery, Undo, and forecast updates.
+
 ### Planned follow-ups
 
 1. **Show the forecast beside the preset browser.** Add a split view with
    the preset browser and forecast chart side by side in the manager window.
 
-2. **Edit new cards per day by deck.** Let users edit individual deck rates
-   inline in the preset browser and see their effect on the forecast. Decide
-   later whether edits are what-if rates, saved per-deck overrides, or both,
-   and when edits take effect.
-
-3. **Set new cards to zero for all decks.** Add an occasional-use
-   **Tools → Set New Cards to Zero…** action in the preset manager.
-   Preview each shared preset's current and proposed new-card rate,
-   including Default and unused presets, and list the **This deck** and
-   active **Today only** new-card overrides that will be cleared. Confirm
-   to set the shared rates to zero and clear those overrides so every
-   ordinary deck inherits zero from its existing preset today and on
-   subsequent study days. Preserve preset assignments, review limits,
-   and other unrelated settings. Reuse the shared preset-update path
-   for the preset edits. If a relevant preset, deck assignment, or
-   new-card limit changes, or if the study day rolls over after the
-   preview, show a fresh preview and require confirmation again.
-   Group a successful batch in one native Undo step. After saving,
-   invalidate affected cache entries and refresh the forecast. The
-   what-if rate can still preview positive introductions.
-
-   Verify with positive rates on Default, an assigned preset, and an
-   unused preset. Include a deck with a positive **This deck** override,
-   a deck with a positive **Today only** override, and a deck whose
-   positive **This deck** override is masked by an active **Today only**
-   limit of zero. Check that the preview lists each override to clear.
-   Verify that cancel leaves all settings intact. After confirmation,
-   check that all shared rates are zero, the listed overrides are
-   cleared, and review limits, assignments, and other settings retain
-   their values. Verify that ordinary decks inherit zero immediately
-   and after study-day rollover. In a same-day run, verify that one Undo
-   restores the original shared rates and overrides, including the active
-   **Today only** values. Check the forecast refresh and verify that a
-   positive what-if rate can still show introductions. Change a preset
-   rate, a deck assignment, or a new-card limit (including **Today only**)
-   between preview and confirmation, then repeat across a study-day
-   rollover. Each stale attempt writes nothing. Confirm the fresh preview
-   and verify that it applies the updated scope.
-
-4. **Reuse within the active profile session.** Keep a bounded in-memory
+2. **Reuse within the active profile session.** Keep a bounded in-memory
    cache across forecast dialog openings. Cache the snapshot
    data separately from the no-new-card baseline and source scenarios.
    Key forecast results by snapshot identity, study day, and horizon,

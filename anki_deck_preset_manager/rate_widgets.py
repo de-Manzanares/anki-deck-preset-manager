@@ -1,0 +1,164 @@
+"""Qt controls for changing saved new-card limits."""
+
+from aqt.qt import (
+    QAbstractItemView,
+    QDialog,
+    QDialogButtonBox,
+    QHeaderView,
+    QHBoxLayout,
+    QKeyEvent,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    Qt,
+    QVBoxLayout,
+    QWidget,
+    pyqtSignal,
+)
+
+from .new_card_rates import INVALID_RATE, MAX_NEW_CARDS, ZeroPreview
+
+
+class _RateField(QLineEdit):
+    confirmed = pyqtSignal()
+    canceled = pyqtSignal()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_Escape:
+            event.accept()
+            self.canceled.emit()
+        elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            event.accept()
+            self.confirmed.emit()
+        else:
+            super().keyPressEvent(event)
+
+
+class DeckRateEditor(QWidget):
+    submitted = pyqtSignal(object)
+    canceled = pyqtSignal()
+    validation_changed = pyqtSignal(str)
+
+    def __init__(self, rate: int | None) -> None:
+        super().__init__()
+        self.field = _RateField("" if rate is None else str(rate))
+        self.field.setAccessibleName("This deck new cards per day")
+        self.field.setPlaceholderText("Use preset")
+        self.field.setMinimumWidth(self.field.fontMetrics().horizontalAdvance(self.field.placeholderText()) + 14)
+        self._save = QPushButton("Save")
+        cancel = QPushButton("Cancel")
+        for button in (self._save, cancel):
+            button.setAutoDefault(False)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.field, 1)
+        layout.addWidget(self._save)
+        layout.addWidget(cancel)
+        self.field.canceled.connect(self.canceled)
+        self.field.confirmed.connect(self._submit)
+        self.field.textChanged.connect(self._validate)
+        self._save.clicked.connect(self._submit)
+        cancel.clicked.connect(self.canceled)
+
+    def _rate(self) -> int | None:
+        text = self.field.text().strip()
+        if not text:
+            return None
+        digits = text.lstrip("0") or "0"
+        if text.isascii() and text.isdecimal() and len(digits) <= len(str(MAX_NEW_CARDS)):
+            rate = int(digits)
+            if rate <= MAX_NEW_CARDS:
+                return rate
+        raise ValueError(INVALID_RATE)
+
+    def _validate(self) -> None:
+        message = ""
+        try:
+            self._rate()
+        except ValueError as error:
+            message = str(error)
+        self._save.setEnabled(not message)
+        self.validation_changed.emit(message)
+
+    def _submit(self) -> None:
+        if self._save.isEnabled():
+            self.submitted.emit(self._rate())
+
+
+ZERO_TITLE = "Set New Cards to Zero"
+
+
+class ZeroRatePreview(QDialog):
+    def __init__(self, parent: QWidget, snapshot: ZeroPreview, *, stale: bool) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(ZERO_TITLE)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.resize(660, 540)
+        self.snapshot = snapshot
+
+        layout = QVBoxLayout(self)
+        scope = QLabel(
+            "Set the shared new-card rates to zero in this profile and clear the listed deck "
+            "overrides. One Undo restores the changes."
+        )
+        scope.setWordWrap(True)
+        layout.addWidget(scope)
+        if stale:
+            notice = QLabel("The preview changed. Review the current rates and confirm again.")
+            notice.setWordWrap(True)
+            layout.addWidget(notice)
+
+        presets = self._table(
+            "Shared new-card rates", ("Shared preset", "Current rate", "After saving"),
+            [(row.name, str(row.rate), "0") for row in snapshot.presets],
+        )
+        layout.addWidget(presets, 1)
+        overrides = [
+            (row.path, _rate_text(row.limit.this_deck), _rate_text(row.limit.today))
+            for row in snapshot.decks if row.has_overrides
+        ]
+        if overrides:
+            layout.addWidget(QLabel("New-card overrides to clear"))
+            layout.addWidget(self._table(
+                "New-card overrides to clear", ("Deck", "This deck", "Today only"), overrides,
+            ), 1)
+        else:
+            layout.addWidget(QLabel("There are no new-card overrides to clear."))
+        if not snapshot.has_changes:
+            layout.addWidget(QLabel("Every shared preset rate is already zero."))
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        apply = buttons.addButton(ZERO_TITLE, QDialogButtonBox.ButtonRole.ActionRole)
+        apply.setAutoDefault(False)
+        apply.setEnabled(snapshot.has_changes)
+        apply.clicked.connect(self.accept)
+        cancel = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        cancel.setDefault(True)
+        cancel.setFocus()
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    @staticmethod
+    def _table(name: str, columns: tuple[str, ...], rows: list[tuple[str, ...]]) -> QTableWidget:
+        table = QTableWidget(len(rows), len(columns))
+        table.setAccessibleName(name)
+        table.setHorizontalHeaderLabels(columns)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.verticalHeader().hide()
+        header = table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for index, values in enumerate(rows):
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                if column == 0:
+                    item.setToolTip(value)
+                table.setItem(index, column, item)
+        return table
+
+
+def _rate_text(rate: int | None) -> str:
+    return "—" if rate is None else str(rate)

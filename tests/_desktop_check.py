@@ -236,7 +236,7 @@ class DesktopCheck:
         try:
             self.details.cellDoubleClicked.emit(1, 2)
             assert not self.visible_options()
-            for column in (0, 1, None):
+            for column in (0, None):
                 self.details.selectRow(0)
                 if column is None:
                     # The signal carries the target independently of the current selection.
@@ -258,6 +258,313 @@ class DesktopCheck:
         finally:
             gui_hooks.deck_options_did_load.remove(opened.append)
         self.dialog.close()
+
+    def edit_deck_rates(self):
+        col = self.mw.col
+        previous_fsrs = col.get_config("fsrs")
+        col.set_config("fsrs", True)
+        self.open_inventory(count=len(col.decks.all_config()), layout="flat")
+        self.choose_preset("Language Review")
+        path = "Languages::French"
+        did = col.decks.id_for_name(path)
+        old_limit = col.decks.get_legacy(did)["newLimit"]
+        cards = []
+        for index in range(4):
+            note = col.new_note(col.models.by_name("Basic"))
+            note["Front"] = f"Inline rate fixture {index}"
+            col.add_note(note, did)
+            cards.append(note.id)
+
+        def editor():
+            return next(
+                (field for field in self.dialog.findChildren(QLineEdit)
+                 if field.isVisible() and field.accessibleName() == "This deck new cards per day"),
+                None,
+            )
+
+        def open_flat():
+            point = self.details.visualItemRect(self.details.item(0, 1)).center()
+            QTest.mouseClick(self.details.viewport(), Qt.MouseButton.LeftButton, pos=point)
+            QTest.mouseDClick(self.details.viewport(), Qt.MouseButton.LeftButton, pos=point)
+            return wait_until(editor, "the inline Flat editor")
+
+        def apply(field, value):
+            field.setText(value)
+            QTest.keyClick(field, Qt.Key.Key_Return)
+
+        field = open_flat()
+        assert field.text() == str(old_limit)
+        undo_before = col.undo_status()
+        apply(field, "-1")
+        assert editor() is field
+        QTest.keyClick(field, Qt.Key.Key_Escape)
+        wait_until(lambda: not editor(), "the canceled editor")
+        assert col.undo_status() == undo_before
+        field = open_flat()
+        apply(field, str(old_limit))
+        wait_until(lambda: not editor(), "the unchanged editor closed")
+        assert col.undo_status() == undo_before
+        apply(open_flat(), "32")
+        wait_until(lambda: "32 · This deck" in self.new_limit(path), "the updated Flat row")
+        assert col.decks.get_legacy(did)["newLimit"] == 32
+
+        chart = self.open_forecast()
+        saved = self.forecast_control(chart, QCheckBox, "Include other decks at saved rates")
+        sources = self.forecast_control(chart, QComboBox, "Introduce new cards from")
+        wait_until(sources.isEnabled, "the saved-rate source choices")
+        assert saved.isChecked() and sources.currentText() == "None"
+        status = self.forecast_control(chart, QLabel, "Predicted Daily Load status")
+        web = chart.findChild(StatsWebView)
+
+        def wait_for_introductions(expected):
+            wait_until(lambda: not status.text() and self.forecast_presented(web), "the inline edit chart")
+            assert self.first_day_introductions(web) == expected
+
+        wait_for_introductions(4)
+        self.forecast_ranges(chart)["3 months"].click()
+        sources.setCurrentIndex(1)
+        saved.setChecked(False)
+
+        self.dialog.setFocus()
+        menu = self.dialog.findChild(QMenuBar)
+        menu.actions()[0].menu().actions()[0].trigger()
+        settings = wait_until(lambda: next(
+            (window for window in self.dialog.findChildren(QDialog)
+             if window.windowTitle() == "Settings" and window.isVisible()), None,
+        ), "layout settings")
+        settings.findChild(QComboBox).setCurrentText("Nested")
+        settings.close()
+        tree = self.dialog.findChild(QTreeWidget)
+        context = tree.topLevelItem(0)
+        self.double_click_tree_item(tree, context)
+        assert not editor()
+        french = context.child(0)
+        point = tree.visualItemRect(french).center()
+        point.setX(tree.header().sectionViewportPosition(1) + tree.columnWidth(1) // 2)
+        QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        QTest.mouseDClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        apply(wait_until(editor, "the inline Nested editor"), "")
+        wait_until(
+            lambda: col.decks.get_legacy(did)["newLimit"] is None and not editor()
+            and saved.isChecked() and sources.currentText() == "None" and sources.isEnabled(),
+            "the cleared override and refreshed saved rates",
+        )
+        assert self.forecast_ranges(chart)["3 months"].isChecked()
+        wait_for_introductions(4)
+        undo(parent=self.mw).run_in_background()
+        wait_until(lambda: col.decks.get_legacy(did)["newLimit"] == 32, "native Undo of clear")
+        undo(parent=self.mw).run_in_background()
+        wait_until(
+            lambda: col.decks.get_legacy(did)["newLimit"] == old_limit, "native Undo of save",
+        )
+        self.dialog.close()
+
+    def edit_deck_rates(self):
+        col = self.mw.col
+        previous_fsrs = col.get_config("fsrs")
+        col.set_config("fsrs", True)
+        self.open_inventory(count=len(col.decks.all_config()), layout="flat")
+        self.choose_preset("Language Review")
+        path = "Languages::French"
+        did = col.decks.id_for_name(path)
+        old_limit = col.decks.get_legacy(did)["newLimit"]
+        cards = []
+        for index in range(4):
+            note = col.new_note(col.models.by_name("Basic"))
+            note["Front"] = f"Inline rate fixture {index}"
+            col.add_note(note, did)
+            cards.append(note.id)
+
+        def editor():
+            return next(
+                (field for field in self.dialog.findChildren(QLineEdit)
+                 if field.isVisible() and field.accessibleName() == "This deck new cards per day"),
+                None,
+            )
+
+        def click_cell(view, point):
+            QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=point)
+            QTest.mouseDClick(view.viewport(), Qt.MouseButton.LeftButton, pos=point)
+
+        def open_flat():
+            click_cell(self.details, self.details.visualItemRect(self.details.item(0, 1)).center())
+            return wait_until(editor, "the inline Flat editor")
+
+        def apply(field, value):
+            field.setText(value)
+            QTest.keyClick(field, Qt.Key.Key_Return)
+
+        field = open_flat()
+        assert field.text() == str(old_limit)
+        undo_before = col.undo_status()
+        apply(field, "-1")
+        assert editor() is field
+        QTest.keyClick(field, Qt.Key.Key_Escape)
+        wait_until(lambda: not editor(), "the canceled editor")
+        assert col.undo_status() == undo_before
+        apply(open_flat(), str(old_limit))
+        wait_until(lambda: not editor(), "the unchanged editor closed")
+        assert col.undo_status() == undo_before
+        apply(open_flat(), "32")
+        wait_until(lambda: "32 · This deck" in self.new_limit(path), "the updated Flat row")
+        assert col.decks.get_legacy(did)["newLimit"] == 32
+
+        chart = self.open_forecast()
+        saved = self.forecast_control(chart, QCheckBox, "Include other decks at saved rates")
+        sources = self.forecast_control(chart, QComboBox, "Introduce new cards from")
+        wait_until(sources.isEnabled, "the saved-rate source choices")
+        assert saved.isChecked() and sources.currentText() == "None"
+        status = self.forecast_control(chart, QLabel, "Predicted Daily Load status")
+        web = chart.findChild(StatsWebView)
+
+        def wait_for_introductions(expected):
+            wait_until(lambda: not status.text() and self.forecast_presented(web), "the inline edit chart")
+            assert self.first_day_introductions(web) == expected
+
+        wait_for_introductions(4)
+        self.forecast_ranges(chart)["3 months"].click()
+        sources.setCurrentText("Languages")
+        saved.setChecked(False)
+        rate = self.forecast_control(chart, QSpinBox, "Introductions per day")
+        rate.setValue(1)
+        wait_for_introductions(1)
+
+        menu = self.dialog.findChild(QMenuBar)
+        menu.actions()[0].menu().actions()[0].trigger()
+        settings = wait_until(lambda: next(
+            (window for window in self.dialog.findChildren(QDialog)
+             if window.windowTitle() == "Settings" and window.isVisible()), None,
+        ), "layout settings")
+        settings.findChild(QComboBox).setCurrentText("Nested")
+        settings.close()
+        tree = self.dialog.findChild(QTreeWidget)
+        context = tree.topLevelItem(0)
+        def click_tree_rate(item):
+            point = tree.visualItemRect(item).center()
+            point.setX(tree.header().sectionViewportPosition(1) + tree.columnWidth(1) // 2)
+            click_cell(tree, point)
+
+        click_tree_rate(context)
+        assert not editor()
+        tree.expandAll()
+        click_tree_rate(context.child(0))
+        apply(wait_until(editor, "the inline Nested editor"), "")
+        wait_until(
+            lambda: col.decks.get_legacy(did)["newLimit"] is None and not editor()
+            and saved.isChecked() and sources.currentText() == "None" and sources.isEnabled(),
+            "the cleared override and refreshed saved rates",
+        )
+        assert self.forecast_ranges(chart)["3 months"].isChecked()
+        undo(parent=self.mw).run_in_background()
+        wait_until(lambda: col.decks.get_legacy(did)["newLimit"] == 32, "native Undo of clear")
+        undo(parent=self.mw).run_in_background()
+        wait_until(
+            lambda: col.decks.get_legacy(did)["newLimit"] == old_limit, "native Undo of save",
+        )
+        self.dialog.close()
+        col.remove_notes(cards)
+        col.set_config("fsrs", previous_fsrs)
+
+    def zero_new_card_rates(self):
+        col = self.mw.col
+        previous_fsrs = col.get_config("fsrs")
+        col.set_config("fsrs", True)
+        preset = col.decks.add_config("Zero Rate Test")
+        unused = col.decks.add_config("Zero Rate Unused")
+        did = add_deck(col, "Zero Rate Deck", preset["id"], newLimit=2,
+                       newLimitToday={"limit": 1, "today": col.sched.today})
+        notes = []
+        for index in range(4):
+            note = col.new_note(col.models.by_name("Basic"))
+            note["Front"] = f"Zero rate fixture {index}"
+            col.add_note(note, did)
+            notes.append(note.id)
+        self.open_inventory(count=len(col.decks.all_config()), layout="flat")
+        self.choose_preset(preset["name"])
+        chart = self.open_forecast()
+        saved = self.forecast_control(chart, QCheckBox, "Include other decks at saved rates")
+        sources = self.forecast_control(chart, QComboBox, "Introduce new cards from")
+        status = self.forecast_control(chart, QLabel, "Predicted Daily Load status")
+        rate = self.forecast_control(chart, QSpinBox, "Introductions per day")
+        web = chart.findChild(StatsWebView)
+        wait_until(sources.isEnabled, "the zero-rate forecast fixture")
+        self.forecast_ranges(chart)["3 months"].click()
+        sources.setCurrentText("Zero Rate Deck")
+        rate.setValue(2)
+        wait_until(lambda: not status.text() and self.forecast_presented(web), "the what-if chart")
+        assert self.first_day_introductions(web) > 0
+
+        title = "Set New Cards to Zero"
+        menu = self.dialog.findChild(QMenuBar).actions()[1].menu()
+        action = next(action for action in menu.actions() if action.text() == f"{title}…")
+
+        def preview():
+            return next(
+                (window for window in self.dialog.findChildren(QDialog)
+                 if window.windowTitle() == title and window.isVisible()), None,
+            )
+
+        def tables(window):
+            return {table.accessibleName(): table for table in window.findChildren(QTableWidget)}
+
+        def confirm(window):
+            button = next(button for button in window.findChildren(QPushButton) if button.text() == title)
+            QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+
+        def preset_rate(window, name):
+            table = tables(window)["Shared new-card rates"]
+            return table.item(text_rows(table).index(name), 1).text()
+
+        action.trigger()
+        shown = wait_until(preview, "the zero-rate preview")
+        assert preset_rate(shown, "Default") == str(col.decks.get_config(1)["new"]["perDay"])
+        assert preset_rate(shown, unused["name"]) == "20"
+        overrides = tables(shown)["New-card overrides to clear"]
+        row = text_rows(overrides).index("Zero Rate Deck")
+        assert [overrides.item(row, column).text() for column in (1, 2)] == ["2", "1"]
+        before = col.undo_status()
+        QTest.keyClick(shown, Qt.Key.Key_Escape)
+        wait_until(lambda: not preview() and action.isEnabled(), "canceling the zero-rate preview")
+        assert col.undo_status() == before
+        assert col.decks.get_legacy(did)["newLimit"] == 2
+
+        action.trigger()
+        shown = wait_until(preview, "the confirmation preview before a concurrent change")
+        unused["new"]["perDay"] = 33
+        col.decks.update_config(unused)
+        before = col.undo_status()
+        confirm(shown)
+        fresh = wait_until(lambda: (window := preview()) and window is not shown and window,
+                           "the updated preview after refusing a stale confirmation")
+        assert not saved.isChecked()
+        assert preset_rate(fresh, unused["name"]) == "33"
+        assert col.undo_status() == before
+        assert col.decks.get_legacy(did)["newLimit"] == 2
+
+        confirm(fresh)
+        wait_until(lambda: self.new_limit("Zero Rate Deck") == "0 · Preset", "the refreshed inventory")
+        wait_until(lambda: not status.text() and self.forecast_presented(web), "the zero-rate chart")
+        assert saved.isChecked() and sources.currentText() == "None"
+        assert self.forecast_ranges(chart)["3 months"].isChecked()
+        assert self.first_day_introductions(web) == 0
+        assert self.eval_web(web, "Boolean(document.querySelector('[data-forecast-trend]'))")
+        sources.setCurrentText("Zero Rate Deck")
+        rate.setValue(3)
+        wait_until(lambda: not status.text() and self.forecast_presented(web), "the positive what-if chart")
+        assert self.first_day_introductions(web) == 3
+
+        chart.close()
+        chart = self.open_forecast()
+        assert self.forecast_control(chart, QCheckBox, "Include other decks at saved rates").isChecked()
+        undo(parent=self.mw).run_in_background()
+        wait_until(lambda: col.decks.get_legacy(did)["newLimit"] == 2, "Undo of the zero-rate action")
+        assert col.decks.get_config(unused["id"])["new"]["perDay"] == 33
+        self.dialog.close()
+        col.remove_notes(notes)
+        col.decks.remove([did])
+        col.decks.remove_config(preset["id"])
+        col.decks.remove_config(unused["id"])
+        col.set_config("fsrs", previous_fsrs)
 
     def visible_options(self):
         return [
@@ -1058,6 +1365,14 @@ class DesktopCheck:
 
     def forecast_presented(self, web):
         return self.eval_web(web, 'document.documentElement.hasAttribute("data-forecast-presented")')
+
+    def first_day_introductions(self, web):
+        self.eval_web(web, """(() => {
+            const first = document.querySelector("[data-forecast-chart] g.hover-columns rect");
+            first.dispatchEvent(new PointerEvent("pointerleave", {bubbles: true}));
+            first.dispatchEvent(new PointerEvent("pointermove", {bubbles: true}));
+        })()""")
+        return int(self.forecast_detail(web).splitlines()[1].split(" · ")[1].split()[0])
 
     def forecast_detail(self, web):
         return self.eval_web(web, """(() => {
@@ -2442,6 +2757,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
                 "guarded_options", "native", "rollover", "rollover_timer", "deck_layout",
                 "external_operations", "operation_bursts", "forecast_chart", "forecast_trends",
                 "forecast_loading", "forecast_refresh", "forecast_rate_input", "forecast_fsrs_disabled",
+                "edit_deck_rates", "zero_new_card_rates",
                 "profile", "layout_persistence",
             ]:
                 getattr(desktop, name)()
