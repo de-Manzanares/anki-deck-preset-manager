@@ -42,18 +42,19 @@ passes the release checks on that version.
 
 ## Build the archive
 
-Run this in a shell from the root of the clean Git checkout for the
-candidate or release tag. Use `release_version=0.1.0` for `v0.1.0`, or set
-it to the version of the candidate you checked out. The build compares that
-version with the committed `__version__` and writes a ZIP with a fixed entry
-order, timestamps, and permissions in a fresh temporary directory. Review
-the file list when the add-on gains runtime files or requires additional
-notices.
+To rebuild `v0.1.0`, check out the tag and use the archive recipe in that
+checkout's release guide.
+
+For a new candidate, run this recipe from the root of its clean Git checkout.
+Set `release_version` to the candidate's committed `__version__`. The build
+compares the versions and writes a ZIP with a fixed entry order, timestamps,
+and permissions in a fresh temporary directory. Review the file list when the
+add-on gains runtime files or requires additional notices.
 
 ```sh
 set -eu
 release_commit=$(git rev-parse --verify 'HEAD^{commit}')
-release_version=0.1.0
+release_version=0.1.0  # Set this to the checked-out candidate's version.
 build_dir=$(mktemp -d)
 
 python3 - "$release_commit" "$release_version" "$build_dir" <<'PY'
@@ -75,7 +76,7 @@ files = {
     name: committed_file(f"{package}/{name}")
     for name in (
         "__init__.py", "config.json", "dialog.py", "inventory.py", "removal.py",
-        "LICENSE", "NOTICE",
+        "rename.py", "LICENSE", "NOTICE",
     )
 }
 version_assignments = [
@@ -116,7 +117,8 @@ PY
 ```
 
 Confirm that `__init__.py`, `config.json`, `dialog.py`, `inventory.py`,
-`removal.py`, `manifest.json`, `LICENSE`, and `NOTICE` are at the archive root.
+`removal.py`, `rename.py`, `manifest.json`, `LICENSE`, and `NOTICE` are at the
+archive root.
 The archive should exclude the enclosing
 package folder, caches, tests, development files, and local metadata such as
 `meta.json`. Retain the file and SHA-256 for publication.

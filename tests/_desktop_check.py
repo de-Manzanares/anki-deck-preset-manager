@@ -872,6 +872,121 @@ class DesktopCheck:
         for config in original:
             decks.update_config(config)
 
+    def rename_action(self):
+        menu = self.dialog.findChild(QMenuBar)
+        tools = next(action.menu() for action in menu.actions() if action.text() == "Tools")
+        return next(action for action in tools.actions() if action.text() == "Rename Presets from Deck Names…")
+
+    def rename_preview(self, after=None):
+        preview = wait_until(
+            lambda: next(
+                (window for window in self.dialog.findChildren(QDialog)
+                 if window is not after and window.windowTitle() == "Rename Presets from Deck Names"
+                 and window.isVisible()),
+                None,
+            ),
+            "the rename preview",
+        )
+        table = preview.findChild(QTableWidget)
+        box = preview.findChild(QDialogButtonBox)
+        cancel = box.button(QDialogButtonBox.StandardButton.Cancel)
+        apply = next(button for button in box.buttons() if button is not cancel)
+        rows = {
+            table.item(row, 0).text(): tuple(table.cellWidget(row, col) for col in (1, 2, 3))
+            for row in range(table.rowCount())
+        }
+        return preview, rows, cancel, apply
+
+    def bulk_rename(self):
+        col = self.mw.col
+        decks = col.decks
+        names = lambda: {config["id"]: config["name"] for config in decks.all_config()}
+        by_name = {name: preset for preset, name in names().items()}
+        language = by_name["Language Review"]
+        travel = by_name["Travel Review"]
+        recent = add_deck(col, "Recent::Trips", travel)
+        skip_preset = decks.add_config_returning_id("Skip preset")
+        skip_deck = add_deck(col, "Skip deck", skip_preset)
+        unchanged = decks.add_config_returning_id("Unchanged")
+        unchanged_deck = add_deck(col, "Unchanged", unchanged)
+        unresolved = decks.add_config_returning_id("Unresolved")
+        unresolved_decks = [
+            add_deck(col, path, unresolved) for path in ("Unresolved One", "Unresolved Two")
+        ]
+        before = names()
+        self.open_inventory(count=len(before))
+        search = self.dialog.findChild(QLineEdit)
+        search.setText("Unassigned")
+        assert text_rows(self.presets) == ["Unassigned"]
+        wait_until(self.rename_action().isEnabled, "the rename action")
+        self.rename_action().trigger()
+        _, rows, cancel, apply = self.rename_preview()
+        assert set(rows) == {"Language Review", "Travel Review", "Skip preset", "Unchanged", "Unresolved"}
+        assert rows["Language Review"][1].text() == "Languages::French"
+        source, proposed, _ = rows["Travel Review"]
+        assert [source.itemText(index) for index in range(1, source.count())] == ["Recent::Trips", "Trips"]
+        assert not proposed.isEnabled()
+        cancel.click()
+        assert names() == before
+
+        wait_until(self.rename_action().isEnabled, "the rename action")
+        self.rename_action().trigger()
+        _, rows, _, apply = self.rename_preview()
+        source, proposed, _ = rows["Travel Review"]
+        source.setCurrentText("Recent::Trips")
+        assert proposed.isEnabled() and proposed.text() == "Recent::Trips"
+        proposed.setText("unassigned")
+        assert not apply.isEnabled()
+        proposed.setText("Trip Study")
+        rows["Language Review"][1].setText(" ")
+        assert not apply.isEnabled()
+        rows["Language Review"][1].setText("French Study")
+        rows["Skip preset"][2].setChecked(False)
+        assert apply.isEnabled() and apply.text() == "Rename 2 Presets"
+        apply.click()
+        after = before | {language: "French Study", travel: "Trip Study"}
+        wait_until(lambda: names() == after, "the two renamed presets")
+        search.clear()
+        wait_until(lambda: "French Study" in text_rows(self.presets), "the refreshed inventory")
+        undo(parent=self.mw)
+        wait_until(lambda: names() == before and "Language Review" in text_rows(self.presets), "rename Undo")
+        redo(parent=self.mw)
+        wait_until(lambda: names() == after and "Trip Study" in text_rows(self.presets), "rename Redo")
+        undo(parent=self.mw)
+        wait_until(lambda: names() == before and "Language Review" in text_rows(self.presets), "fixture restoration")
+
+        wait_until(self.rename_action().isEnabled, "the rename action")
+        self.rename_action().trigger()
+        preview, rows, _, apply = self.rename_preview()
+        rows["Skip preset"][2].setChecked(False)
+        rows["Travel Review"][0].setCurrentText("Trips")
+        decks.rename(recent, "Recent::Updated Trips")
+        apply.click()
+        _, rows, _, apply = self.rename_preview(after=preview)
+        assert names() == before
+        assert rows["Travel Review"][0].findText("Recent::Updated Trips") >= 0
+        assert not rows["Travel Review"][2].isChecked()
+        assert not rows["Skip preset"][2].isChecked()
+        assert apply.isEnabled() and apply.text() == "Rename 1 Preset"
+        apply.click()
+        wait_until(lambda: names().get(language) == "Languages::French", "rename after renewed confirmation")
+        assert names().get(travel) == before[travel]
+        undo(parent=self.mw)
+        wait_until(lambda: names() == before and "Language Review" in text_rows(self.presets), "stale fixture restoration")
+
+        wait_until(self.rename_action().isEnabled, "the rename action")
+        self.rename_action().trigger()
+        preview, _, _, _ = self.rename_preview()
+        closed = []
+        preview.finished.connect(closed.append)
+        gui_hooks.collection_will_temporarily_close(col)
+        assert closed and names() == before
+        gui_hooks.collection_did_temporarily_close(col)
+        recent_parent = decks.id_for_name("Recent")
+        decks.remove([recent_parent, skip_deck, unchanged_deck, *unresolved_decks])
+        for preset in (skip_preset, unchanged, unresolved):
+            decks.remove_config(preset)
+
     def profile(self):
         from anki_deck_preset_manager import dialog
 
@@ -927,6 +1042,7 @@ class DesktopCheck:
         self.open_inventory(count=1, layout="flat")
         assert text_rows(self.presets) == ["Default"]
         assert self.removal_action().isVisible() and not self.removal_action().isEnabled()
+        assert self.rename_action().isVisible() and not self.rename_action().isEnabled()
         assert text_rows(self.presets, 1) == ["1"]
         assert text_rows(self.details) == ["Other Profile Deck"]
         native = self.open_options("Other Profile Deck")
@@ -1225,7 +1341,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
         try:
             desktop = DesktopCheck(base)
             for name in checks or [
-                "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy",
+                "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename",
                 "default_layout", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "rollover", "rollover_timer", "deck_layout",
                 "external_operations", "operation_bursts", "profile", "layout_persistence",
