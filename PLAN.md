@@ -291,12 +291,17 @@ first introductions and later follow-ups.
 
    Verify with positive rates on Default, an assigned preset, and an
    unused preset. Preview a positive deck override and a positive
-   Today-only limit and check their timing. Cancel and confirm separately,
-   then check the saved rates, overrides, review rates, and assignments.
+   Today-only limit and check their timing. With a positive deck override
+   and an active Today-only limit of zero, verify that the preview shows
+   introductions are possible on later days only. Cancel and confirm
+   separately, then check the saved rates, deck overrides, Today-only
+   limits, review rates, and assignments.
    Check that the chart refreshes and can still preview introductions at a
    positive what-if rate. Restore the previous rates with one Undo. Change
-   a rate or assignment between preview and confirmation and verify that the
-   first attempt writes nothing and asks for confirmation again.
+   a preset rate, a deck assignment, or a deck limit (including Today only)
+   between preview and confirmation, then repeat across a study-day
+   rollover. Each stale attempt writes nothing and requires confirmation
+   of a fresh preview.
 
 5. **Loading and chart readiness.** Show a visible loading indicator while
    the current request is pending, computing, or waiting for the native
@@ -331,6 +336,8 @@ first introductions and later follow-ups.
    that changing only the deck or rate reuses a valid history and base.
    Check that different sources, rates, and horizons return the expected
    results. Repeat after rollover, grading, card or deck changes, preset
-   edits, bulk save, Undo and Redo, sync, and profile close or switch.
+   edits, relevant configuration changes, bulk save, Undo and Redo, sync,
+   and profile close or switch. Verify the forecast uses refreshed inputs
+   for each change.
    Exercise the chosen same-day expiry around a day-zero event, and check
    that cache growth stays bounded as inputs change.
