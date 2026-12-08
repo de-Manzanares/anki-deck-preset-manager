@@ -51,6 +51,7 @@ from .removal import (
 )
 
 from .rename import RenameChoice, RenamePreview, StaleRename, read_rename_preview, rename_presets
+from .source_preview import SOURCE_PREVIEW_TITLE, SourcePreview
 
 if TYPE_CHECKING:
     from anki.collection import Collection, OpChanges
@@ -356,6 +357,7 @@ class PresetDialog(QDialog):
         self._refresh_timer = QTimer(self)
         self._refresh_timer.setSingleShot(True)
         self._refresh_timer.timeout.connect(self.refresh)
+        self._inventory: Inventory | None = None
         self._presets: tuple[Preset, ...] = ()
         self._unused_presets: tuple[Preset, ...] = ()
         self._visible_presets: list[Preset] = []
@@ -368,6 +370,7 @@ class PresetDialog(QDialog):
         self._removal_preview: _RemovalPreview | None = None
         self._removing = False
         self._rename_preview: _RenamePreview | None = None
+        self._source_preview: SourcePreview | None = None
         self._renaming = False
         self._tool_feedback = ""
         self._rollover = QTimer(self)
@@ -387,6 +390,8 @@ class PresetDialog(QDialog):
         self._remove_unused.setEnabled(False)
         self._rename_presets = tools.addAction(f"{RENAME_TITLE}…", self._preview_rename)
         self._rename_presets.setEnabled(False)
+        self._preview_sources = tools.addAction(f"{SOURCE_PREVIEW_TITLE}…", self._open_source_preview)
+        self._preview_sources.setEnabled(False)
 
         self._search = QLineEdit()
         self._search.setPlaceholderText("Preset name or deck path")
@@ -503,6 +508,7 @@ class PresetDialog(QDialog):
         self._refresh_timer.stop()
         self._refresh_pending = False
         self._rollover.stop()
+        self._inventory = None
         self._presets = ()
         self._unused_presets = ()
         self._visible_presets.clear()
@@ -511,6 +517,8 @@ class PresetDialog(QDialog):
             self._removal_preview.reject()
         if self._rename_preview is not None:
             self._rename_preview.reject()
+        if self._source_preview is not None:
+            self._source_preview.reject()
         if self._native_options is not None:
             self._native_options.require_close()
 
@@ -554,6 +562,9 @@ class PresetDialog(QDialog):
     def _show_error(self, error: Exception) -> None:
         if not self._accept_refresh_result():
             return
+        self._inventory = None
+        if self._source_preview is not None:
+            self._source_preview.reject()
         self._presets = ()
         self._unused_presets = ()
         self._show_presets()
@@ -567,6 +578,9 @@ class PresetDialog(QDialog):
             return
         if not self._accept_refresh_result():
             return
+        self._inventory = inventory
+        if self._source_preview is not None:
+            self._source_preview.set_inventory(inventory)
         self._presets = inventory.presets
         self._unused_presets = unused_presets(inventory.presets)
         self._show_presets()
@@ -639,11 +653,26 @@ class PresetDialog(QDialog):
         ready = (
             not self._loading and not self._removing and not self._renaming
             and self._removal_preview is None and self._rename_preview is None
+            and self._source_preview is None
         )
+        self._preview_sources.setEnabled(ready and self._inventory is not None)
         self._remove_unused.setEnabled(ready and bool(self._unused_presets))
         self._rename_presets.setEnabled(ready and any(
             preset.decks and preset.id != DEFAULT_DECK_CONF_ID for preset in self._presets
         ))
+
+    def _open_source_preview(self) -> None:
+        if not self._preview_sources.isEnabled() or self._inventory is None:
+            return
+        preview = SourcePreview(self, self._inventory)
+        self._source_preview = preview
+        preview.finished.connect(self._close_source_preview)
+        self._update_tool_actions()
+        preview.open()
+
+    def _close_source_preview(self) -> None:
+        self._source_preview = None
+        self._update_tool_actions()
 
     def _preview_rename(self) -> None:
         col = self._col

@@ -48,6 +48,16 @@ and restart. Open a profile and choose **Tools → Deck Preset Manager**.
   counts toward its own preset, so a parent deck and its subdeck can count
   toward different presets. Unused presets show a count of zero.
 
+## Preview preset sources
+
+In the manager, choose **Tools → Preview Preset Sources…**. Check any
+ordinary decks, presets, or both. A selected deck contributes only itself
+unless you check **Include subdecks of selected decks**. A selected preset
+contributes every ordinary deck directly assigned to it.
+
+**Contributing decks** lists each included deck once, by full path. Filtered
+decks are excluded. The preview makes no changes to the collection.
+
 ## Remove unused presets
 
 In the manager, choose **Tools → Remove Unused Presets…**. The preview lists

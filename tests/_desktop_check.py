@@ -19,7 +19,7 @@ import aqt
 from aqt import gui_hooks
 from aqt.deckoptions import DeckOptionsDialog
 from aqt.operations.collection import redo, undo
-from aqt.operations.deck import rename_deck, update_deck_configs
+from aqt.operations.deck import remove_decks, rename_deck, update_deck_configs
 from aqt.profiles import ProfileManager
 from aqt.qt import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QItemSelectionModel, QLabel, QLineEdit,
@@ -642,6 +642,113 @@ class DesktopCheck:
             assert self.dialog.isVisible()
             self.dialog.close()
         col.decks.remove([did])
+
+    def open_source_picker(self):
+        menu = self.dialog.findChild(QMenuBar)
+        tools = next(action.menu() for action in menu.actions() if action.text() == "Tools")
+        action = next(
+            (action for action in tools.actions() if action.text() == "Preview Preset Sources…"),
+            None,
+        )
+        assert action is not None and action.isEnabled(), "The Tools menu needs the source preview"
+        QTest.mouseClick(
+            menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(tools.menuAction()).center(),
+        )
+        wait_until(tools.isVisible, "manager Tools menu")
+        QTest.mouseClick(
+            tools, Qt.MouseButton.LeftButton, pos=tools.actionGeometry(action).center(),
+        )
+        return wait_until(
+            lambda: next(
+                (child for child in self.dialog.findChildren(QDialog)
+                 if child.windowTitle() == "Preview Preset Sources" and child.isVisible()),
+                None,
+            ),
+            "the source picker",
+        )
+
+    def source_picker(self):
+        def rows(picker, name):
+            return next(
+                view for view in picker.findChildren(QListWidget)
+                if view.accessibleName() == name
+            )
+
+        def by_name(view):
+            return {view.item(i).text(): view.item(i) for i in range(view.count())}
+
+        def check(view, name, checked=True):
+            state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+            by_name(view)[name].setCheckState(state)
+
+        col = self.mw.col
+        extra_path = "Trips::Vocabulary"
+        extra = add_deck(col, extra_path, DEFAULT_DECK_CONF_ID)
+        before_decks = {deck["id"]: deck for deck in col.decks.all()}
+        before_configs = {config["id"]: config for config in col.decks.all_config()}
+        self.open_inventory(count=len(before_configs))
+        picker = self.open_source_picker()
+        decks = rows(picker, "Source decks")
+        presets = rows(picker, "Source presets")
+        contributions = rows(picker, "Contributing decks")
+        descendants = picker.findChild(QCheckBox)
+        assert not descendants.isChecked()
+        assert "Filtered" not in by_name(decks)
+        empty = next(
+            label for label in picker.findChildren(QLabel)
+            if label.text() == "No contributing decks."
+        )
+        assert empty.isVisible() and contributions.count() == 0
+
+        check(presets, "Unassigned")
+        assert empty.isVisible() and contributions.count() == 0
+        check(decks, "Languages")
+        assert list(by_name(contributions)) == ["Languages"]
+        assert not empty.isVisible()
+        descendants.click()
+        branches = ["Languages", "Languages::French", "Languages::French::Vocabulary"]
+        assert list(by_name(contributions)) == branches
+        check(decks, "Languages", False)
+
+        check(presets, "Default")
+        assert list(by_name(contributions)) == ["Languages", extra_path]
+        check(decks, "Languages")
+        check(decks, "Languages::French::Vocabulary")
+        check(presets, "Language Review")
+        assert contributions.count() == len(branches) + 1
+        assert list(by_name(contributions)) == [*branches, extra_path]
+        descendants.click()
+        assert list(by_name(contributions)) == [*branches, extra_path]
+        check(presets, "Language Review", False)
+        assert list(by_name(contributions)) == [branches[0], branches[2], extra_path]
+
+        assert {deck["id"]: deck for deck in col.decks.all()} == before_decks
+        assert {config["id"]: config for config in col.decks.all_config()} == before_configs
+
+        check(decks, extra_path)
+        renamed = "Trips::Review Vocabulary"
+        rename_deck(parent=self.mw, deck_id=extra, new_name=renamed).run_in_background()
+        wait_until(lambda: renamed in by_name(decks), "renamed source in the open picker")
+        assert by_name(decks)[renamed].checkState() == Qt.CheckState.Checked
+        assert renamed in by_name(contributions)
+        remove_decks(parent=self.mw, deck_ids=[extra], deck_name=renamed).run_in_background()
+        wait_until(lambda: renamed not in by_name(decks), "deleted source removed from picker")
+        assert list(by_name(contributions)) == [branches[0], branches[2]]
+
+        finished = []
+        picker.finished.connect(finished.append)
+        self.switch_profile("Other Profile")
+        assert finished
+
+        self.open_inventory(count=1)
+        picker = self.open_source_picker()
+        assert list(by_name(rows(picker, "Source decks"))) == ["Other Profile Deck"]
+        assert list(by_name(rows(picker, "Source presets"))) == ["Default"]
+        assert rows(picker, "Contributing decks").count() == 0
+        picker.close()
+        self.dialog.close()
+
+        self.switch_profile("Inventory Test")
 
     def removal_action(self):
         menu = self.dialog.findChild(QMenuBar)
@@ -1420,7 +1527,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
         try:
             desktop = DesktopCheck(base)
             for name in checks or [
-                "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
+                "source_picker", "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
                 "default_layout", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "optimize_current_preset", "rollover", "rollover_timer", "deck_layout",
                 "external_operations", "operation_bursts", "profile", "layout_persistence",
