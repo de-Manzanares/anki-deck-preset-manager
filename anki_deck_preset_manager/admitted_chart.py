@@ -46,7 +46,8 @@ class AdmittedChart(StatsWebView):
         payload = {
             "generation": self._generation,
             "buckets": buckets,
-            "graphs": graph_response((count for _, _, count in buckets), 1),
+            # Anki includes the zero-width boundary bin in the running total.
+            "graphs": graph_response((count for _, _, count in buckets), scale_anchor=0),
         }
         source = histogram_script("admitted_chart.js")
         # Keep the page visible to WebEngine while covering its transitional frame.

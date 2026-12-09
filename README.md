@@ -326,9 +326,14 @@ of the month if needed. It runs through today's Anki study day. Study days
 start at the rollover time in Anki preferences.
 
 The deck table is on the left and the **New Cards Admitted Over Time** chart is
-on the right. Longer periods group consecutive study days into bars. The chart
-includes days with no admissions. Hover over a bar to see its exact date or date
-range and count.
+on the right. Drag the divider between them to resize both panes. The columns
+fill the table and keep their proportions as the table resizes, within the
+minimum widths for their headings. Drag between the headings to change the split.
+
+The bars use the left axis and show admissions per study day, or per group of
+consecutive days for longer periods. The line uses the right axis and shows the
+running total for the selected period. Buckets with no admissions leave the
+total unchanged. Hover over a bar to see its exact date or date range and count.
 
 Use the window controls to minimize, maximize, or restore the report. Selecting
 **New Cards Admitted** from the menu again brings the open report back with its
@@ -338,8 +343,6 @@ The total covers surviving cards. Each row counts cards directly in the named
 deck and shows its full path. A card studied in a filtered deck counts toward
 its home deck, and a moved card follows its current home deck. The table starts
 with the highest count first. Click either heading to sort by that column.
-Drag the right edge of either column heading to resize it. Drag the divider
-between the table and chart to adjust their widths.
 
 Missing review history or records from older schedulers can affect the counts.
 

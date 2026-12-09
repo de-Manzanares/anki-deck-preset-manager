@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from aqt import gui_hooks
 from aqt.operations import QueryOp
 from aqt.qt import (
-    QButtonGroup, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
+    QButtonGroup, QDialog, QDialogButtonBox, QEvent, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
     QRadioButton, QSplitter, QTableWidget, QTableWidgetItem, QTimer, Qt, QVBoxLayout, QWidget,
 )
 
@@ -75,21 +75,33 @@ class NewCardsAdmittedDialog(QDialog):
         self._table.setHorizontalHeaderLabels(("Current home deck", "Cards admitted"))
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._table.verticalHeader().hide()
+        self._table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        table_size = self._table.sizePolicy()
+        # Loading and empty reports hide the table without collapsing its pane.
+        table_size.setRetainSizeWhenHidden(True)
+        self._table.setSizePolicy(table_size)
         header = self._table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         self._table.sortItems(1, Qt.SortOrder.DescendingOrder)
         self._table.setSortingEnabled(True)
-        header.resizeSection(0, max(190, header.sectionSizeHint(0)))
+        deck_min = header.sectionSizeHint(0)
+        initial_deck_width = max(190, deck_min)
+        header.resizeSection(0, initial_deck_width)
         header.resizeSection(1, header.sectionSizeHint(1))
+        self._deck_column_share = header.sectionSize(0) / header.length()
+        self._sizing_columns = False
+        self._update_table_minimum()
+        header.sortIndicatorChanged.connect(self._sort_column_changed)
+        header.sectionResized.connect(self._column_resized)
+        self._table.viewport().installEventFilter(self)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
         self._retry = buttons.addButton("Retry", QDialogButtonBox.ButtonRole.ActionRole)
         self._retry.clicked.connect(self.refresh)
 
-        # Keep the pane open when a query hides the table while loading or when empty.
         table_pane = QWidget()
-        table_pane.setMinimumWidth(160)
         table_layout = QVBoxLayout(table_pane)
         table_layout.setContentsMargins(0, 0, 0, 0)
         table_layout.addWidget(self._table)
@@ -121,11 +133,10 @@ class NewCardsAdmittedDialog(QDialog):
         layout.addWidget(self._summary)
         layout.addWidget(panes, 1)
         layout.addWidget(buttons)
+        # Start with enough space for both headings and a scrollbar.
+        table_width = self._table.minimumWidth() + (initial_deck_width - deck_min) + 20
         self.resize(960, 560)
         layout.activate()
-        # Leave room for the scrollbar and a clear grip on the last header edge.
-        table_width = (header.length() + 2 * self._table.frameWidth()
-                       + self._table.verticalScrollBar().sizeHint().width() + 20)
         panes.setSizes([table_width, panes.width() - panes.handleWidth() - table_width])
 
         self._rollover = QTimer(self)
@@ -136,6 +147,46 @@ class NewCardsAdmittedDialog(QDialog):
         self._period.idToggled.connect(self._period_changed)
         gui_hooks.theme_did_change.append(self._style_period_controls)
         self.refresh()
+
+    def eventFilter(self, watched, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Resize and watched is self._table.viewport():
+            self._fit_columns()
+        return super().eventFilter(watched, event)
+
+    def _update_table_minimum(self) -> None:
+        header = self._table.horizontalHeader()
+        self._table.setMinimumWidth(
+            header.sectionSizeHint(0) + header.sectionSizeHint(1)
+            + 2 * self._table.frameWidth() + self._table.verticalScrollBar().sizeHint().width()
+        )
+
+    def _sort_column_changed(self) -> None:
+        self._update_table_minimum()
+        self._fit_columns()
+
+    def _column_resized(self, column: int, previous: int, width: int) -> None:
+        if column == 0:
+            self._fit_columns(width, previous)
+
+    def _fit_columns(self, requested: int | None = None, previous: int | None = None) -> None:
+        if self._sizing_columns:
+            return
+        header = self._table.horizontalHeader()
+        available = self._table.viewport().width()
+        deck_min, count_min = header.sectionSizeHint(0), header.sectionSizeHint(1)
+        if available < deck_min + count_min:
+            return  # Wait for the layout to apply the table's minimum width.
+        deck_width = round(available * self._deck_column_share) if requested is None else requested
+        deck_width = min(max(deck_width, deck_min), available - count_min)
+        # A narrow viewport can clamp the displayed split without changing the saved share.
+        if requested is not None and deck_width != previous:
+            self._deck_column_share = deck_width / available
+        self._sizing_columns = True
+        try:
+            header.resizeSection(0, deck_width)
+            header.resizeSection(1, available - deck_width)
+        finally:
+            self._sizing_columns = False
 
     def _style_period_controls(self) -> None:
         # Use Future Due's 13 px Chromium indicator and replace Anki's checked icon.

@@ -75,9 +75,10 @@ The full Desktop run covers these workflows.
   refreshes, and the FSRS-disabled state. The standalone timeline checks
   cover FSRS availability, sorting, refresh, and its window controls.
 - **Admission report.** Checks exercise the standalone menu entry, daily and
-  grouped native bars, hover dates and counts, period selection by mouse and
-  keyboard, pane and column resizing, sorting, query and chart failures,
-  rollover refresh, and profile isolation.
+  grouped native bars, the cumulative line and its count axis, hover dates and
+  counts, period selection by mouse and keyboard, proportional column resizing
+  with a manual split, sorting, query and chart failures, rollover refresh, and
+  profile isolation.
 
 To run a named check, pass its name after a new base path. For example, run
 only the fallback timer check with this command.
