@@ -12,16 +12,16 @@ Run checks from the repository root using the
 
 | Check | What it covers |
 | --- | --- |
-| Fast suite | `python -m unittest discover -s tests -v` covers assignments, limits, preset removal and rename, forecast simulation and scenarios, and trend fits. Imports require `aqt` and Qt. The suite runs without launching Desktop. |
-| Desktop acceptance | `python -m tests.desktop_check /path/to/new/disposable/base` checks the source add-on in two disposable profiles. It covers the inventory, native Deck Options, removal and rename workflows, and Predicted Daily Load. Use a new directory path and install the [Xvfb dependencies](DEVELOPMENT.md#set-up-the-test-environment). See the [developer guide](DEVELOPMENT.md#verify) for the exercised behavior. |
+| Fast suite | `python -m unittest discover -s tests -v` covers assignments, rate edits and Pause and Resume, removal and rename, deck branch moves, pooled FSRS fit and save, admission history, and forecast simulation, scenarios, and trends. Imports require `aqt` and Qt. The suite runs without launching Desktop. |
+| Desktop acceptance | `python -m tests.desktop_check /path/to/new/disposable/base` checks the source add-on in two disposable profiles. It covers submenu order and eligibility, the inventory and native Deck Options, preset tools, New Card Timeline, New Cards Admitted, and Predicted Daily Load. Use a new directory path and install the [Xvfb dependencies](DEVELOPMENT.md#set-up-the-test-environment). See the [developer guide](DEVELOPMENT.md#verify) for the exercised behavior. |
 
 Before integrating software changes, run the fast suite on the Anki version
 pinned in the [developer guide](DEVELOPMENT.md#set-up-the-test-environment)
 and record the Python, Anki, and Qt versions. Desktop `26.09.5` corresponds
 to Python package version `26.9.5` for `anki` and `aqt`. Also run Desktop
 acceptance on the pinned release for changes that affect add-on loading,
-UI, hooks, profile handling, native Deck Options, or the removal, rename,
-or forecast workflows.
+UI, hooks, profile handling, native Deck Options, preset tools, new-card
+rate workflows, or the timeline, admission report, or forecast.
 [Anki · Desktop 26.09.5](https://github.com/ankitects/anki/releases/tag/26.09.5) ·
 [PyPI · anki 26.9.5](https://pypi.org/project/anki/26.9.5/) ·
 [PyPI · aqt 26.9.5](https://pypi.org/project/aqt/26.9.5/)

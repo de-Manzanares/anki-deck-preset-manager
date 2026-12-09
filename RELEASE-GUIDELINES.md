@@ -160,17 +160,22 @@ and `__version__` in its `__init__.py`.
 
 1. In a fresh data directory, open **Tools → Add-ons → Install from file...**,
    select the built `.ankiaddon`, and restart. Confirm the add-on loads and
-   **Tools → Deck Preset Manager** opens. Use test decks to verify inventory
-   counts including an unused preset and an empty deck, open a deck's native
-   **Deck Options**, and check that the inventory reflects an assignment
-   change after the options close. In **View → Settings…**, select
-   **Flat**, restart Anki, and reopen the inventory to confirm it remembers
-   the layout.
+   **Tools → Deck Preset Manager → Preset Browser** opens. To verify a rebuild
+   of `v0.1.0`, open **Tools → Deck Preset Manager** directly. Use test decks
+   to verify counts for an unused preset and an empty deck, open a deck's
+   native **Deck Options**, and check that the inventory reflects an
+   assignment change after Deck Options closes. In **View → Settings…**,
+   select **Flat**, restart Anki, and reopen the inventory to confirm it
+   remembers the layout. For a development candidate, open **New Card
+   Timeline**, **New Cards Admitted**, and **Predicted Daily Load** from the
+   submenu. With FSRS enabled and test study history, confirm both packaged
+   charts load.
 2. For a direct-install update, install the previous published archive in a
    second data directory when one is available for that Desktop version.
    Set up and record test presets, assignments, and deck overrides. Install
-   the candidate over it and restart. Confirm one add-on entry and one menu
-   action, the expected installed version, and matching collection data.
+   the candidate over it and restart. Confirm one add-on entry and one
+   **Deck Preset Manager** entry under Anki's **Tools** menu, the expected
+   installed version, and matching collection data.
    Repeat the inventory and Deck Options checks. When a previous packaged
    version is unavailable, record why an archive upgrade is inapplicable.
    To test migration from a [copied source folder](README.md#copy-the-add-on-folder),
@@ -218,7 +223,8 @@ and `__version__` in its `__init__.py`.
    with the listing code in a fresh data directory. For updates, also use
    **Check for Updates** in the retained installation. Restart and confirm
    that the expected version loads under the same numeric ID, with one add-on
-   entry and one menu action, and that the inventory works. In the upgrade
+   entry and one **Deck Preset Manager** entry under Anki's **Tools** menu,
+   and that the inventory works. In the upgrade
    directory, compare the presets, assignments, and overrides with the data
    recorded before uploading. AnkiWeb download applies the listing ID and
    compatibility metadata, so these checks exercise the published path.

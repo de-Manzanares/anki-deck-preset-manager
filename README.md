@@ -4,9 +4,10 @@ Deck Preset Manager shows which decks in your current Anki Desktop profile
 use each saved preset. A preset is a named set of deck options that multiple
 decks can share. Use the add-on to find unused presets, see which decks share
 settings, remove unused presets, and open Anki's Deck Options for a specific
-deck. The `v0.2.0` development branch also lets you rename presets from deck
-names, move a deck branch to the top level, and compare projected study
-workloads with and without new cards.
+deck. The `v0.2.0` development branch adds bulk renaming, deck branch
+moves, new-card rate editing and Pause and Resume, and pooled FSRS fitting.
+It also adds reports for remaining new cards, past admissions, and projected
+study workload.
 
 ## Install locally
 
@@ -14,11 +15,7 @@ workloads with and without new cards.
 `git worktree list` to find it if it is already checked out. If the branch
 exists locally and has no checkout, run `git switch v0.2.0` from the
 repository root. The pinned development target is Anki Desktop `26.09.5`.
-[Rename presets from deck names](#rename-presets-from-deck-names) ·
-[Move a deck branch to the top level](#move-a-deck-branch-to-the-top-level) ·
-[New Card Timeline](#new-card-timeline) ·
-[New Cards Admitted](#new-cards-admitted) ·
-[Predicted Daily Load](#predicted-daily-load)
+[Development commands](#use-the-deck-preset-manager-menu)
 
 **Released version.** The last release is `v0.1.0`. To install it, use the
 tagged source or check out the tag with `git switch --detach v0.1.0`. That
@@ -57,14 +54,33 @@ Anki is closed before installing the archive. In Anki, open
 **Tools → Add-ons → Install from file...**, select the built `.ankiaddon`,
 and restart. Open a profile and use the menu path for your version above.
 
+## Use the Deck Preset Manager menu
+
+The development branch adds a submenu under **Tools → Deck Preset Manager**.
+The commands appear in this order.
+
+1. [Pause All New Cards](#pause-and-resume-new-cards)
+2. [Remove Unused Presets](#remove-unused-presets)
+3. [Rename Presets from Deck Names](#rename-presets-from-deck-names)
+4. [Resume All New Cards](#pause-and-resume-new-cards)
+
+The submenu then lists these windows.
+
+1. [Create Aggregate Preset](#create-an-aggregate-preset)
+2. [New Card Timeline](#new-card-timeline)
+3. [New Cards Admitted](#new-cards-admitted)
+4. [Predicted Daily Load](#predicted-daily-load)
+5. [Preset Browser](#find-presets-and-their-decks)
+
+Each command opens directly from Anki. The other windows stay open when
+you close **Preset Browser**. Switching profiles closes windows tied to the
+previous collection.
+
 ## Find presets and their decks
 
-On the development branch, each command in Anki’s **Tools → Deck Preset Manager**
-submenu opens directly. **Preset Browser** opens the inventory, where you can
-change the deck layout under **View → Settings…**. Predicted Daily Load, New
-Card Timeline, New Cards Admitted, and Create Aggregate Preset stay open when
-you close the browser.
-Switching profiles closes windows tied to the previous collection.
+Open **Preset Browser** from the development submenu. In `v0.1.0`, choose
+**Tools → Deck Preset Manager**. Change the deck layout under
+**View → Settings…**.
 
 - Use **Search** to find a preset by name or by any part of an assigned deck's
   full path, such as `Languages::French`. Search ignores case and leading or
@@ -155,8 +171,8 @@ names or no chosen source are skipped automatically. A new name must contain
 non-whitespace text and must not match another final name, ignoring case.
 Click **Rename** to apply the batch or **Cancel** to discard it. If
 the selected presets or their source decks changed, review the refreshed
-preview and confirm again. If no presets remain eligible, the manager reports
-that in its main window.
+preview and confirm again. If no presets remain eligible, Anki shows a
+message.
 
 The rename preserves deck assignments, scheduling, limits, and other preset
 settings. If Anki cannot preserve settings or scheduling, it stops before
@@ -246,7 +262,9 @@ set the shared rates to zero and clear those overrides. The collection saves
 only the values that Pause changed, including any explicit zero overrides.
 The saved values survive across Anki restarts and sync with the collection.
 
-Choose **Resume All New Cards** to compare the current and saved values.
+If there are no rates to change, the Pause preview explains that.
+Choose **Resume All New Cards** when a pause is saved to compare the current
+and saved values.
 Resume restores the captured settings on the original presets and decks
 even if you renamed, moved, or reassigned them. Later edits to captured
 rates are replaced with the saved values. Settings outside the pause, along

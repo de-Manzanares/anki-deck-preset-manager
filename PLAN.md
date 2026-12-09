@@ -19,10 +19,24 @@
   already match a source path exactly, and protects the built-in Default
   preset. Confirmed renames apply in one native Undo step.
   [Rename presets from deck names](README.md#rename-presets-from-deck-names)
-- The development branch also includes **Tools → Deck Preset Manager → Predicted Daily Load**.
-  The chart compares FSRS study workloads across five horizons, with
-  controls for a top-level deck's introduction rate and the saved rates
-  of other decks. [User guide](README.md#predicted-daily-load) ·
+- The development branch opens its tools and standalone reports directly
+  from Anki's Tools submenu. The browser supports inline new-card limit
+  edits and moves of nested deck branches to the top level. Pause and Resume
+  save and restore profile-wide new-card rates through native undoable
+  operations. [Development commands](README.md#use-the-deck-preset-manager-menu) ·
+  [Edit limits](README.md#edit-a-decks-new-card-limit) ·
+  [Move a deck branch](README.md#move-a-deck-branch-to-the-top-level) ·
+  [Pause and Resume](README.md#pause-and-resume-new-cards)
+- **Create Aggregate Preset** fits FSRS against pooled review history from
+  ordinary decks directly assigned to selected presets. Save a new preset
+  unassigned, assign it to an eligible existing deck, or create a target deck.
+  [Create an aggregate preset](README.md#create-an-aggregate-preset)
+- **New Card Timeline** estimates when decks will finish introducing their
+  remaining new cards. **New Cards Admitted** reports historical first
+  admissions and their current home decks. **Predicted Daily Load** compares
+  projected FSRS study workload across five horizons.
+  [Timeline](README.md#new-card-timeline) ·
+  [Admissions](README.md#new-cards-admitted) ·
   [Forecast implementation and checks](#predicted-daily-load)
 - The last GitHub release, `v0.1.0`, provides versioned source. Its tagged code
   passed the collection suite, Desktop acceptance, and a locally built
@@ -88,16 +102,12 @@ confirmed change into a single undo step where Anki supports it.
 
 ## Roadmap candidates
 
-- **Create a preset from pooled review history.** Let users choose source
-  decks, presets, or both. Preview the combined scope, including any
-  subdecks and the decks directly assigned to selected presets. Count each
-  review once when sources overlap and fit FSRS once on the combined review
-  history. Save the fitted parameters in a separate preset. For example,
-  combine the reviews from `X`, `Y`, and `Z` and optionally assign the new
-  preset to a separate target deck `α`. Preserve the source presets and
-  their deck assignments. Explore using Anki's custom optimization search
-  for the combined scope. Leave the policy for subsequent manual or
-  scheduled reoptimization open. [Anki manual on FSRS parameters](https://docs.ankiweb.net/manual/deck-options#fsrs-parameters)
+- **Select decks directly for aggregate fitting.** Extend the existing
+  preset-source picker to accept individual decks. Define whether a deck
+  selection includes subdecks and how to preview the combined scope.
+  Count each review once when deck and preset sources overlap.
+  [Current aggregate preset workflow](README.md#create-an-aggregate-preset) ·
+  [Anki manual on FSRS parameters](https://docs.ankiweb.net/manual/deck-options#fsrs-parameters)
 
 ## Predicted Daily Load
 
@@ -111,8 +121,8 @@ and separate tips for first introductions and later follow-ups.
 The chart starts at the current Anki study day. It offers 31, 90, 180, 270,
 and 365 days, with a 31-day default and grouped daily averages on the three
 longest horizons. It accepts a nonnegative introduction cap across a
-selected top-level deck and its subdecks. With no source selected, the
-saved-rate option applies across all ordinary decks. Regular scheduled
+selected top-level deck and its subdecks. The chart opens with no source
+selected and saved rates enabled across all ordinary decks. Regular scheduled
 study stays in scope across the collection. The user guide describes the
 limit and scenario controls. [Predicted Daily Load](README.md#predicted-daily-load)
 

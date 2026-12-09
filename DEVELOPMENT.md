@@ -57,28 +57,27 @@ check copies the source add-on into that base and creates two test profiles.
 It uses its private display for the whole run, including restarts, and stops
 before opening Anki if it cannot start or connect to that display.
 
-It checks the Anki Tools submenu and its action order, standalone previews
-and study windows, native feedback, cross-window refreshes, and window
-closure when the collection closes. It checks removal and rename eligibility
-with the Preset Browser closed, including after Undo, Redo, and profile
-switching. It also covers search and sorting,
-both deck layouts and their persistence across restarts, native Deck
-Options, refreshes and profile
-switching, and the study-day change notification and fallback timer. It
-also covers removal and rename previews and confirmations, including
-omission of presets whose names already match a source deck path. Forecast
-checks cover the chart and trends, loading and superseded renders, typed
-rate input, refresh after saved-rate and study-cutoff changes, and the
-FSRS-disabled state. New Card Timeline checks cover standalone access,
-FSRS availability, sorting and refresh, and its window controls. New Cards
-Admitted checks daily and grouped native bars, hover dates and counts, period
-controls and keyboard selection, pane and column resizing, sorting, query and
-chart failures, rollover refresh, and profile isolation. Pooled FSRS
-checks exercise preset search and selection, scope refresh, fit review, all
-three save modes, native deck-depth validation, and profile switching. The
-Desktop suite also exercises native single-preset optimization and the
-Pause and Resume previews, menu availability, and updates across the
-inventory, forecast, timeline, and profile switches.
+The full Desktop run covers these workflows.
+
+- **Tools and preset management.** Submenu order and eligibility, standalone
+  previews, native feedback, and collection-close behavior. Removal and rename
+  checks cover stale previews, eligible entries with the browser closed, and
+  menu updates after Undo, Redo, and profile switches. Aggregate fitting
+  checks cover preset selection, scope refresh, fit review, all three save
+  modes, and native deck-depth validation.
+- **Inventory and rates.** Search, sorting, both deck layouts and persistence
+  across restarts, native Deck Options and single-preset optimization, deck
+  branch moves, and study-day refresh through both change notification and
+  its fallback timer. Inline rate edits and Pause and Resume checks exercise
+  the inventory, forecast, timeline, and profile isolation.
+- **Forecast and timeline.** The forecast checks cover charts and trends,
+  loading and superseded renders, typed rate input, saved-rate and study-cutoff
+  refreshes, and the FSRS-disabled state. The standalone timeline checks
+  cover FSRS availability, sorting, refresh, and its window controls.
+- **Admission report.** Checks exercise the standalone menu entry, daily and
+  grouped native bars, hover dates and counts, period selection by mouse and
+  keyboard, pane and column resizing, sorting, query and chart failures,
+  rollover refresh, and profile isolation.
 
 To run a named check, pass its name after a new base path. For example, run
 only the fallback timer check with this command.
@@ -90,7 +89,8 @@ python -m tests.desktop_check /path/to/new/disposable/base rollover_timer
 Use the [required local checks](CI-GUIDELINES.md#required-local-checks) to
 decide which checks to run and what to record. To check the exact bytes
 intended for distribution, follow the
-[archive import and installation checks](RELEASE-GUIDELINES.md#build-the-archive).
+[archive build and import checks](RELEASE-GUIDELINES.md#build-the-archive)
+and [Desktop installation checks](RELEASE-GUIDELINES.md#verify-installation-and-upgrades).
 
 ## Verify the workload simulator
 
