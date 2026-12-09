@@ -233,17 +233,26 @@ editor. A **Today only** limit expires when Anki’s next study day begins.
 Anki’s **Undo** restores the previous value. [Install the development version](#install-locally)
 
 <a id="set-new-cards-to-zero-for-the-profile"></a>
+<a id="pause-all-new-cards"></a>
 
-## Pause all new cards
+## Pause and resume new cards
 
-Choose **Tools → Deck Preset Manager → Pause All New Cards** in Anki and
-review the current and proposed rates for every shared preset, including
-Default and unused presets. The preview also lists each ordinary deck’s
-saved **This deck** override and
-active **Today only** override. Confirm to set those shared rates to zero and
-clear the listed overrides. Every ordinary deck then uses a preset with a
-zero new-card rate. If the preview changes, review the updated values and
-confirm again. One native **Undo** restores the previous rates and overrides.
+Choose **Tools → Deck Preset Manager → Pause All New Cards** and review the
+shared preset rates, including Default and unused presets, and the ordinary
+decks with saved **This deck** or active **Today only** overrides. Confirm to
+set the shared rates to zero and clear those overrides. The collection saves
+only the values that Pause changed, including any explicit zero overrides.
+The saved values survive across Anki restarts and sync with the collection.
+
+Choose **Resume All New Cards** to compare the current and saved values.
+Resume restores the captured settings on the original presets and decks
+even if you renamed, moved, or reassigned them. Later edits to captured
+rates are replaced with the saved values. Settings outside the pause, along
+with new presets and decks, keep their current values. The preview marks
+removed presets and decks, filtered decks, and **Today only** overrides from
+a previous study day as skipped. Confirmation ends the pause even if all
+the saved rates are skipped. If either preview changes, review it and
+confirm again. Each action is one native **Undo** or **Redo** step.
 
 ## Edit in Anki Deck Options
 
@@ -327,9 +336,9 @@ the chart shows scheduled study across all ordinary decks without
 introductions.
 
 The checkbox choice stays in effect while the window is open, including
-when the chart refreshes. After a successful inline rate edit or confirmed
-zero-rate action, the manager switches the open chart back to **None**
-with saved rates checked and keeps the current horizon. A valid typed
+when the chart refreshes. After a successful inline rate edit, Pause, or
+Resume, the manager switches the open chart back to **None** with saved
+rates checked and keeps the current horizon. A valid typed
 rate applies one second after the last edit, or immediately when you
 press Enter. During a rate-only update, the previous complete chart
 stays visible with a loading message until the new chart is ready. The
