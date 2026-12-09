@@ -1,7 +1,7 @@
 """Exercise the installed add-on in isolated Anki Desktop profiles."""
 
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from math import ceil, floor, log10
 from pathlib import Path
 import re
@@ -75,8 +75,11 @@ class DesktopCheck:
         actions = menu.actions()
         assert [None if action.isSeparator() else action.text() for action in actions] == [
             "Pause All New Cards", "Remove Unused Presets", "Rename Presets from Deck Names",
-            "Resume All New Cards", None, "Create Aggregate Preset", "New Card Timeline", "Predicted Daily Load", "Preset Browser",
+            "Resume All New Cards", None, "Create Aggregate Preset", "New Card Timeline", "New Cards Admitted",
+            "Predicted Daily Load", "Preset Browser",
         ]
+        assert all(not action.text().rstrip("…").startswith("New Cards Admitted")
+                   for action in self.mw.form.menuTools.actions())
         for action in actions[:-1]:
             if action.isSeparator():
                 continue
@@ -2279,6 +2282,235 @@ class DesktopCheck:
         self.tool_action("New Card Timeline").trigger()
         return self.wait_for_window("New Card Timeline")
 
+    def new_cards_admitted(self):
+        original_profile = self.mw.pm.name
+        profile = "New Cards Admitted Test"
+        self.mw.pm.create(profile)
+        self.switch_profile(profile)
+        col = self.mw.col
+        model = col.models.by_name("Basic")
+        col.set_config("fsrs", False)
+        try:
+            rollover_hour = col.get_preferences().scheduling.rollover
+            today = (datetime.now() - timedelta(hours=rollover_hour)).date()
+            for name, count in (("Admitted A", 2), ("Admitted B", 11), ("Admitted C::Nested", 1)):
+                deck = add_deck(col, name, DEFAULT_DECK_CONF_ID)
+                for i in range(count):
+                    note = col.new_note(model)
+                    note["Front"] = f"{name} {i}"
+                    col.add_note(note, deck)
+                    card = note.cards()[0]
+                    card.start_timer()
+                    col.sched.answerCard(card, 4)
+                    days_ago = 60 if name.endswith("Nested") else 2 if name.endswith(" A") else 0
+                    if days_ago:
+                        previous_day = datetime.combine(
+                            today - timedelta(days=days_ago), datetime.min.time(),
+                        ) + timedelta(hours=rollover_hour + 1)
+                        col.db.execute(
+                            "UPDATE revlog SET id = ? WHERE cid = ?",
+                            int(previous_day.timestamp() * 1000) + i, card.id,
+                        )
+            action = self.tool_action("New Cards Admitted")
+            assert action.isEnabled()
+            action.trigger()
+            report = self.wait_for_window("New Cards Admitted")
+            assert not self.visible_window("Deck Preset Manager")
+            period = report.findChild(QComboBox)
+            table = report.findChild(QTableWidget)
+            assert table.horizontalHeaderItem(0).text() == "Current home deck"
+
+            def label_contains(message):
+                return any(label.isVisible() and message in label.text()
+                           for label in report.findChildren(QLabel))
+
+            assert [period.itemText(i) for i in range(period.count())] == [
+                "1 month", "3 months", "6 months", "9 months", "12 months",
+            ]
+            assert period.currentText() == "1 month"
+            wait_until(lambda: label_contains("13 cards admitted"), "the default collection total")
+            assert text_rows(table) == ["Admitted B", "Admitted A"]
+            assert text_rows(table, 1) == ["11", "2"]
+            assert label_contains(today.isoformat())
+            web = report.findChild(StatsWebView)
+
+            def bins(first, last):
+                def ready_bars():
+                    bars = self.eval_web(web, """
+                        Array.from(document.querySelectorAll(
+                            "[data-admitted-ready] g.bars rect[data-admitted-start]"
+                        ), bar => ({
+                            start: bar.dataset.admittedStart, end: bar.dataset.admittedEnd,
+                            count: bar.__data__.reduce((sum, [, count]) => sum + count, 0),
+                            nativeFill: bar.getAttribute("fill")
+                        }))
+                    """)
+                    if (web.isVisible() and bars and bars[0]["start"] == first.isoformat()
+                            and bars[-1]["end"] == last.isoformat()):
+                        return bars
+                bars = wait_until(ready_bars, "the admitted report's native histogram")
+                cursor = first
+                for bar in bars:
+                    assert bar["nativeFill"]
+                    assert cursor.isoformat() == bar["start"]
+                    cursor = datetime.fromisoformat(bar["end"]).date() + timedelta(days=1)
+                assert cursor == last + timedelta(days=1)
+                assert sum(bar["count"] for bar in bars) == sum(map(int, text_rows(table, 1)))
+                assert self.eval_web(web, """
+                    !document.querySelector("#admitted-chart").innerText.includes("Future Due")
+                        && !document.querySelector(".forecast-trends")
+                        && document.querySelector("#admitted-chart .x-ticks")
+                        && document.querySelector("#admitted-chart .y-ticks") !== null
+                """)
+                return bars
+
+            def hover(start):
+                return self.eval_web(web, f"""
+                    (() => {{
+                        const target = document.querySelector('g.hover-columns rect[data-admitted-start="{start}"]');
+                        target.dispatchEvent(new PointerEvent("pointermove", {{bubbles: true}}));
+                        return document.querySelector(".admitted-detail").textContent;
+                    }})()
+                """)
+
+            first_day = datetime.fromisoformat(next(
+                label.text().splitlines()[0].split(" to ")[0]
+                for label in report.findChildren(QLabel) if "13 cards admitted" in label.text()
+            )).date()
+            daily = bins(first_day, today)
+            assert all(bar["start"] == bar["end"] for bar in daily)
+            assert [(bar["start"], bar["count"]) for bar in daily if bar["count"]] == [
+                ((today - timedelta(days=2)).isoformat(), 2), (today.isoformat(), 11),
+            ]
+            assert hover(first_day) == f"{first_day}\n0 cards admitted"
+            assert hover(today) == f"{today}\n11 cards admitted"
+
+            table.sortItems(1, Qt.SortOrder.AscendingOrder)
+            assert text_rows(table, 1) == ["2", "11"]
+            table.sortItems(0, Qt.SortOrder.AscendingOrder)
+            assert text_rows(table) == ["Admitted A", "Admitted B"]
+            period.setCurrentIndex(1)
+            wait_until(lambda: label_contains("14 cards admitted"), "the three-month total")
+            assert text_rows(table) == ["Admitted A", "Admitted B", "Admitted C::Nested"]
+
+            from anki_deck_preset_manager import new_cards_admitted_dialog
+
+            read = new_cards_admitted_dialog.read_new_cards_admitted
+            three_months = read(col, 3)
+            grouped = bins(three_months.start, today)
+            assert any(bar["start"] != bar["end"] for bar in grouped)
+            assert any(bar["count"] == 0 for bar in grouped)
+            older = next(bar for bar in grouped if bar["count"] == 1)
+            assert hover(older["start"]) == f"{older['start']} to {older['end']}\n1 card admitted"
+            last = grouped[-1]
+            last_label = last["start"] if last["start"] == last["end"] else f"{last['start']} to {last['end']}"
+            assert hover(last["start"]) == f"{last_label}\n{last['count']} cards admitted"
+
+            chart = new_cards_admitted_dialog.AdmittedChart
+            with patch.object(chart, "show_report", side_effect=OSError("test chart asset unavailable")):
+                period.setCurrentIndex(2)
+                wait_until(lambda: label_contains("14 cards admitted")
+                           and label_contains("Unable to draw the chart."), "the report without a chart")
+                assert not web.isVisible()
+                assert text_rows(table, 1) == ["2", "11", "1"]
+
+            original = read(col, 3)
+            with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted",
+                              return_value=replace(original, rows=(("Admitted A", 1),),
+                                                   daily=(1,) + (0,) * (len(original.daily) - 1))):
+                period.setCurrentIndex(1)
+                wait_until(lambda: label_contains("1 card admitted"), "a singular report total")
+            with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted",
+                              return_value=replace(original, rows=(("Admitted A", 1234),),
+                                                   daily=(1234,) + (0,) * (len(original.daily) - 1))):
+                period.setCurrentIndex(2)
+                wait_until(lambda: label_contains("1,234 cards admitted"), "a formatted report total")
+
+            with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted",
+                              side_effect=RuntimeError("test load error")):
+                period.setCurrentIndex(1)
+                wait_until(lambda: label_contains("Unable to load"), "retryable report failure")
+            retry = next(button for button in report.findChildren(QPushButton)
+                         if button.text() == "Retry")
+            assert retry.isVisible() and not web.isVisible() and table.rowCount() == 0
+            retry.click()
+            wait_until(lambda: label_contains("14 cards admitted"), "the successful retry")
+
+            cutoff = read(col, 1).next_rollover
+            rollover_reads = []
+
+            def near_rollover(active_col, months):
+                if not rollover_reads:
+                    snapshot = read(active_col, months, now=cutoff - 1)
+                    rollover_reads.append(snapshot)
+                    return replace(snapshot, next_rollover=time.time() + 0.25)
+                snapshot = read(active_col, months, now=cutoff)
+                rollover_reads.append(snapshot)
+                return snapshot
+
+            with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted", near_rollover):
+                period.setCurrentIndex(0)
+                wait_until(lambda: len(rollover_reads) == 2
+                           and label_contains(rollover_reads[1].end.isoformat()),
+                           "the report to refresh at the next study-day cutoff")
+            assert rollover_reads[1].end == rollover_reads[0].end + timedelta(days=1)
+            bins(rollover_reads[1].start, rollover_reads[1].end)
+
+            entered, release = Event(), Event()
+            called = []
+
+            def controlled_read(active_col, months):
+                called.append(months)
+                snapshot = read(active_col, months)
+                if months == 9:
+                    entered.set()
+                    if not release.wait(6):
+                        raise AssertionError("test did not release the report query")
+                return snapshot
+
+            with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted", controlled_read):
+                period.setCurrentIndex(3)
+                try:
+                    wait_until(entered.is_set, "the pending nine-month query")
+                    period.setCurrentIndex(4)
+                    period.setCurrentIndex(0)
+                    assert not table.isVisible()
+                finally:
+                    release.set()
+                wait_until(lambda: label_contains("13 cards admitted"), "the latest period only")
+            assert called == [9, 1]
+            assert text_rows(table) == ["Admitted A", "Admitted B"]
+
+            entered.clear()
+            release.clear()
+            unloaded = []
+            closed = []
+            report.finished.connect(closed.append)
+            with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted", controlled_read):
+                period.setCurrentIndex(3)
+                try:
+                    wait_until(entered.is_set, "the pending old-profile query")
+                    self.mw.unloadProfile(lambda: unloaded.append(True))
+                finally:
+                    release.set()
+                wait_until(lambda: unloaded, "the old profile to unload")
+                assert closed and self.mw.col is None and not self.action.isEnabled()
+                self.mw.pm.openProfile("Other Profile")
+                loaded = []
+                self.mw.loadProfile(lambda: loaded.append(True))
+                wait_until(lambda: loaded, "the other profile to load")
+                assert action.isEnabled()
+                action.trigger()
+                other = self.wait_for_window("New Cards Admitted")
+                wait_until(lambda: any("0 cards admitted" in label.text()
+                                       for label in other.findChildren(QLabel)),
+                           "an empty report for the other profile")
+                assert other.findChild(QTableWidget).rowCount() == 0
+                other.close()
+        finally:
+            if self.mw.col is not None:
+                self.switch_profile(original_profile)
+
     def forecast_new_card_timeline(self):
         col = self.mw.col
         original_fsrs = col.get_config("fsrs")
@@ -4187,7 +4419,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
             desktop = DesktopCheck(base)
             for name in checks or [
                 "native_tools_menu", "native_menu_eligibility", "native_tool_feedback", "native_preview_lifecycle",
-                "forecast_new_card_timeline", "new_card_timeline_window_controls",
+                "forecast_new_card_timeline", "new_card_timeline_window_controls", "new_cards_admitted",
                 "source_picker", "source_fit", "source_new_deck",
                 "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
                 "default_layout", "branch_move", "snapshot", "window_controls", "review_limits", "list", "double_click",

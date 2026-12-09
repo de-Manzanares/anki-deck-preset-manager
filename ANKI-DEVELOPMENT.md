@@ -20,7 +20,7 @@ Use documented hooks and filters to connect add-on behavior to Anki. Consult the
 
 Gather UI inputs and update Qt on the main thread. Use `QueryOp` for long-running read-only or non-undoable work and `CollectionOp` for undoable collection changes. Anki serializes collection operations by default. Prefer a native operation wrapper when it matches the intended mutation. Consult the background guide for callbacks and the current desktop deck operations for wrappers and their arguments, including `update_deck_configs`. [Background Operations](https://docs.ankiweb.net/addons/background-ops), [Anki source · Desktop deck operation wrappers](https://github.com/ankitects/anki/blob/main/qt/aqt/operations/deck.py)
 
-## Predicted Daily Load chart integration
+## Native Stats chart integration
 
 Predicted Daily Load hosts the bundled Stats page in its own Anki Stats webview. A
 page-scoped script supplies a synthetic Future Due protobuf response, isolates
@@ -30,6 +30,12 @@ The adapter does not edit installed resources or persist
 graph preferences. Verify the response fields, native daily bin binding,
 interactions, the visible chart heading, and ordinary Stats isolation on the pinned
 release when upgrading Anki.
+
+New Cards Admitted uses the same native histogram and a synthetic response
+built from its read-only collection snapshot. The adapter relabels each bar
+with the historical study date or date range it represents. Verify the oldest
+and newest bars, dates with zero admissions, grouped counts, and the absence of
+forecast elements on the pinned release.
 [Anki 26.09.5 Future Due component](https://github.com/ankitects/anki/blob/c2d0ab093763cc00321732deca7725adb645b832/ts/routes/graphs/FutureDue.svelte) ·
 [Anki 26.09.5 histogram renderer](https://github.com/ankitects/anki/blob/c2d0ab093763cc00321732deca7725adb645b832/ts/routes/graphs/histogram-graph.ts)
 

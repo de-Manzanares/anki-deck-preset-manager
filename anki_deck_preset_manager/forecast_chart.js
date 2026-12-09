@@ -7,36 +7,9 @@
 (() => {
     if (location.pathname !== "/graphs") return;
 
-    let { days, zeroNew, firstDate, generation, graphs, trends: fits, bucketWidth, scaleAnchor } = forecastPayload;
-    const { preferences, nativeTitle, title, renderTimeoutMs } = forecastPayload;
-    const fetchNative = window.fetch.bind(window);
-    window.fetch = (input, options) => {
-        const url = new URL(input instanceof Request ? input.url : input, location.href);
-        const method = options?.method ?? (input instanceof Request ? input.method : "GET");
-        if (method !== "POST" || url.origin !== location.origin) return fetchNative(input, options);
-        const replies = {
-            "/_anki/graphs": graphs,
-            "/_anki/getGraphPreferences": preferences,
-            "/_anki/setGraphPreferences": "",
-        };
-        if (!Object.hasOwn(replies, url.pathname)) {
-            if (url.pathname !== "/_anki/i18nResources") return fetchNative(input, options);
-            // i18n is the one shared application RPC the page actually needs.
-            // An aborted forecast startup must not open Anki's blocking alert.
-            return fetchNative(input, options).catch(error => {
-                if (error.name !== "TypeError") throw error;
-                return fetchNative(input, options).catch(retryError => {
-                    if (retryError.name !== "TypeError") throw retryError;
-                    console.warn("Forecast could not load Anki translations", retryError);
-                    throw new DOMException("Forecast translations unavailable", "AbortError");
-                });
-            });
-        }
-        const bytes = Uint8Array.from(atob(replies[url.pathname]), char => char.charCodeAt(0));
-        return Promise.resolve(new Response(bytes, {
-            headers: { "Content-Type": "application/binary" }
-        }));
-    };
+    let { days, zeroNew, firstDate, generation, graphs, trends: fits, bucketWidth, scaleAnchor } = histogramPayload;
+    const { preferences, nativeTitle, title, renderTimeoutMs } = histogramPayload;
+    installHistogramRequests(() => graphs, preferences);
 
     document.addEventListener("DOMContentLoaded", () => {
         const loadingStyle = document.createElement("style");
@@ -47,14 +20,6 @@
     const svgNamespace = "http://www.w3.org/2000/svg";
     const introductionColor = "#398dce";
     const followUpColor = "#d98c39";
-
-    function bridge(command) {
-        if (typeof pycmd === "function") {
-            pycmd(command);
-        } else {
-            setTimeout(() => bridge(command), 50);
-        }
-    }
 
     function makeGradient(defs, id) {
         const gradient = document.createElementNS(svgNamespace, "linearGradient");
@@ -83,12 +48,7 @@
     }
 
     function onlyShowFutureDue(card, container) {
-        for (const sibling of container.parentElement.children) {
-            if (sibling !== container) sibling.hidden = true;
-        }
-        for (const sibling of container.children) {
-            if (sibling !== card) sibling.hidden = true;
-        }
+        isolateHistogram(card, container);
         const style = document.createElement("style");
         style.textContent = `
             body { margin: 0; overflow: hidden; }
@@ -198,16 +158,9 @@
     }
 
     function setup() {
-        const heading = Array.from(document.querySelectorAll(".graphs-container h1"))
-            .find(element => element.textContent.trim() === nativeTitle.trim());
-        const card = heading?.closest(".graphs-container > *");
-        const svg = card?.querySelector("svg:has(g.bars)");
-        const bars = svg?.querySelector("g.bars");
-        const hoverColumns = svg?.querySelector("g.hover-columns");
-        // GraphRange.AllTime in the pinned bundled Future Due component.
-        const all = card?.querySelector('input[type="radio"][value="3"]');
-        const search = document.getElementById("statisticsSearchText");
-        if (!bars || !hoverColumns || !all || !search) return;
+        const histogram = findFutureDue(nativeTitle);
+        if (!histogram) return;
+        const { heading, card, svg, bars, hoverColumns, all, search } = histogram;
 
         mountObserver.disconnect();
         heading.textContent = title;
@@ -356,7 +309,7 @@
             if (ready) return;
             ready = true;
             document.documentElement.dataset.forecastReady = generation;
-            bridge(`forecast-ready:${generation}`);
+            histogramBridge(`forecast-ready:${generation}`);
         }
 
         function queueDraw() {
@@ -480,7 +433,7 @@
             presenting = request;
             page.forecastVisible = "";
             requestAnimationFrame(() => requestAnimationFrame(() => {
-                if (presenting === request) bridge(`forecast-presented:${request}`);
+                if (presenting === request) histogramBridge(`forecast-presented:${request}`);
             }));
         };
         window.activateForecast = request => {

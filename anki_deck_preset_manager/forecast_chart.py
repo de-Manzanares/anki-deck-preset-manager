@@ -1,24 +1,19 @@
 """Host Anki's bundled Future Due renderer in the forecast window."""
 
-from base64 import b64encode
 from dataclasses import dataclass
 from datetime import date
 from json import dumps
 from math import ceil
-from pathlib import Path
 
-from anki.stats_pb2 import GraphPreferences, GraphsResponse
 from aqt.qt import QLabel, QResizeEvent, QTimer, QWidget, QWebEngineScript, pyqtSignal
-from aqt.utils import tr
 from aqt.webview import StatsWebView
-from google.protobuf.message import Message
 
 
 from .forecast_view import ForecastSeries
+from .native_histogram import RENDER_TIMEOUT_MS, graph_response, histogram_script, load_histogram
 
 
 TITLE = "Predicted Daily Load"
-RENDER_TIMEOUT_MS = 8000
 # Pinned Future Due uses D3 ticks over [0, horizon] with a target of
 # min(70, horizon) bins. The long ranges are exact multiples of their bins.
 FORECAST_RANGES = {
@@ -34,16 +29,6 @@ FORECAST_RANGES = {
 class _ChartData:
     series: ForecastSeries
     first_date: date
-
-
-def _initialize_messages(message: Message) -> None:
-    # The bundled Stats page renders sibling graphs from the same response.
-    # Supply their empty message fields without querying collection statistics.
-    for field in message.DESCRIPTOR.fields:
-        if field.message_type is not None and not field.is_repeated:
-            child = getattr(message, field.name)
-            child.SetInParent()
-            _initialize_messages(child)
 
 
 def _trend_coefficients(
@@ -69,17 +54,6 @@ def _trend_coefficients(
     return fit(zero_new), fit(tuple(map(sum, days)))
 
 
-def _graph_response(days: tuple[tuple[int, int, int], ...], scale_anchor: int) -> str:
-    response = GraphsResponse()
-    _initialize_messages(response)
-    response.future_due.future_due.update({day: sum(counts) for day, counts in enumerate(days)})
-    # Future Due's All range uses the largest key as its right boundary.
-    # For these horizons that key falls in a bin of width zero. Its count
-    # gives the native y scale room for fits above the tallest real bar.
-    response.future_due.future_due[len(days)] = scale_anchor
-    return b64encode(response.SerializeToString()).decode("ascii")
-
-
 class ForecastChart(StatsWebView):
     close_requested = pyqtSignal()
     ready = pyqtSignal(int)
@@ -89,7 +63,7 @@ class ForecastChart(StatsWebView):
         super().__init__(parent)
         self.setAccessibleName("Predicted Daily Load chart of distinct cards")
         self.setMinimumHeight(260)
-        self._script_source = Path(__file__).with_name("forecast_chart.js").read_text(encoding="utf-8")
+        self._script_source = histogram_script("forecast_chart.js")
         self._script: QWebEngineScript | None = None
         self._generation = 0
         self._page_started = False
@@ -160,7 +134,7 @@ class ForecastChart(StatsWebView):
             "days": data.series.days,
             "zeroNew": data.series.zero_new,
             "firstDate": data.first_date.isoformat(),
-            "graphs": _graph_response(data.series.days, scale_anchor),
+            "graphs": graph_response(map(sum, data.series.days), scale_anchor),
             "trends": trends,
             "bucketWidth": bucket_width,
             "scaleAnchor": scale_anchor,
@@ -176,23 +150,8 @@ class ForecastChart(StatsWebView):
             # painted through navigation as well as final publication.
             self._cover_staged_page()
         self._page_started = True
-        prefs = GraphPreferences(browser_links_supported=False, future_due_show_backlog=False)
-        payload["nativeTitle"] = tr.statistics_future_due_title()
         payload["title"] = TITLE
-        payload["renderTimeoutMs"] = RENDER_TIMEOUT_MS
-        payload["preferences"] = b64encode(prefs.SerializeToString()).decode("ascii")
-        scripts = self.page().scripts()
-        if self._script is not None:
-            scripts.remove(self._script)
-        script = QWebEngineScript()
-        script.setName("Deck Preset Manager forecast")
-        script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
-        script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
-        script.setRunsOnSubFrames(False)
-        script.setSourceCode("const forecastPayload = " + dumps(payload) + ";\n" + self._script_source)
-        scripts.insert(script)
-        self._script = script
-        self.load_sveltekit_page("graphs", cache_bust=True)
+        self._script = load_histogram(self, self._script_source, payload, self._script)
 
     def _chart_command(self, command: str) -> None:
         if command == "close":

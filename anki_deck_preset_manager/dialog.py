@@ -74,6 +74,7 @@ from .new_card_rates import (
     zero_new_card_rates,
 )
 from .new_card_timeline_dialog import TITLE as TIMELINE_TITLE, NewCardTimelineDialog
+from .new_cards_admitted_dialog import TITLE as ADMITTED_TITLE, NewCardsAdmittedDialog
 from .rate_widgets import DeckRateEditor, ResumeRatePreview, ZeroRatePreview
 from .removal import (
     RemovalPreview,
@@ -441,6 +442,7 @@ class PresetManager:
             SOURCE_PREVIEW_TITLE, lambda: self._launch(_PresetSession.open_source_preview)
         )
         self._menu.addAction(TIMELINE_TITLE, lambda: self._launch(_PresetSession.open_timeline))
+        self._menu.addAction(ADMITTED_TITLE, lambda: self._launch(_PresetSession.open_admitted))
         self._menu.addAction(FORECAST_TITLE, lambda: self._launch(_PresetSession.open_forecast))
         self._menu.addAction("Preset Browser", lambda: self._launch(_PresetSession.open_browser))
         gui_hooks.profile_did_open.append(self._profile_opened)
@@ -507,6 +509,7 @@ class _PresetSession:
         self._dialog: PresetDialog | None = None
         self._forecast: ForecastDialog | None = None
         self._timeline: NewCardTimelineDialog | None = None
+        self._admitted: NewCardsAdmittedDialog | None = None
         self._source_preview: SourcePreview | None = None
         self._preview: QDialog | None = None
         self._pending = False
@@ -527,7 +530,10 @@ class _PresetSession:
     def close(self) -> None:
         self._col = None
         closeTooltip()
-        for window in (self._preview, self._forecast, self._timeline, self._source_preview, self._dialog):
+        for window in (
+            self._preview, self._forecast, self._timeline, self._admitted,
+            self._source_preview, self._dialog,
+        ):
             if window is not None:
                 window.close()
 
@@ -535,6 +541,8 @@ class _PresetSession:
         if self._dialog is not None:
             self._dialog.refresh()
         self._refresh_study_estimates()
+        if self._admitted is not None:
+            self._admitted.refresh()
 
     def operation_executed(self, changes: OpChanges, initiator: object | None) -> None:
         if changes.deck or changes.deck_config:
@@ -547,6 +555,8 @@ class _PresetSession:
             self.refresh_rate_actions()
         if changes.deck or changes.deck_config or changes.card or changes.config:
             self._refresh_study_estimates()
+        if self._admitted is not None and (changes.deck or changes.card or changes.config):
+            self._admitted.refresh()
 
     def open_browser(self) -> None:
         col = self._col
@@ -585,6 +595,18 @@ class _PresetSession:
 
     def _timeline_closed(self) -> None:
         self._timeline = None
+
+    def open_admitted(self) -> None:
+        col = self._col
+        if col is None:
+            return
+        if self._admitted is None:
+            self._admitted = NewCardsAdmittedDialog(self._mw, col)
+            self._admitted.finished.connect(self._admitted_closed)
+        _show_window(self._admitted)
+
+    def _admitted_closed(self) -> None:
+        self._admitted = None
 
     def open_source_preview(self) -> None:
         col = self._col
