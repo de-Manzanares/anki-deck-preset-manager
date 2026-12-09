@@ -1543,6 +1543,7 @@ class DesktopCheck:
         assert not self.visible_window("Deck Preset Manager")
         buttons = {button.text(): button for button in picker.findChildren(QPushButton)}
         fit = buttons["Fit FSRS"]
+        visualize = buttons["Visualize FSRS Schedule"]
         cancel = buttons["Cancel Fit"]
         save = buttons["Save Preset"]
         name = next(edit for edit in picker.findChildren(QLineEdit)
@@ -1557,6 +1558,7 @@ class DesktopCheck:
         )
         assert targets is not None, "A fitted preset needs an optional target deck picker"
         assert not fit.isEnabled() and not save.isVisible()
+        assert visualize.isVisible() and not visualize.isEnabled()
         presets = next(
             view for view in picker.findChildren(QListWidget)
             if view.accessibleName() == "Source presets"
@@ -1594,6 +1596,7 @@ class DesktopCheck:
         wait_until(params.isVisible, "fit result to display")
         weights_text = ", ".join(f"{weight:.9g}" for weight in expected)
         assert params.toPlainText() == weights_text
+        assert visualize.isEnabled()
         assert preset_ids() == before
         assert not save.isEnabled()
         assert targets.currentText() == "Leave unassigned"
@@ -1662,6 +1665,7 @@ class DesktopCheck:
         )
         assert params.isVisible() and params.toPlainText() == weights_text
         assert name.text() == "Spring term" and not save.isEnabled()
+        assert visualize.isEnabled()
         assert any(label.isVisible() and "Choose a target again" in label.text()
                    for label in picker.findChildren(QLabel))
         assert preset_ids() == before | {new_id}
@@ -1770,6 +1774,10 @@ class DesktopCheck:
         assert not deck_name.isVisible()
         targets.setCurrentText("Create new deck…")
         assert deck_name.isVisible() and not save.isEnabled()
+        deck_name.setText("  sTUDY :: Initial  ")
+        assert preset_name.text() == "Study::Initial" and save.isEnabled()
+        deck_name.clear()
+        assert preset_name.text() == "" and not save.isEnabled()
         preset_name.setText("Fit for Physics")
         assert not save.isEnabled()
         deck_name.setText("Study::Collision")
