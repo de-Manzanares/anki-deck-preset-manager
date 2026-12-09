@@ -57,16 +57,23 @@ from .move import (
     read_move_preview,
 )
 from .new_card_rates import (
+    PAUSE_TITLE,
+    RESUME_TITLE,
     RateScope,
+    ResumePreview,
     StaleDeckRate,
+    StaleResumePreview,
     StaleZeroPreview,
     ZeroPreview,
     edit_deck_rate,
+    rate_action_availability,
+    read_resume_preview,
     read_zero_preview,
+    resume_new_card_rates,
     zero_new_card_rates,
 )
 from .new_card_timeline_dialog import TITLE as TIMELINE_TITLE, NewCardTimelineDialog
-from .rate_widgets import ZERO_TITLE, DeckRateEditor, ZeroRatePreview
+from .rate_widgets import DeckRateEditor, ResumeRatePreview, ZeroRatePreview
 from .removal import (
     RemovalPreview,
     StaleRemoval,
@@ -412,10 +419,14 @@ class PresetManager:
             self._menu.addAction(
                 f"{RENAME_TITLE}…", lambda: self._launch(_PresetSession.preview_rename)
             ),
-            self._menu.addAction(
-                f"{ZERO_TITLE}…", lambda: self._launch(_PresetSession.preview_zero_rates)
-            ),
         )
+        self._pause_action = self._menu.addAction(
+            PAUSE_TITLE, lambda: self._launch(_PresetSession.preview_zero_rates)
+        )
+        self._resume_action = self._menu.addAction(
+            RESUME_TITLE, lambda: self._launch(_PresetSession.preview_resume_rates)
+        )
+        self._menu.aboutToShow.connect(self._refresh_rate_actions)
         self._menu.addAction(f"{FORECAST_TITLE}…", lambda: self._launch(_PresetSession.open_forecast))
         self._menu.addAction(f"{TIMELINE_TITLE}…", lambda: self._launch(_PresetSession.open_timeline))
         self._menu.addAction(
@@ -446,7 +457,9 @@ class PresetManager:
                 return
             self._collection_closing(self._mw.col)
         if self._profile_active and col is not None and self._mw.col is col:
-            self._session = _PresetSession(self._mw, col, self._edit_actions)
+            self._session = _PresetSession(
+                self._mw, col, self._edit_actions, self._pause_action, self._resume_action,
+            )
             self._menu.setEnabled(True)
 
     def _collection_closing(self, _col: Collection | None) -> None:
@@ -454,6 +467,10 @@ class PresetManager:
         if self._session is not None:
             self._session.close()
             self._session = None
+
+    def _refresh_rate_actions(self) -> None:
+        if self._session is not None:
+            self._session.refresh_rate_actions()
 
     def _day_changed(self) -> None:
         if self._session is not None and self._session.active:
@@ -467,10 +484,16 @@ class PresetManager:
 class _PresetSession:
     """Own the collection-specific windows opened by Anki's Tools submenu."""
 
-    def __init__(self, mw: AnkiQt, col: Collection, edit_actions: tuple[QAction, ...]) -> None:
+    def __init__(
+        self, mw: AnkiQt, col: Collection, edit_actions: tuple[QAction, ...],
+        pause_action: QAction, resume_action: QAction,
+    ) -> None:
         self._mw = mw
         self._col: Collection | None = col
         self._edit_actions = edit_actions
+        self._pause_action = pause_action
+        self._resume_action = resume_action
+        self._can_pause, self._can_resume = rate_action_availability(col)
         self._dialog: PresetDialog | None = None
         self._forecast: ForecastDialog | None = None
         self._timeline: NewCardTimelineDialog | None = None
@@ -508,6 +531,8 @@ class _PresetSession:
             self._dialog.collection_changed(initiator)
         if self._source_preview is not None and (changes.deck or changes.deck_config):
             self._source_preview.refresh()
+        if changes.config:
+            self.refresh_rate_actions()
         if changes.deck or changes.deck_config or changes.card or changes.config:
             self._refresh_study_estimates()
 
@@ -586,6 +611,14 @@ class _PresetSession:
             ready = self._can_edit()
             for action in self._edit_actions:
                 action.setEnabled(ready)
+            self._pause_action.setEnabled(ready and self._can_pause)
+            self._resume_action.setEnabled(ready and self._can_resume)
+
+    def refresh_rate_actions(self) -> None:
+        col = self._col
+        if col is not None and col.db is not None and self.owns(self._mw.col):
+            self._can_pause, self._can_resume = rate_action_availability(col)
+            self.update_edit_actions()
 
     def _update_controls(self) -> None:
         self.update_edit_actions()
@@ -675,7 +708,8 @@ class _PresetSession:
             self._dialog.show_feedback(message)
 
     def preview_zero_rates(self) -> None:
-        self._start_preview(read_zero_preview, self._show_zero_preview, self._report_zero_error)
+        if self._can_pause:
+            self._start_preview(read_zero_preview, self._show_zero_preview, self._report_zero_error)
 
     def _show_zero_preview(self, snapshot: ZeroPreview, *, stale: bool = False) -> None:
         preview = ZeroRatePreview(self._mw, snapshot, stale=stale)
@@ -685,7 +719,7 @@ class _PresetSession:
         if result == QDialog.DialogCode.Accepted and snapshot.has_changes:
             def succeeded() -> None:
                 self.use_saved_rates()
-                self._report("Set new cards to zero for this profile.")
+                self._report("Paused new cards for this profile.")
 
             self._apply(lambda col: zero_new_card_rates(col, snapshot), succeeded, self._report_zero_error)
 
@@ -693,7 +727,37 @@ class _PresetSession:
         if isinstance(error, StaleZeroPreview):
             self._show_zero_preview(error.preview, stale=True)
         else:
-            self._report(f"Unable to set new cards to zero. {error}")
+            self.refresh_rate_actions()
+            self._report(f"Unable to pause new cards. {error}")
+
+    def preview_resume_rates(self) -> None:
+        if self._can_resume:
+            self._start_preview(
+                read_resume_preview, self._show_resume_preview, self._report_resume_error,
+            )
+
+    def _show_resume_preview(self, snapshot: ResumePreview, *, stale: bool = False) -> None:
+        preview = ResumeRatePreview(self._mw, snapshot, stale=stale)
+
+        def finished(result: int) -> None:
+            if result == QDialog.DialogCode.Accepted:
+                self._apply(
+                    lambda col: resume_new_card_rates(col, snapshot),
+                    succeeded, self._report_resume_error,
+                )
+
+        def succeeded() -> None:
+            self.use_saved_rates()
+            self._report("Ended the pause for new cards.")
+
+        self._open_preview(preview, finished)
+
+    def _report_resume_error(self, error: Exception) -> None:
+        if isinstance(error, StaleResumePreview):
+            self._show_resume_preview(error.preview, stale=True)
+        else:
+            self.refresh_rate_actions()
+            self._report(f"Unable to resume new cards. {error}")
 
     def preview_rename(self) -> None:
         def ready(snapshot: RenamePreview) -> None:

@@ -248,7 +248,19 @@ class ZeroNewCardRatesTest(unittest.TestCase):
 
         old_presets, old_decks = self.state()
         changes = self.rates.zero_new_card_rates(col, preview)
-        self.assertTrue(changes.deck_config and changes.deck)
+        self.assertTrue(changes.deck_config and changes.deck and changes.config)
+        record = col.get_config(self.rates.PAUSED_RATES_KEY)
+        self.assertEqual(record["version"], 1)
+        self.assertEqual(record["day"], col.sched.today)
+        self.assertNotIn(DEFAULT_DECK_ID, {row[0] for row in record["decks"]})
+        self.assertEqual(col.decks.get_legacy(DEFAULT_DECK_ID)["newLimitToday"],
+                         {"limit": 3, "today": col.sched.today - 1})
+        self.assertEqual(dict(record["presets"]), {row.id: row.rate for row in preview.presets})
+        self.assertEqual(
+            {did: (recurring, today) for did, recurring, today in record["decks"]},
+            {did: (row.limit.this_deck, row.limit.today) for did, row in overrides.items()},
+        )
+        self.assertEqual(col.undo_status().undo, "Pause All New Cards")
         new_presets, new_decks = self.state()
         for preset_id, saved in new_presets.items():
             before = old_presets[preset_id]
@@ -270,8 +282,10 @@ class ZeroNewCardRatesTest(unittest.TestCase):
         self.assertEqual(col.get_card(card_id)._to_backend_card(), card_before)
         col.undo()
         self.assertEqual(self.state(), (old_presets, old_decks))
+        self.assertIsNone(col.get_config(self.rates.PAUSED_RATES_KEY))
         self.assertEqual(col.undo_status().undo, "Prior scheduling change")
         col.redo()
+        self.assertEqual(col.get_config(self.rates.PAUSED_RATES_KEY), record)
 
         def check_zero_today():
             levels = [d.new for p in read_inventory(col).presets for d in p.decks]
@@ -283,6 +297,7 @@ class ZeroNewCardRatesTest(unittest.TestCase):
         col.close()
         col.reopen()
         check_zero_today()
+        self.assertEqual(col.get_config(self.rates.PAUSED_RATES_KEY), record)
 
     def test_stale_rate_assignment_override_and_rollover_require_fresh_preview(self):
         col = self.col
@@ -315,8 +330,8 @@ class ZeroNewCardRatesTest(unittest.TestCase):
         self.rates.zero_new_card_rates(col, raised.exception.preview)
         self.assertFalse(self.rates.read_zero_preview(col).has_changes)
         undo = col.undo_status()
-        changes = self.rates.zero_new_card_rates(col, self.rates.read_zero_preview(col))
-        self.assertFalse(col.op_made_changes(changes))
+        with self.assertRaisesRegex(RuntimeError, "already paused"):
+            self.rates.zero_new_card_rates(col, self.rates.read_zero_preview(col))
         self.assertEqual(col.undo_status(), undo)
 
     def test_rollover_during_batch_rolls_back_and_requires_fresh_confirmation(self):
@@ -380,3 +395,292 @@ class ZeroNewCardRatesTest(unittest.TestCase):
         self.assertEqual(col.undo_status().undo, previous.undo)
         self.rates.zero_new_card_rates(col, preview)
         self.assertFalse(self.rates.read_zero_preview(col).has_changes)
+
+    def pause(self):
+        self.rates.zero_new_card_rates(self.col, self.rates.read_zero_preview(self.col))
+        return self.col.get_config(self.rates.PAUSED_RATES_KEY)
+
+    def resume(self):
+        preview = self.rates.read_resume_preview(self.col)
+        return self.rates.resume_new_card_rates(self.col, preview)
+
+    def test_resume_uses_native_ids_and_restores_only_captured_fields_after_reopen(self):
+        col, example = self.col, self.example
+        zero = col.decks.add_config("Zero preset")
+        zero["new"]["perDay"] = 0
+        col.decks.update_config(zero)
+        col.set_config("applyAllParentLimits", True)
+        col.remove_config("cardStateCustomizer")
+        col.remove_config("newCardsIgnoreReviewLimit")
+        col.remove_config("fsrsHealthCheck")
+        settings = col.all_config()
+        record = self.pause()
+        self.assertEqual(col.all_config(), {**settings, self.rates.PAUSED_RATES_KEY: record})
+        self.assertNotIn(zero["id"], dict(record["presets"]))
+
+        col.close()
+        col.reopen()
+        self.assertEqual(col.get_config(self.rates.PAUSED_RATES_KEY), record)
+        col.decks.rename(example.french, "Moved French")
+        french = col._backend.get_deck(example.french)
+        french.normal.config_id = example.travel
+        french.normal.new_limit = 9
+        french.normal.review_limit = 91
+        col._backend.update_deck(french)
+        trips = col._backend.get_deck(example.trips)
+        trips.normal.new_limit_today.limit = 13
+        trips.normal.new_limit_today.today = col.sched.today
+        col._backend.update_deck(trips)
+        preset = col.decks.get_config(example.language)
+        preset["name"] = "Renamed preset"
+        preset["new"]["perDay"] = 8
+        preset["rev"]["perDay"] = 191
+        col.decks.update_config(preset)
+        new_deck = add_deck(col, "Added while paused", example.language, newLimit=17)
+        with self.assertRaisesRegex(RuntimeError, "already paused"):
+            self.pause()
+        self.assertEqual(col.get_config(self.rates.PAUSED_RATES_KEY), record)
+
+        preview = self.rates.read_resume_preview(col)
+        rows = {(row.id, row.scope): row for row in preview.rows}
+        scope = self.rates.RateScope
+        for did, field, name, old, saved in (
+            (example.language, scope.PRESET, "Renamed preset", 8, 23),
+            (example.french, scope.THIS_DECK, "Moved French", 9, 15),
+            (example.trips, scope.THIS_DECK, "Trips", None, 0),
+            (example.phrases, scope.TODAY_ONLY, "Trips::Phrases", None, 0),
+        ):
+            row = rows[(did, field)]
+            self.assertEqual((row.name, row.current, row.saved, row.skip), (name, old, saved, None))
+        self.assertNotIn((example.trips, scope.TODAY_ONLY), rows)
+        self.assertNotIn((new_deck, scope.THIS_DECK), rows)
+        prior = col.undo_status().undo
+        before = self.state()
+        changes = self.rates.resume_new_card_rates(col, preview)
+        self.assertTrue(changes.config and changes.deck and changes.deck_config)
+        self.assertEqual(col.undo_status().undo, "Resume All New Cards")
+        self.assertIsNone(col.get_config(self.rates.PAUSED_RATES_KEY))
+        after = self.state()
+
+        french = col._backend.get_deck(example.french)
+        self.assertEqual(french.normal.config_id, example.travel)
+        self.assertEqual(french.normal.review_limit, 91)
+        self.assertEqual(french.normal.new_limit, 15)
+        self.assertEqual(french.normal.new_limit_today.limit, 5)
+        self.assertEqual(french.normal.new_limit_today.today, record["day"])
+        trips = col._backend.get_deck(example.trips)
+        self.assertTrue(trips.normal.HasField("new_limit"))
+        self.assertEqual(trips.normal.new_limit, 0)
+        self.assertEqual(trips.normal.new_limit_today.limit, 13)
+        phrases = col._backend.get_deck(example.phrases)
+        self.assertTrue(phrases.normal.HasField("new_limit_today"))
+        self.assertEqual(phrases.normal.new_limit_today.limit, 0)
+        preset = col.decks.get_config(example.language)
+        self.assertEqual((preset["name"], preset["new"]["perDay"], preset["rev"]["perDay"]),
+                         ("Renamed preset", 23, 191))
+        self.assertEqual(col.decks.get_legacy(new_deck)["newLimit"], 17)
+        col.undo()
+        self.assertEqual(self.state(), before)
+        self.assertEqual(col.get_config(self.rates.PAUSED_RATES_KEY), record)
+        self.assertEqual(col.undo_status().undo, prior)
+        col.redo()
+        self.assertEqual(self.state(), after)
+        self.assertIsNone(col.get_config(self.rates.PAUSED_RATES_KEY))
+
+    def test_resume_skips_missing_filtered_and_expired_including_all_skipped(self):
+        col, example = self.col, self.example
+        default = col.decks.get_config(DEFAULT_DECK_CONF_ID)
+        default["new"]["perDay"] = 0
+        col.decks.update_config(default)
+        for pid in (example.language, example.travel):
+            preset = col.decks.get_config(pid)
+            preset["new"]["perDay"] = 0
+            col.decks.update_config(preset)
+        record = self.pause()
+        col.decks.remove_config(example.unassigned)
+        col.decks.remove([example.trips])  # Includes its child Trips::Phrases.
+        did = example.french
+        deck = col._backend.get_deck(did)
+        deck.filtered.CopyFrom(col._backend.get_deck(example.filtered).filtered)
+        col._backend.update_deck(deck)
+        col.crt -= 86_400
+        col.close()
+        col.reopen()
+        preview = self.rates.read_resume_preview(col)
+        self.assertEqual(len(preview.rows), len(record["presets"]) + 4)
+        skips = {(row.id, row.scope): row.skip for row in preview.rows}
+        self.assertIn("Preset was removed", skips.values())
+        self.assertIn("Deck was removed", skips.values())
+        self.assertIn("Deck is filtered", skips.values())
+        before = self.state()
+        changes = self.rates.resume_new_card_rates(col, preview)
+        self.assertTrue(changes.config)
+        self.assertFalse(changes.deck or changes.deck_config)
+        self.assertEqual(self.state(), before)
+        self.assertIsNone(col.get_config(self.rates.PAUSED_RATES_KEY))
+        col.undo()
+        self.assertEqual(col.get_config(self.rates.PAUSED_RATES_KEY), record)
+
+    def test_resume_reconfirms_after_rename_override_or_study_day_drift(self):
+        col, example = self.col, self.example
+        record = self.pause()
+        for change in ("rename", "override", "day"):
+            with self.subTest(change=change):
+                preview = self.rates.read_resume_preview(col)
+                if change == "rename":
+                    col.decks.rename(example.french, "French lessons")
+                elif change == "override":
+                    deck = col._backend.get_deck(example.french)
+                    deck.normal.new_limit = 31
+                    col._backend.update_deck(deck)
+                else:
+                    col.crt -= 86_400
+                    col.close()
+                    col.reopen()
+                    deck = col._backend.get_deck(example.french)
+                    deck.normal.new_limit_today.limit = 43
+                    deck.normal.new_limit_today.today = col.sched.today
+                    col._backend.update_deck(deck)
+                before = self.state()
+                undo = col.undo_status()
+                with self.assertRaises(self.rates.StaleResumePreview) as error:
+                    self.rates.resume_new_card_rates(col, preview)
+                self.assertEqual(error.exception.preview, self.rates.read_resume_preview(col))
+                self.assertEqual(self.state(), before)
+                self.assertEqual(col.undo_status(), undo)
+                self.assertEqual(col.get_config(self.rates.PAUSED_RATES_KEY), record)
+        preview = self.rates.read_resume_preview(col)
+        self.assertTrue(any(row.skip == "Study day ended" for row in preview.rows))
+        self.rates.resume_new_card_rates(col, preview)
+        deck = col._backend.get_deck(example.french)
+        self.assertEqual(deck.normal.new_limit, 15)
+        self.assertEqual(deck.normal.new_limit_today.limit, 43)
+        self.assertEqual(deck.normal.new_limit_today.today, col.sched.today)
+        self.assertFalse(col._backend.get_deck(example.phrases).normal.HasField("new_limit_today"))
+
+    def test_noop_pause_and_invalid_records_do_not_write(self):
+        col = self.col
+        for preset in col.decks.all_config():
+            preset["new"]["perDay"] = 0
+            col.decks.update_config(preset)
+        for draft in col.decks.all():
+            if not draft["dyn"]:
+                draft.pop("newLimit", None)
+                draft.pop("newLimitToday", None)
+                col.decks.update_dict(draft)
+        before = col.undo_status()
+        self.assertIsNone(self.pause())
+        self.assertEqual(col.undo_status(), before)
+
+        config = self.rates.PAUSED_RATES_KEY
+        for invalid in (None, {"version": 2}, {"version": 1, "day": True}, {
+            "version": 1, "day": col.sched.today,
+            "presets": [], "decks": [[self.example.french, None, None]],
+        }):
+            with self.subTest(invalid=invalid):
+                col.set_config(config, invalid)
+                before = self.state()
+                undo = col.undo_status()
+                self.assertEqual(self.rates.rate_action_availability(col), (False, False))
+                with self.assertRaisesRegex(RuntimeError, "pause record"):
+                    self.pause()
+                with self.assertRaisesRegex(RuntimeError, "pause record"):
+                    self.resume()
+                self.assertEqual(self.state(), before)
+                self.assertEqual(col.undo_status(), undo)
+                self.assertEqual(col.get_config(config, object()), invalid)
+
+    def test_config_write_failures_restore_settings_record_and_prior_undo(self):
+        col = self.col
+        for action in ("pause", "resume"):
+            with self.subTest(action=action):
+                if action == "resume":
+                    self.pause()
+                before = (self.state(), col.all_config())
+                previous = col.undo_status().undo
+                method = "set_config" if action == "pause" else "remove_config"
+                native = getattr(col, method)
+
+                def fail_after_record_write(key, *args, **kwargs):
+                    changes = native(key, *args, **kwargs)
+                    if key == self.rates.PAUSED_RATES_KEY:
+                        raise RuntimeError("after native record write")
+                    return changes
+
+                with patch.object(col, method, side_effect=fail_after_record_write):
+                    with self.assertRaisesRegex(RuntimeError, "after native record write"):
+                        getattr(self, action)()
+                self.assertEqual((self.state(), col.all_config()), before)
+                self.assertEqual(col.undo_status().undo, previous)
+                self.assertFalse(col.undo_status().redo)
+
+    def test_rollover_during_resume_restores_record_and_requires_fresh_confirmation(self):
+        col = self.col
+        record = self.pause()
+        preview = self.rates.read_resume_preview(col)
+        initial_timing = col._backend.sched_timing_today()
+        timing = initial_timing
+        remove_config = col.remove_config
+
+        def cross_study_day(key):
+            nonlocal timing
+            changes = remove_config(key)
+            if key == self.rates.PAUSED_RATES_KEY:
+                timing = type(initial_timing)(
+                    days_elapsed=initial_timing.days_elapsed + 1,
+                    next_day_at=initial_timing.next_day_at + 86_400,
+                )
+            return changes
+
+        before = (self.state(), col.all_config(), col.undo_status())
+        with (patch.object(col._backend, "sched_timing_today", side_effect=lambda: timing),
+              patch.object(col, "remove_config", side_effect=cross_study_day)):
+            with self.assertRaises(self.rates.StaleResumePreview) as error:
+                self.rates.resume_new_card_rates(col, preview)
+            self.assertEqual(error.exception.preview, self.rates.read_resume_preview(col))
+            self.assertEqual(error.exception.preview.study_day, record["day"] + 1)
+            self.assertTrue(any(row.skip == "Study day ended"
+                                for row in error.exception.preview.rows))
+
+        self.assertEqual((self.state(), col.all_config()), before[:2])
+        self.assertEqual(col.undo_status().undo, before[2].undo)
+        self.assertFalse(col.undo_status().redo)
+
+    def test_unreadable_native_pause_record_is_neither_absent_nor_overwritten(self):
+        col = self.col
+        key = self.rates.PAUSED_RATES_KEY
+        # The config API cannot write malformed JSON. Simulate a damaged row
+        # in this disposable collection to exercise the native read behavior.
+        col.db.execute(
+            "insert into config (key, usn, mtime_secs, val) values (?, 0, 0, cast(? as blob))",
+            key, "invalid JSON",
+        )
+        before = self.state()
+        undo = col.undo_status()
+        self.assertEqual(self.rates.rate_action_availability(col), (False, False))
+        with self.assertRaisesRegex(RuntimeError, "pause record"):
+            self.pause()
+        with self.assertRaisesRegex(RuntimeError, "pause record"):
+            self.resume()
+        self.assertEqual(self.state(), before)
+        self.assertEqual(col.undo_status(), undo)
+        self.assertEqual(bytes(col.db.scalar("select val from config where key = ?", key)), b"invalid JSON")
+
+    def test_resume_supports_native_signed_preset_and_deck_ids(self):
+        col = self.col
+        preset = col.decks.get_config(DEFAULT_DECK_CONF_ID)
+        preset.update(id=-21, name="Native signed preset")
+        preset["new"]["perDay"] = 31
+        col.decks.update_config(preset)
+        deck = col.decks.get_legacy(DEFAULT_DECK_ID)
+        deck.update(id=-42, name="Native signed deck", newLimit=12, conf=-21)
+        col.decks.update(deck)
+
+        self.pause()
+        self.assertEqual(col.decks.get_config(-21)["new"]["perDay"], 0)
+        self.assertIsNone(col.decks.get_legacy(-42)["newLimit"])
+        self.assertEqual(self.rates.rate_action_availability(col), (False, True))
+        self.resume()
+        self.assertEqual(col.decks.get_config(-21)["new"]["perDay"], 31)
+        self.assertEqual(col.decks.get_legacy(-42)["newLimit"], 12)
+        self.assertEqual(self.rates.rate_action_availability(col), (True, False))

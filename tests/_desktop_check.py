@@ -74,11 +74,15 @@ class DesktopCheck:
         assert menu is not None, "Deck Preset Manager should open an Anki Tools submenu"
         assert [action.text() for action in menu.actions()] == [
             "Preset Browser…", "Remove Unused Presets…", "Rename Presets from Deck Names…",
-            "Set New Cards to Zero…", "Predicted Daily Load…", "New Card Timeline…",
+            "Pause All New Cards", "Resume All New Cards", "Predicted Daily Load…",
+            "New Card Timeline…",
             "Preview Preset Sources…",
         ]
         for action in menu.actions()[1:]:
             title = action.text().removesuffix("…")
+            if title == "Resume All New Cards":
+                assert not action.isEnabled()
+                continue
             assert action.isEnabled()
             action.trigger()
             window = self.wait_for_window(title)
@@ -109,7 +113,7 @@ class DesktopCheck:
         removal.trigger()
         preview, _, cancel, _ = self.removal_preview()
         assert not self.rename_action().isEnabled()
-        assert not self.tool_action("Set New Cards to Zero…").isEnabled()
+        assert not self.tool_action("Pause All New Cards").isEnabled()
         cancel.click()
         assert self.rename_action().isEnabled() and not preview.isVisible()
 
@@ -649,6 +653,12 @@ class DesktopCheck:
         self.open_inventory(count=len(col.decks.all_config()), layout="flat")
         self.choose_preset(preset["name"])
         chart = self.open_forecast()
+        timeline = self.open_new_card_timeline()
+        timeline_table = timeline.findChild(QTableWidget)
+
+        def timeline_rate():
+            if "Zero Rate Deck" in text_rows(timeline_table):
+                return timeline_table.item(text_rows(timeline_table).index("Zero Rate Deck"), 2).text()
         saved = self.forecast_control(chart, QCheckBox, "Include other decks at saved rates")
         sources = self.forecast_control(chart, QComboBox, "Introduce new cards from")
         status = self.forecast_control(chart, QLabel, "Predicted Daily Load status")
@@ -661,8 +671,13 @@ class DesktopCheck:
         wait_until(lambda: not status.text() and self.forecast_presented(web), "the what-if chart")
         assert self.first_day_introductions(web) > 0
 
-        title = "Set New Cards to Zero"
-        action = self.tool_action(f"{title}…")
+        title = "Pause All New Cards"
+        action = self.tool_action(title)
+
+        resume_title = "Resume All New Cards"
+        resume_action = self.tool_action(resume_title)
+        assert not resume_action.isEnabled()
+        wait_until(lambda: timeline_rate() == "2", "the initial timeline rate")
 
         def preview():
             return self.visible_window(title)
@@ -671,7 +686,8 @@ class DesktopCheck:
             return {table.accessibleName(): table for table in window.findChildren(QTableWidget)}
 
         def confirm(window):
-            button = next(button for button in window.findChildren(QPushButton) if button.text() == title)
+            button = next(button for button in window.findChildren(QPushButton)
+                          if button.text() == window.windowTitle())
             QTest.mouseClick(button, Qt.MouseButton.LeftButton)
 
         def preset_rate(window, name):
@@ -689,6 +705,7 @@ class DesktopCheck:
         QTest.keyClick(shown, Qt.Key.Key_Escape)
         wait_until(lambda: not preview() and action.isEnabled(), "canceling the zero-rate preview")
         assert col.undo_status() == before
+        assert not resume_action.isEnabled()
         assert col.decks.get_legacy(did)["newLimit"] == 2
 
         action.trigger()
@@ -716,18 +733,91 @@ class DesktopCheck:
         wait_until(lambda: not status.text() and self.forecast_presented(web), "the positive what-if chart")
         assert self.first_day_introductions(web) == 3
 
-        chart.close()
-        chart = self.open_forecast()
-        assert self.forecast_control(chart, QCheckBox, "Include other decks at saved rates").isChecked()
+        wait_until(resume_action.isEnabled, "Resume availability after Pause")
+        wait_until(lambda: timeline_rate() == "0", "the paused timeline")
+        assert not action.isEnabled() and col.undo_status().undo == title
         undo(parent=self.mw)
-        wait_until(lambda: col.decks.get_legacy(did)["newLimit"] == 2, "Undo of the zero-rate action")
-        assert col.decks.get_config(unused["id"])["new"]["perDay"] == 33
+        wait_until(action.isEnabled, "Pause availability after undoing Pause")
+        assert not resume_action.isEnabled() and col.decks.get_legacy(did)["newLimit"] == 2
+        redo(parent=self.mw)
+        wait_until(resume_action.isEnabled, "Resume availability after redoing Pause")
+        assert not action.isEnabled()
+
+        def resume_value(window, name, scope):
+            table = tables(window)["Saved new-card rates"]
+            row = next(row for row in range(table.rowCount())
+                       if table.item(row, 0).text() == name and table.item(row, 1).text() == scope)
+            return tuple(table.item(row, column).text() for column in (2, 3, 4))
+
+        resume_action.trigger()
+        shown = self.wait_for_window(resume_title)
+        assert resume_value(shown, "Zero Rate Deck", "This deck") == ("—", "2", "")
+        assert resume_value(shown, "Zero Rate Deck", "Today only") == ("—", "1", "")
+        assert sources.currentText() == "Zero Rate Deck" and rate.value() == 3
+        QTest.keyClick(shown, Qt.Key.Key_Escape)
+        wait_until(resume_action.isEnabled, "canceling the Resume preview")
+        assert sources.currentText() == "Zero Rate Deck" and rate.value() == 3
+
+        resume_action.trigger()
+        shown = self.wait_for_window(resume_title)
+        deck = col._backend.get_deck(did)
+        deck.normal.new_limit = 11
+        col._backend.update_deck(deck)
+        before = col.undo_status()
+        confirm(shown)
+        fresh = self.wait_for_window(resume_title, after=shown)
+        assert resume_value(fresh, "Zero Rate Deck", "This deck") == ("11", "2", "")
+        assert any("confirm again" in label.text() for label in fresh.findChildren(QLabel))
+        assert col.undo_status() == before
+        assert sources.currentText() == "Zero Rate Deck" and rate.value() == 3
+        confirm(fresh)
+        wait_until(action.isEnabled, "Pause availability after Resume")
+        assert not resume_action.isEnabled() and col.undo_status().undo == resume_title
+        assert col.decks.get_legacy(did)["newLimit"] == 2
+        wait_until(lambda: timeline_rate() == "2", "the resumed timeline")
+        wait_until(lambda: not status.text() and self.forecast_presented(web), "the resumed forecast")
+        assert saved.isChecked() and sources.currentText() == "None"
+        assert self.forecast_ranges(chart)["3 months"].isChecked()
+        assert self.first_day_introductions(web) == 1
         chart.close()
+        reopened_chart = self.open_forecast()
+        assert self.forecast_control(
+            reopened_chart, QCheckBox, "Include other decks at saved rates",
+        ).isChecked()
+
+        undo(parent=self.mw)
+        wait_until(resume_action.isEnabled, "Resume availability after undoing Resume")
+        assert col.decks.get_legacy(did)["newLimit"] == 11
+        redo(parent=self.mw)
+        wait_until(action.isEnabled, "Pause availability after redoing Resume")
+        assert col.decks.get_legacy(did)["newLimit"] == 2
+        undo(parent=self.mw)
+        wait_until(resume_action.isEnabled, "active record before profile switch")
+
+        resume_action.trigger()
+        shown = self.wait_for_window(resume_title)
+        closed = []
+        shown.finished.connect(closed.append)
+        self.switch_profile("Other Profile")
+        assert closed and not self.visible_window(resume_title)
+        assert action.isEnabled() and not resume_action.isEnabled()
+        self.switch_profile("Inventory Test")
+        assert not action.isEnabled() and resume_action.isEnabled()
+        col = self.mw.col
+        col.decks.remove_config(unused["id"])
+        self.open_inventory(count=len(col.decks.all_config()), layout="flat")
+        resume_action.trigger()
+        shown = self.wait_for_window(resume_title)
+        assert resume_value(shown, "Zero Rate Deck", "This deck") == ("11", "2", "")
+        assert resume_value(shown, f"Preset #{unused['id']}", "Preset") == (
+            "—", "33", "Preset was removed",
+        )
+        confirm(shown)
+        wait_until(action.isEnabled, "the original profile's successful Resume")
         self.dialog.close()
         col.remove_notes(notes)
         col.decks.remove([did])
         col.decks.remove_config(preset["id"])
-        col.decks.remove_config(unused["id"])
         col.set_config("fsrs", previous_fsrs)
 
     def visible_options(self):

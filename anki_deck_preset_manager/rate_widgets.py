@@ -21,7 +21,9 @@ from aqt.qt import (
 )
 
 from .inventory import Limit
-from .new_card_rates import INVALID_RATE, MAX_NEW_CARDS, RateScope, ZeroPreview
+from .new_card_rates import (
+    INVALID_RATE, MAX_NEW_CARDS, PAUSE_TITLE, RESUME_TITLE, RateScope, ResumePreview, ZeroPreview,
+)
 
 
 class _RateField(QLineEdit):
@@ -116,21 +118,18 @@ class DeckRateEditor(QWidget):
             self.submitted.emit(self.scope, self._rate())
 
 
-ZERO_TITLE = "Set New Cards to Zero"
-
-
 class ZeroRatePreview(QDialog):
     def __init__(self, parent: QWidget, snapshot: ZeroPreview, *, stale: bool) -> None:
         super().__init__(parent)
-        self.setWindowTitle(ZERO_TITLE)
+        self.setWindowTitle(PAUSE_TITLE)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.resize(660, 540)
         self.snapshot = snapshot
 
         layout = QVBoxLayout(self)
         scope = QLabel(
-            "Set the shared new-card rates to zero in this profile and clear the listed deck "
-            "overrides. One Undo restores the changes."
+            "Set the shared new-card rates in this profile to zero and clear the listed deck "
+            "overrides. Resume All New Cards can restore the saved rates."
         )
         scope.setWordWrap(True)
         layout.addWidget(scope)
@@ -139,7 +138,7 @@ class ZeroRatePreview(QDialog):
             notice.setWordWrap(True)
             layout.addWidget(notice)
 
-        presets = self._table(
+        presets = _rate_table(
             "Shared new-card rates", ("Shared preset", "Current rate", "After saving"),
             [(row.name, str(row.rate), "0") for row in snapshot.presets],
         )
@@ -150,7 +149,7 @@ class ZeroRatePreview(QDialog):
         ]
         if overrides:
             layout.addWidget(QLabel("New-card overrides to clear"))
-            layout.addWidget(self._table(
+            layout.addWidget(_rate_table(
                 "New-card overrides to clear", ("Deck", "This deck", "Today only"), overrides,
             ), 1)
         else:
@@ -158,34 +157,69 @@ class ZeroRatePreview(QDialog):
         if not snapshot.has_changes:
             layout.addWidget(QLabel("Every shared preset rate is already zero."))
 
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
-        apply = buttons.addButton(ZERO_TITLE, QDialogButtonBox.ButtonRole.ActionRole)
-        apply.setAutoDefault(False)
-        apply.setEnabled(snapshot.has_changes)
-        apply.clicked.connect(self.accept)
-        cancel = buttons.button(QDialogButtonBox.StandardButton.Cancel)
-        cancel.setDefault(True)
-        cancel.setFocus()
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        layout.addWidget(_rate_confirmation(self, PAUSE_TITLE, enabled=snapshot.has_changes))
 
-    @staticmethod
-    def _table(name: str, columns: tuple[str, ...], rows: list[tuple[str, ...]]) -> QTableWidget:
-        table = QTableWidget(len(rows), len(columns))
-        table.setAccessibleName(name)
-        table.setHorizontalHeaderLabels(columns)
-        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        table.verticalHeader().hide()
-        header = table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for index, values in enumerate(rows):
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                if column == 0:
-                    item.setToolTip(value)
-                table.setItem(index, column, item)
-        return table
+
+class ResumeRatePreview(QDialog):
+    def __init__(self, parent: QWidget, snapshot: ResumePreview, *, stale: bool) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(RESUME_TITLE)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.resize(710, 470)
+        layout = QVBoxLayout(self)
+        scope = QLabel(
+            "Restore the rates saved when you paused new cards. Confirmation ends the pause "
+            "even if some or all of the saved rates are skipped."
+        )
+        scope.setWordWrap(True)
+        layout.addWidget(scope)
+        if stale:
+            notice = QLabel("The preview changed. Review the current rates and confirm again.")
+            notice.setWordWrap(True)
+            layout.addWidget(notice)
+
+        names = {RateScope.PRESET: "Preset", RateScope.THIS_DECK: "This deck",
+                 RateScope.TODAY_ONLY: "Today only"}
+        rows = [
+            (row.name, names[row.scope], _rate_text(row.current), str(row.saved), row.skip or "")
+            for row in snapshot.rows
+        ]
+        layout.addWidget(_rate_table(
+            "Saved new-card rates", ("Preset or deck", "Scope", "Current", "Saved", "Skip reason"),
+            rows,
+        ), 1)
+        layout.addWidget(_rate_confirmation(self, RESUME_TITLE))
+
+
+def _rate_confirmation(dialog: QDialog, title: str, *, enabled: bool = True) -> QDialogButtonBox:
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+    apply = buttons.addButton(title, QDialogButtonBox.ButtonRole.ActionRole)
+    apply.setAutoDefault(False)
+    apply.setEnabled(enabled)
+    apply.clicked.connect(dialog.accept)
+    cancel = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+    cancel.setDefault(True)
+    cancel.setFocus()
+    buttons.rejected.connect(dialog.reject)
+    return buttons
+
+
+def _rate_table(name: str, columns: tuple[str, ...], rows: list[tuple[str, ...]]) -> QTableWidget:
+    table = QTableWidget(len(rows), len(columns))
+    table.setAccessibleName(name)
+    table.setHorizontalHeaderLabels(columns)
+    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    table.verticalHeader().hide()
+    header = table.horizontalHeader()
+    header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+    header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+    for index, values in enumerate(rows):
+        for column, value in enumerate(values):
+            item = QTableWidgetItem(value)
+            if column == 0:
+                item.setToolTip(value)
+            table.setItem(index, column, item)
+    return table
 
 
 def _rate_text(rate: int | None) -> str:

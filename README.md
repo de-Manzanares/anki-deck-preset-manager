@@ -230,16 +230,26 @@ Today-only overrides keep their precedence. Enter a whole number from 0 to
 editor. A **Today only** limit expires when Anki’s next study day begins.
 Anki’s **Undo** restores the previous value. [Install the development version](#install-locally)
 
-## Set new cards to zero for the profile
+<a id="set-new-cards-to-zero-for-the-profile"></a>
 
-Choose **Tools → Deck Preset Manager → Set New Cards to Zero…** in Anki and
-review the current and proposed rates for every shared preset, including
-Default and unused presets. The preview also lists each ordinary deck’s
-saved **This deck** override and
-active **Today only** override. Confirm to set those shared rates to zero and
-clear the listed overrides. Every ordinary deck then uses a preset with a
-zero new-card rate. If the preview changes, review the updated values and
-confirm again. One native **Undo** restores the previous rates and overrides.
+## Pause and resume new cards
+
+Choose **Tools → Deck Preset Manager → Pause All New Cards** and review the
+shared preset rates, including Default and unused presets, and the ordinary
+decks with saved **This deck** or active **Today only** overrides. Confirm to
+set the shared rates to zero and clear those overrides. The collection saves
+only the values that Pause changed, including any explicit zero overrides.
+The saved values survive across Anki restarts and sync with the collection.
+
+Choose **Resume All New Cards** to compare the current and saved values.
+Resume restores the captured settings on the original presets and decks
+even if you renamed, moved, or reassigned them. Later edits to captured
+rates are replaced with the saved values. Settings outside the pause, along
+with new presets and decks, keep their current values. The preview marks
+removed presets and decks, filtered decks, and **Today only** overrides from
+a previous study day as skipped. Confirmation ends the pause even if all
+the saved rates are skipped. If either preview changes, review it and
+confirm again. Each action is one native **Undo** or **Redo** step.
 
 ## Edit in Anki Deck Options
 
@@ -317,8 +327,8 @@ sibling burying also apply. Check **Include other decks at saved rates** to
 introduce cards from the other top-level decks and their subdecks at their
 saved rates. With **None** selected, the checkbox includes every ordinary top-level
 deck at its saved rates. The chart still projects scheduled study across
-all ordinary decks when the box is off. After an inline edit or a confirmed
-zero-rate action, the manager refreshes the chart at saved rates with the
+all ordinary decks when the box is off. After an inline edit or confirmation
+of Pause or Resume, the manager refreshes the chart at saved rates with the
 current horizon. Opening the chart later in the same manager session also
 starts in saved-rates view. The what-if rate starts at zero when the chart
 opens. A valid typed rate applies

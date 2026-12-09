@@ -153,7 +153,7 @@ The fast suite covers the simulator, scenario limits, and trend calculations
 on pinned Anki. [Developer verification](DEVELOPMENT.md#verify)
 
 The development branch also supports [editing deck new-card limits](README.md#edit-a-decks-new-card-limit)
-and [setting the profile’s new-card rates to zero](README.md#set-new-cards-to-zero-for-the-profile).
+and [pausing and resuming the profile’s new cards](README.md#pause-and-resume-new-cards).
 Both changes refresh the separate forecast with actual saved rates. Pinned
 collection and Desktop checks cover the edit scope, override precedence,
 stale previews, failure recovery, Undo, and forecast updates.
