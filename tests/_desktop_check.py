@@ -759,6 +759,7 @@ class DesktopCheck:
         rate = self.forecast_control(chart, QSpinBox, "Introductions per day")
         web = chart.findChild(StatsWebView)
         wait_until(sources.isEnabled, "the zero-rate forecast fixture")
+        saved.setChecked(False)
         self.forecast_ranges(chart)["3 months"].click()
         sources.setCurrentText("Zero Rate Deck")
         rate.setValue(2)
@@ -2537,39 +2538,38 @@ class DesktopCheck:
             return data
 
         initial = native_days(31)
+        hover(1, "3 previously studied · 4 introductions · 0 follow-ups · 7 total")
         assert (sources.currentText(), rate.value()) == ("None", 0)
-        assert all_top_level.isEnabled() and not all_top_level.isChecked()
+        assert all_top_level.isEnabled() and all_top_level.isChecked()
         choices = [sources.itemText(i) for i in range(sources.count())]
         assert french in choices and unrelated in choices and empty in choices
         assert "Filtered forecast source" not in choices
         assert all("::" not in choice for choice in choices)
-        assert initial["bars"][30]["total"] == 3 and not any(bar["stops"] for bar in initial["bars"])
-        today = hover(1, "3 previously studied · 0 introductions · 0 follow-ups · 3 total")
-        assert today.startswith("Today · ") and "\n" in today
 
-        rate.setValue(2)
-        wait_until(lambda: not status.text() and self.forecast_presented(web), "the baseline with no source")
-        hover(1, "3 previously studied · 0 introductions · 0 follow-ups · 3 total")
         sources.setCurrentText(empty)
-        native_days(31, lambda bars: bars[0]["total"] == 4)
-        hover(1, "3 previously studied · 1 introductions · 0 follow-ups · 4 total")
-        hover(2, "2 previously studied · 0 introductions · 0 follow-ups · 2 total")
+        native_days(31, lambda bars: bars[0]["total"] == 6)
+        hover(1, "3 previously studied · 3 introductions · 0 follow-ups · 6 total")
+        rate.setValue(2)
+        native_days(31, lambda bars: bars[0]["total"] == 7)
+        hover(1, "3 previously studied · 4 introductions · 0 follow-ups · 7 total")
 
         all_top_level.click()
         assert sources.isEnabled() and rate.isEnabled() and sources.currentText() == empty
-        native_days(31, lambda bars: bars[0]["total"] == 7)
-        hover(1, "3 previously studied · 4 introductions · 0 follow-ups · 7 total")
-        rate.setValue(0)
-        native_days(31, lambda bars: bars[0]["total"] == 6)
+        native_days(31, lambda bars: bars[0]["total"] == 4)
+        hover(1, "3 previously studied · 1 introductions · 0 follow-ups · 4 total")
+        hover(2, "2 previously studied · 0 introductions · 0 follow-ups · 2 total")
+        assert self.open_forecast(with_browser=False) is dialog
         dialog.refresh()
-        native_days(31, lambda bars: bars[0]["total"] == 6)
-        assert all_top_level.isChecked() and sources.isEnabled() and sources.currentText() == empty
+        native_days(31, lambda bars: bars[0]["total"] == 4)
+        assert not all_top_level.isChecked()
+        assert (sources.currentText(), rate.value()) == (empty, 2)
+        assert ranges["1 month"].isChecked()
+
         sources.setCurrentText("None")
-        native_days(31, lambda bars: bars[0]["total"] == 7)
-        sources.setCurrentText(empty)
-        all_top_level.click()
-        assert sources.isEnabled() and sources.currentText() == empty
-        rate.setValue(2)
+        baseline = native_days(31, lambda bars: bars[0]["total"] == 3)
+        assert baseline["bars"][30]["total"] == 3 and not any(bar["stops"] for bar in baseline["bars"])
+        today = hover(1, "3 previously studied · 0 introductions · 0 follow-ups · 3 total")
+        assert today.startswith("Today · ") and "\n" in today
 
         sources.setCurrentText(french)
         projected = native_days(31, lambda bars: bars[0]["total"] == 5)
@@ -2764,10 +2764,14 @@ class DesktopCheck:
         assert sources.isEnabled() and sources.currentText() == "None"
         rate.setValue(7)
         dialog.close()
-        reopened = self.open_forecast()
+        reopened = self.open_forecast(with_browser=False)
         assert self.forecast_control(reopened, QSpinBox, "Introductions per day").value() == 0
-        assert not self.forecast_control(reopened, QCheckBox, "Include other decks at saved rates").isChecked()
+        assert self.forecast_control(reopened, QComboBox, "Introduce new cards from").currentText() == "None"
+        assert self.forecast_control(reopened, QCheckBox, "Include other decks at saved rates").isChecked()
         assert self.forecast_ranges(reopened)["1 month"].isChecked()
+        web = reopened.findChild(StatsWebView)
+        native_days(31)
+        hover(1, "3 previously studied · 3 introductions · 0 follow-ups · 6 total")
 
         original = self.mw.pm.name
         self.switch_profile("Other Profile")
@@ -3314,8 +3318,7 @@ class DesktopCheck:
             wait_until(lambda: not status.text() and self.forecast_presented(web), "the first forecast")
             assert len(reads) == 1
             saved_rates = self.forecast_control(dialog, QCheckBox, "Include other decks at saved rates")
-            saved_rates.click()
-            wait_until(lambda: not status.text() and self.forecast_presented(web), "the saved-rate forecast")
+            assert saved_rates.isChecked()
 
             def first_day_introductions():
                 self.eval_web(web, """(() => {
@@ -3374,6 +3377,7 @@ class DesktopCheck:
         rate = self.forecast_control(dialog, QSpinBox, "Introductions per day")
         sources = self.forecast_control(dialog, QComboBox, "Introduce new cards from")
         wait_until(sources.isEnabled, "the keyboard fixture's introduction sources")
+        self.forecast_control(dialog, QCheckBox, "Include other decks at saved rates").setChecked(False)
         sources.setCurrentText("Forecast Keyboard")
         wait_until(lambda: not status.text() and self.forecast_presented(web), "the zero-rate result")
         finished = []
