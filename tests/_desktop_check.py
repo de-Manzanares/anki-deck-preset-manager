@@ -1,6 +1,7 @@
 """Exercise the installed add-on in isolated Anki Desktop profiles."""
 
 from dataclasses import replace
+from itertools import accumulate
 from datetime import datetime, timedelta
 from math import ceil, floor, log10
 from pathlib import Path
@@ -2373,36 +2374,56 @@ class DesktopCheck:
 
             assert_period_indicator()
             header = table.horizontalHeader()
-            assert table.visualItemRect(table.item(0, 1)).right() < table.viewport().width()
-            assert header.sectionViewportPosition(1) + header.sectionSize(1) < header.viewport().width()
-            for column in range(2):
-                for delta in (-18, 24):
-                    before = column_widths()
-                    edge = header.sectionViewportPosition(column) + before[column] - 1
-                    start = QPoint(edge, header.height() // 2)
-                    assert header.viewport().rect().contains(start)
-                    drag(header.viewport(), start, delta)
-                    after = column_widths()
-                    assert after[column] == before[column] + delta, f"resize column {column}"
-                    assert after[1 - column] == before[1 - column]
-
             splitter = report.findChild(QSplitter)
             assert splitter is not None, "a draggable divider separates the table and chart"
             divider = splitter.handle(1)
-            for delta in (40, -60, splitter.width(), -splitter.width()):
+
+            def assert_columns_fill():
+                widths = column_widths()
+                assert sum(widths) == table.viewport().width(), "both columns fill the table"
+                assert all(width >= header.sectionSizeHint(column)
+                           for column, width in enumerate(widths)), "both headings fit"
+                assert not table.horizontalScrollBar().isVisible()
+                return widths
+
+            def assert_ratio(widths):
+                deck, count = assert_columns_fill()
+                assert abs(deck - sum((deck, count)) * widths[0] / sum(widths)) <= 1
+
+            def drag_divider(delta):
                 before = splitter.sizes()
                 drag(divider, divider.rect().center(), delta)
                 left, right = splitter.sizes()
-                assert (left > before[0]) == (delta > 0) and left != before[0]
+                assert (left > before[0]) == (delta > 0) and left != before[0], (before, left, right, delta)
                 assert (right > before[1]) == (delta < 0) and right != before[1]
-                assert table.isVisible() and left >= 160
+                assert table.isVisible()
                 assert web.isVisible() and right >= sum(button.width() for button in period_buttons)
-            scrollbar = table.horizontalScrollBar()
-            assert scrollbar.isVisible() and scrollbar.maximum() > 0
-            scrollbar.setValue(scrollbar.maximum())
-            assert header.sectionViewportPosition(1) + table.columnWidth(1) <= header.width()
-            scrollbar.setValue(0)
-            drag(divider, divider.rect().center(), 100)
+                return assert_columns_fill()
+
+            initial = assert_columns_fill()
+            wider = drag_divider(90)
+            assert all(after > before for after, before in zip(wider, initial))
+            assert_ratio(initial)
+            narrower = drag_divider(-40)
+            assert all(after < before for after, before in zip(narrower, wider))
+            assert_ratio(initial)
+
+            for delta in (24, -48):
+                before = assert_columns_fill()
+                edge = header.sectionViewportPosition(0) + before[0] - 1
+                drag(header.viewport(), QPoint(edge, header.height() // 2), delta)
+                after = assert_columns_fill()
+                assert after == [before[0] + delta, before[1] - delta], "the header split is adjustable"
+            custom = assert_columns_fill()
+            drag_divider(40)
+            assert_ratio(custom)
+
+            drag_divider(splitter.width())
+            assert_ratio(custom)
+            narrowest = drag_divider(-splitter.width())
+            assert abs(narrowest[0] - sum(narrowest) * custom[0] / sum(custom)) > 1
+            drag_divider(100)
+            assert_ratio(custom)
             pane_widths = splitter.sizes()
             widths = column_widths()
 
@@ -2428,12 +2449,34 @@ class DesktopCheck:
                     cursor = datetime.fromisoformat(bar["end"]).date() + timedelta(days=1)
                 assert cursor == last + timedelta(days=1)
                 assert sum(bar["count"] for bar in bars) == sum(map(int, text_rows(table, 1)))
-                assert self.eval_web(web, """
-                    !document.querySelector("#admitted-chart").innerText.includes("Future Due")
-                        && !document.querySelector(".forecast-trends")
-                        && document.querySelector("#admitted-chart .x-ticks")
-                        && document.querySelector("#admitted-chart .y-ticks") !== null
+                chart_state = self.eval_web(web, """
+                    (() => {
+                        const chart = document.querySelector("#admitted-chart");
+                        const line = chart.querySelector("path.cumulative-overlay");
+                        const left = chart.querySelector(".y-ticks");
+                        const right = chart.querySelector(".y2-ticks");
+                        return {
+                            isolated: !chart.innerText.includes("Future Due")
+                                && !document.querySelector(".forecast-trends"),
+                            dateAxis: chart.querySelectorAll(".x-ticks .tick").length > 0,
+                            bucketAxis: left.querySelectorAll(".tick").length > 0
+                                && getComputedStyle(left).display !== "none",
+                            cumulativeAxis: right.querySelectorAll(".tick").length > 0
+                                && getComputedStyle(right).display !== "none",
+                            cumulativeVisible: Boolean(line.getAttribute("d"))
+                                && getComputedStyle(line).display !== "none",
+                            cumulative: Array.from(line.__data__),
+                        };
+                    })()
                 """)
+                assert chart_state["isolated"] and chart_state["dateAxis"]
+                assert chart_state["bucketAxis"], "native left axis shows per-bucket counts"
+                assert chart_state["cumulativeVisible"] and chart_state["cumulativeAxis"], (
+                    "the native cumulative overlay and right axis are visible"
+                )
+                # The native overlay starts at zero and includes the final zero-width bin.
+                expected = list(accumulate([0, *(bar["count"] for bar in bars), 0]))
+                assert chart_state["cumulative"] == expected, chart_state["cumulative"]
                 return bars
 
             def hover(start):
@@ -2667,6 +2710,16 @@ class DesktopCheck:
                 assert other.findChild(QTableWidget).rowCount() == 0
                 assert [button.text() for button in other.findChildren(QRadioButton)
                         if button.isChecked()] == ["1 month"]
+                other_web = other.findChild(StatsWebView)
+                wait_until(lambda: other_web.isVisible() and self.eval_web(other_web, """
+                    (() => {
+                        const chart = document.querySelector("[data-admitted-ready]");
+                        if (!chart) return false;
+                        const bars = [...chart.querySelectorAll("g.bars rect[data-admitted-start]")];
+                        return bars.length > 0 && bars.every(bar => bar.getAttribute("height") === "0")
+                            && !chart.querySelector("path.cumulative-overlay").hasAttribute("d");
+                    })()
+                """), "the empty native admissions chart")
                 other.close()
         finally:
             if self.mw.col is not None:

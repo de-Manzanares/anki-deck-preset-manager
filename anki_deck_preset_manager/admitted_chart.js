@@ -27,8 +27,7 @@
                 position: relative;
             }
             #admitted-chart .graph { min-height: 0; flex: 1 1 0 !important; }
-            #admitted-chart .graph > :not(svg),
-            #admitted-chart .cumulative-overlay, #admitted-chart .y2-ticks {
+            #admitted-chart .graph > :not(svg) {
                 display: none !important;
             }
             #admitted-chart svg { display: block; width: 100%; height: 100%; }
