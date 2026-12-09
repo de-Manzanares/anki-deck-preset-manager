@@ -282,7 +282,7 @@ review limits, and sibling burying can delay introductions.
 
 ## New Cards Started
 
-Choose **Tools → Deck Preset Manager → New Cards Started…** in Anki. The report
+Choose **Tools → New Cards Started…** in Anki. The report
 shows how many cards in the active profile first entered Learning or Review
 through a graded answer from New. It works with FSRS on or off. A later answer,
 a reset and restart, preview-only study, or manually setting a due date adds
@@ -299,8 +299,8 @@ deck and shows its full path. A card studied in a filtered deck counts toward
 its home deck, and a moved card follows its current home deck. The table starts
 with the highest count first. Click either heading to sort by that column.
 
-Counts use the review history available in this collection. Missing or older
-scheduler history can leave some first starts unidentifiable.
+Counts can be incomplete or inaccurate if the collection has missing review
+history or records from older schedulers.
 
 ## Predicted Daily Load
 

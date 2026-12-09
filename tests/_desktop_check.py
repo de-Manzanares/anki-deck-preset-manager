@@ -75,7 +75,7 @@ class DesktopCheck:
         assert [action.text() for action in menu.actions()] == [
             "Preset Browser…", "Remove Unused Presets…", "Rename Presets from Deck Names…",
             "Set New Cards to Zero…", "Predicted Daily Load…", "New Card Timeline…",
-            "New Cards Started…", "Preview Preset Sources…",
+            "Preview Preset Sources…",
         ]
         for action in menu.actions()[1:]:
             title = action.text().removesuffix("…")
@@ -2099,7 +2099,10 @@ class DesktopCheck:
                             "UPDATE revlog SET id = ? WHERE cid = ?",
                             int((time.time() - 60 * 86400) * 1000), card.id,
                         )
-            self.tool_action("New Cards Started…").trigger()
+            [action] = [action for action in self.mw.form.menuTools.actions()
+                        if action.text() == "New Cards Started…"]
+            assert action.isEnabled()
+            action.trigger()
             report = self.wait_for_window("New Cards Started")
             assert not self.visible_window("Deck Preset Manager")
             period = report.findChild(QComboBox)
@@ -2141,6 +2144,25 @@ class DesktopCheck:
             retry.click()
             wait_until(lambda: label_contains("14 cards started"), "the successful retry")
 
+            cutoff = read(col, 1).next_rollover
+            rollover_reads = []
+
+            def near_rollover(active_col, months):
+                if not rollover_reads:
+                    snapshot = read(active_col, months, now=cutoff - 1)
+                    rollover_reads.append(snapshot)
+                    return replace(snapshot, next_rollover=time.time() + 0.25)
+                snapshot = read(active_col, months, now=cutoff)
+                rollover_reads.append(snapshot)
+                return snapshot
+
+            with patch.object(new_cards_started_dialog, "read_new_cards_started", near_rollover):
+                period.setCurrentIndex(0)
+                wait_until(lambda: len(rollover_reads) == 2
+                           and label_contains(rollover_reads[1].end.isoformat()),
+                           "the report to refresh at the next study-day cutoff")
+            assert rollover_reads[1].end == rollover_reads[0].end + timedelta(days=1)
+
             entered, release = Event(), Event()
             called = []
 
@@ -2179,12 +2201,13 @@ class DesktopCheck:
                 finally:
                     release.set()
                 wait_until(lambda: unloaded, "the old profile to unload")
-                assert closed and self.mw.col is None and not self.action.isEnabled()
+                assert closed and self.mw.col is None and not action.isEnabled()
                 self.mw.pm.openProfile("Other Profile")
                 loaded = []
                 self.mw.loadProfile(lambda: loaded.append(True))
                 wait_until(lambda: loaded, "the other profile to load")
-                self.tool_action("New Cards Started…").trigger()
+                assert action.isEnabled()
+                action.trigger()
                 other = self.wait_for_window("New Cards Started")
                 wait_until(lambda: any("0 cards started" in label.text()
                                        for label in other.findChildren(QLabel)),

@@ -419,10 +419,14 @@ class PresetManager:
         )
         self._menu.addAction(f"{FORECAST_TITLE}…", lambda: self._launch(_PresetSession.open_forecast))
         self._menu.addAction(f"{TIMELINE_TITLE}…", lambda: self._launch(_PresetSession.open_timeline))
-        self._menu.addAction(f"{STARTED_TITLE}…", lambda: self._launch(_PresetSession.open_started))
         self._menu.addAction(
             f"{SOURCE_PREVIEW_TITLE}…", lambda: self._launch(_PresetSession.open_source_preview)
         )
+
+        self._started_action = mw.form.menuTools.addAction(
+            f"{STARTED_TITLE}…", lambda: self._launch(_PresetSession.open_started)
+        )
+        self._started_action.setEnabled(False)
         gui_hooks.profile_did_open.append(self._profile_opened)
         gui_hooks.profile_will_close.append(self._profile_closing)
         gui_hooks.collection_will_temporarily_close.append(self._collection_closing)
@@ -450,9 +454,11 @@ class PresetManager:
         if self._profile_active and col is not None and self._mw.col is col:
             self._session = _PresetSession(self._mw, col, self._edit_actions)
             self._menu.setEnabled(True)
+            self._started_action.setEnabled(True)
 
     def _collection_closing(self, _col: Collection | None) -> None:
         self._menu.setEnabled(False)
+        self._started_action.setEnabled(False)
         if self._session is not None:
             self._session.close()
             self._session = None
