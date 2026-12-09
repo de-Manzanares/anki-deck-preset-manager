@@ -313,19 +313,24 @@ Choose a top-level deck under **Introduce new cards from** and set
 shared maximum. This rate replaces recurring preset and deck-specific
 new-card limits throughout the selected deck tree. Today’s study and
 active **Today only** limits can reduce introductions. Review capacity and
-sibling burying also apply. Check **Include other decks at saved rates** to
-introduce cards from the other top-level decks and their subdecks at their
-saved rates. With **None** selected, the checkbox includes every ordinary top-level
-deck at its saved rates. The chart still projects scheduled study across
-all ordinary decks when the box is off. After an inline edit or a confirmed
-zero-rate action, the manager refreshes the chart at saved rates with the
-current horizon. Opening the chart later in the same manager session also
-starts in saved-rates view. The what-if rate starts at zero when the chart
-opens. A valid typed rate applies
-one second after the last edit, or immediately when you press Enter. During
-a rate-only update, the previous complete chart stays visible with a loading
-message until the new chart is ready. The forecast also refreshes when Anki
-reports edits from Deck Options and when the study day rolls over.
+sibling burying also apply. Each new forecast window opens with **None**
+selected and **Include other decks at saved rates** checked, so the chart
+uses saved new-card rates for all ordinary decks. When you select a deck,
+the other decks still use their saved rates. The what-if rate starts at
+zero in each new window. Clear the checkbox to exclude introductions
+outside the selected deck tree. With **None** selected and the box off,
+the chart shows scheduled study across all ordinary decks without
+introductions.
+
+The checkbox choice stays in effect while the window is open, including
+when the chart refreshes. After a successful inline rate edit or confirmed
+zero-rate action, the manager switches the open chart back to **None**
+with saved rates checked and keeps the current horizon. A valid typed
+rate applies one second after the last edit, or immediately when you
+press Enter. During a rate-only update, the previous complete chart
+stays visible with a loading message until the new chart is ready. The
+forecast also refreshes when Anki reports edits from Deck Options and
+when the study day rolls over.
 
 ### How the forecast works
 

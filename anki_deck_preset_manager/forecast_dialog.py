@@ -42,9 +42,7 @@ class _RateSpinBox(QSpinBox):
 
 
 class ForecastDialog(QDialog):
-    def __init__(
-        self, parent: QWidget, mw: AnkiQt, col: Collection, *, saved_rates: bool = False,
-    ) -> None:
+    def __init__(self, parent: QWidget, mw: AnkiQt, col: Collection) -> None:
         super().__init__(parent, Qt.WindowType.Window)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle(TITLE)
@@ -78,7 +76,7 @@ class ForecastDialog(QDialog):
         self._source.setAccessibleName("Introduce new cards from")
         self._source.addItem("None")
         self._all_top_level = QCheckBox("Include other decks at saved rates")
-        self._all_top_level.setChecked(saved_rates)
+        self._all_top_level.setChecked(True)
         self._all_top_level.setAccessibleName(self._all_top_level.text())
         self._all_top_level.setToolTip(
             "Use saved new-card limits in the other top-level decks and their subdecks. "

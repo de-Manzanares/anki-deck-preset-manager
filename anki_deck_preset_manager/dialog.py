@@ -475,7 +475,6 @@ class _PresetSession:
         self._forecast: ForecastDialog | None = None
         self._timeline: NewCardTimelineDialog | None = None
         self._source_preview: SourcePreview | None = None
-        self._forecast_saved_rates = False
         self._preview: QDialog | None = None
         self._pending = False
         self._update_controls()
@@ -523,9 +522,6 @@ class _PresetSession:
 
     def _dialog_closed(self) -> None:
         self._dialog = None
-        # New forecasts start at their defaults after the browser closes.
-        # An already-open forecast retains its controls.
-        self._forecast_saved_rates = False
         self.update_edit_actions()
 
     def open_forecast(self) -> None:
@@ -533,9 +529,7 @@ class _PresetSession:
         if col is None:
             return
         if self._forecast is None:
-            self._forecast = ForecastDialog(
-                self._mw, self._mw, col, saved_rates=self._forecast_saved_rates,
-            )
+            self._forecast = ForecastDialog(self._mw, self._mw, col)
             self._forecast.finished.connect(self._forecast_closed)
         _show_window(self._forecast)
 
@@ -574,7 +568,6 @@ class _PresetSession:
             self._timeline.refresh()
 
     def use_saved_rates(self) -> None:
-        self._forecast_saved_rates = True
         if self._forecast is not None:
             self._forecast.show_saved_rates()
 
