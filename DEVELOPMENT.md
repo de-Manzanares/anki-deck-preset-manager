@@ -71,8 +71,9 @@ checks cover the chart and trends, loading and superseded renders, typed
 rate input, refresh after saved-rate and study-cutoff changes, and the
 FSRS-disabled state. New Card Timeline checks cover standalone access,
 FSRS availability, sorting and refresh, and its window controls. New Cards
-Admitted checks daily and grouped native bars, hover dates and counts, sorting,
-query and chart failures, rollover refresh, and profile isolation. Pooled FSRS
+Admitted checks daily and grouped native bars, hover dates and counts, period
+controls and keyboard selection, pane and column resizing, sorting, query and
+chart failures, rollover refresh, and profile isolation. Pooled FSRS
 checks exercise preset search and selection, scope refresh, fit review, all
 three save modes, native deck-depth validation, and profile switching. The
 Desktop suite also exercises native single-preset optimization and the

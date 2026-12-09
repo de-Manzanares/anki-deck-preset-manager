@@ -8,11 +8,14 @@ from threading import Event
 from time import time
 from typing import TYPE_CHECKING
 
+from aqt import gui_hooks
 from aqt.operations import QueryOp
 from aqt.qt import (
-    QButtonGroup, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView,
-    QLabel, QRadioButton, QTableWidget, QTableWidgetItem, QTimer, Qt, QVBoxLayout,
+    QButtonGroup, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
+    QRadioButton, QSplitter, QTableWidget, QTableWidgetItem, QTimer, Qt, QVBoxLayout, QWidget,
 )
+
+from aqt.theme import theme_manager
 
 from .admitted_chart import AdmittedChart
 from .new_cards_admitted import NewCardsAdmittedReport, read_new_cards_admitted
@@ -43,60 +46,87 @@ class NewCardsAdmittedDialog(QDialog):
         self.setWindowTitle(TITLE)
 
         self._period = QButtonGroup(self)
-        period_options = QHBoxLayout()
+        self._period_controls = QWidget()
+        self._period_controls.setAccessibleName("Period")
+        period_options = QHBoxLayout(self._period_controls)
+        period_options.setContentsMargins(0, 0, 0, 0)
+        period_options.setSpacing(0)
         for months in PERIODS:
             button = QRadioButton("1 month" if months == 1 else f"{months} months")
             self._period.addButton(button, months)
             period_options.addWidget(button)
         self._period.button(1).setChecked(True)
-        period_options.addStretch()
-        form = QFormLayout()
-        form.addRow("Period", period_options)
+        self._style_period_controls()
 
         self._summary = QLabel()
         self._summary.setTextFormat(Qt.TextFormat.PlainText)
         self._summary.setWordWrap(True)
 
         self._chart = AdmittedChart(self)
-        self._chart.setMaximumHeight(380)
+        chart_size = self._chart.sizePolicy()
+        chart_size.setRetainSizeWhenHidden(True)
+        self._chart.setSizePolicy(chart_size)
         self._chart.failed.connect(self._chart_failed)
         self._chart_status = QLabel("Unable to draw the chart.")
         self._chart_status.hide()
 
         self._table = QTableWidget(0, 2)
-        table_size = self._table.sizePolicy()
-        table_size.setRetainSizeWhenHidden(True)
-        self._table.setSizePolicy(table_size)
         self._table.setAccessibleName(TITLE)
         self._table.setHorizontalHeaderLabels(("Current home deck", "Cards admitted"))
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._table.verticalHeader().hide()
         header = self._table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self._table.sortItems(1, Qt.SortOrder.DescendingOrder)
         self._table.setSortingEnabled(True)
+        header.resizeSection(0, max(190, header.sectionSizeHint(0)))
+        header.resizeSection(1, header.sectionSizeHint(1))
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
         self._retry = buttons.addButton("Retry", QDialogButtonBox.ButtonRole.ActionRole)
         self._retry.clicked.connect(self.refresh)
 
-        chart_pane = QVBoxLayout()
-        chart_pane.addStretch()
-        chart_pane.addWidget(self._chart, 1)
-        chart_pane.addWidget(self._chart_status, alignment=Qt.AlignmentFlag.AlignHCenter)
-        chart_pane.addStretch()
-        panes = QHBoxLayout()
-        panes.addWidget(self._table, 1)
-        panes.addLayout(chart_pane, 2)
+        # Keep the pane open when a query hides the table while loading or when empty.
+        table_pane = QWidget()
+        table_pane.setMinimumWidth(160)
+        table_layout = QVBoxLayout(table_pane)
+        table_layout.setContentsMargins(0, 0, 0, 0)
+        table_layout.addWidget(self._table)
+
+        chart_area = QWidget()
+        chart_area.setMaximumHeight(380)
+        chart_layout = QGridLayout(chart_area)
+        chart_layout.setContentsMargins(0, 0, 0, 0)
+        chart_layout.addWidget(self._chart, 0, 0)
+        chart_layout.addWidget(self._chart_status, 0, 0, Qt.AlignmentFlag.AlignCenter)
+
+        chart_pane = QWidget()
+        chart_stack = QVBoxLayout(chart_pane)
+        # Offset the period row so the plot itself stays vertically centered.
+        chart_stack.setContentsMargins(
+            0, 0, 0, self._period_controls.sizeHint().height() + chart_stack.spacing(),
+        )
+        chart_stack.addStretch()
+        chart_stack.addWidget(self._period_controls, alignment=Qt.AlignmentFlag.AlignHCenter)
+        chart_stack.addWidget(chart_area, 1)
+        chart_stack.addStretch()
+
+        panes = QSplitter(Qt.Orientation.Horizontal)
+        panes.setChildrenCollapsible(False)
+        panes.addWidget(table_pane)
+        panes.addWidget(chart_pane)
 
         layout = QVBoxLayout(self)
-        layout.addLayout(form)
         layout.addWidget(self._summary)
-        layout.addLayout(panes, 1)
+        layout.addWidget(panes, 1)
         layout.addWidget(buttons)
         self.resize(960, 560)
+        layout.activate()
+        # Leave room for the scrollbar and a clear grip on the last header edge.
+        table_width = (header.length() + 2 * self._table.frameWidth()
+                       + self._table.verticalScrollBar().sizeHint().width() + 20)
+        panes.setSizes([table_width, panes.width() - panes.handleWidth() - table_width])
 
         self._rollover = QTimer(self)
         self._rollover.setSingleShot(True)
@@ -104,13 +134,38 @@ class NewCardsAdmittedDialog(QDialog):
         self._rollover.timeout.connect(self.refresh)
         self.finished.connect(self._finish)
         self._period.idToggled.connect(self._period_changed)
+        gui_hooks.theme_did_change.append(self._style_period_controls)
         self.refresh()
+
+    def _style_period_controls(self) -> None:
+        # Use Future Due's 13 px Chromium indicator and replace Anki's checked icon.
+        if theme_manager.night_mode:
+            checked, fill, outline = "#99c8ff", "#3b3b3b", "#858585"
+        else:
+            checked, fill, outline = "#0075ff", "#ffffff", "#767676"
+        self._period_controls.setStyleSheet(f"""
+            QRadioButton {{ padding: 0 7px; spacing: 4px; }}
+            QRadioButton::indicator {{
+                width: 11px;
+                height: 11px;
+                border: 1px solid {outline};
+                border-radius: 6px;
+                background: {fill};
+            }}
+            QRadioButton::indicator:checked {{
+                image: none;
+                border-color: {checked};
+                background: qradialgradient(cx: 0.5, cy: 0.5, fx: 0.5, fy: 0.5,
+                                            radius: 0.5, stop: 0.59 {checked}, stop: 0.62 {fill});
+            }}
+        """)
 
     def _active(self) -> bool:
         return not self._closed.is_set() and self._mw.col is self._col
 
     def _finish(self) -> None:
         self._closed.set()
+        gui_hooks.theme_did_change.remove(self._style_period_controls)
         self._rollover.stop()
         self._chart.cleanup()
 

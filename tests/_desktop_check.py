@@ -29,9 +29,9 @@ from aqt.utils import closeTooltip, tr
 from aqt.webview import StatsWebView
 from aqt.qt import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QContextMenuEvent, QCoreApplication, QDialog,
-    QDialogButtonBox, QEvent,
-    QItemSelectionModel, QLabel, QLineEdit, QListWidget, QMenu, QMenuBar, QPalette,
-    QPlainTextEdit, QPushButton, QRadioButton, QSpinBox, QTableWidget, QTimer, QTreeWidget, Qt,
+    QDialogButtonBox, QEvent, QItemSelectionModel, QLabel, QLineEdit, QListWidget, QMenu, QMenuBar,
+    QPalette, QPlainTextEdit, QPoint, QPushButton, QRadioButton, QSpinBox, QSplitter, QStyle,
+    QStyleOptionButton, QTableWidget, QTimer, QTreeWidget, Qt,
 )
 from PyQt6.QtTest import QTest
 
@@ -2344,6 +2344,68 @@ class DesktopCheck:
             assert label_contains(today.isoformat())
             web = report.findChild(StatsWebView)
 
+            def assert_period_indicator():
+                def has_blue_indicator(button):
+                    option = QStyleOptionButton()
+                    button.initStyleOption(option)
+                    indicator = button.style().subElementRect(QStyle.SubElement.SE_RadioButtonIndicator,
+                                                               option, button)
+                    image = button.grab().toImage()
+                    center = indicator.center() * image.devicePixelRatio()
+                    color = image.pixelColor(center)
+                    return color.blue() >= 170 and color.blue() > color.red() + 50
+
+                assert [button for button in period_buttons if has_blue_indicator(button)] == [
+                    button for button in period_buttons if button.isChecked()
+                ], "the checked radio indicator is blue"
+
+            def drag(widget, start, offset):
+                # Map the destination before moving a handle that is itself repositioned.
+                destination = widget.mapToGlobal(start) + QPoint(offset, 0)
+                QTest.mousePress(widget, Qt.MouseButton.LeftButton, pos=start)
+                QTest.mouseMove(widget, widget.mapFromGlobal(destination))
+                QTest.mouseRelease(widget, Qt.MouseButton.LeftButton,
+                                   pos=widget.mapFromGlobal(destination))
+                QApplication.processEvents()
+
+            def column_widths():
+                return [table.columnWidth(column) for column in range(2)]
+
+            assert_period_indicator()
+            header = table.horizontalHeader()
+            assert table.visualItemRect(table.item(0, 1)).right() < table.viewport().width()
+            assert header.sectionViewportPosition(1) + header.sectionSize(1) < header.viewport().width()
+            for column in range(2):
+                for delta in (-18, 24):
+                    before = column_widths()
+                    edge = header.sectionViewportPosition(column) + before[column] - 1
+                    start = QPoint(edge, header.height() // 2)
+                    assert header.viewport().rect().contains(start)
+                    drag(header.viewport(), start, delta)
+                    after = column_widths()
+                    assert after[column] == before[column] + delta, f"resize column {column}"
+                    assert after[1 - column] == before[1 - column]
+
+            splitter = report.findChild(QSplitter)
+            assert splitter is not None, "a draggable divider separates the table and chart"
+            divider = splitter.handle(1)
+            for delta in (40, -60, splitter.width(), -splitter.width()):
+                before = splitter.sizes()
+                drag(divider, divider.rect().center(), delta)
+                left, right = splitter.sizes()
+                assert (left > before[0]) == (delta > 0) and left != before[0]
+                assert (right > before[1]) == (delta < 0) and right != before[1]
+                assert table.isVisible() and left >= 160
+                assert web.isVisible() and right >= sum(button.width() for button in period_buttons)
+            scrollbar = table.horizontalScrollBar()
+            assert scrollbar.isVisible() and scrollbar.maximum() > 0
+            scrollbar.setValue(scrollbar.maximum())
+            assert header.sectionViewportPosition(1) + table.columnWidth(1) <= header.width()
+            scrollbar.setValue(0)
+            drag(divider, divider.rect().center(), 100)
+            pane_widths = splitter.sizes()
+            widths = column_widths()
+
             def bins(first, last):
                 def ready_bars():
                     bars = self.eval_web(web, """
@@ -2399,8 +2461,14 @@ class DesktopCheck:
             assert text_rows(table, 1) == ["2", "11"]
             table.sortItems(0, Qt.SortOrder.AscendingOrder)
             assert text_rows(table) == ["Admitted A", "Admitted B"]
-            select_period(3)
+            report.activateWindow()
+            periods[1].setFocus()
+            wait_until(periods[1].hasFocus, "keyboard focus on the selected report period")
+            QTest.keyClick(periods[1], Qt.Key.Key_Right)
+            assert_period(3)
+            assert_period_indicator()
             wait_until(lambda: label_contains("14 cards admitted"), "the three-month total")
+            assert splitter.sizes() == pane_widths and column_widths() == widths
             assert text_rows(table) == ["Admitted A", "Admitted B", "Admitted C::Nested"]
 
             from anki_deck_preset_manager import new_cards_admitted_dialog
@@ -2435,11 +2503,21 @@ class DesktopCheck:
                         })()
                     ''')
                     if bounds and bounds["viewportHeight"] == web.height():
-                        table_bounds = table.geometry()
+                        table_origin = table.mapTo(report, table.rect().topLeft())
+                        table_bounds = table.rect().translated(table_origin)
                         origin = web.mapTo(report, web.rect().topLeft())
                         assert table_bounds.right() < origin.x()
-                        assert max(button.geometry().bottom() for button in period_buttons) < summary.y()
-                        assert summary.geometry().bottom() < min(table_bounds.top(), origin.y())
+                        radio_bounds = [button.rect().translated(button.mapTo(report, button.rect().topLeft()))
+                                        for button in period_buttons]
+                        row_left = radio_bounds[0].left()
+                        row_right = radio_bounds[-1].right()
+                        assert len({bounds.top() for bounds in radio_bounds}) == 1
+                        assert all(bounds.right() < next_bounds.left()
+                                   for bounds, next_bounds in zip(radio_bounds, radio_bounds[1:]))
+                        assert abs((row_left + row_right) / 2 - origin.x() - web.rect().center().x()) <= 2
+                        row_bottom = max(bounds.bottom() for bounds in radio_bounds)
+                        assert 0 <= origin.y() - row_bottom <= 12
+                        assert summary.geometry().bottom() < min(table_bounds.top(), radio_bounds[0].top())
                         top = origin.y() + bounds["top"]
                         bottom = origin.y() + bounds["bottom"]
                         center = (top + bottom) / 2

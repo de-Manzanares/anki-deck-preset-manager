@@ -301,11 +301,11 @@ through a graded answer from New. It works with FSRS on or off. Later answers,
 resets and restarts, preview-only study, and manually setting due dates do not
 add to the count.
 
-Use the period radio buttons to choose **1 month** (the default), **3 months**,
-**6 months**, **9 months**, or **12 months**. The period begins on the same day of
-the month that many calendar months earlier, or the last day of the month if
-needed. It runs through today's Anki study day. Study days start at the rollover
-time in Anki preferences.
+Use the period radio buttons above the chart to choose **1 month** (the default),
+**3 months**, **6 months**, **9 months**, or **12 months**. The period begins on
+the same day of the month that many calendar months earlier, or the last day
+of the month if needed. It runs through today's Anki study day. Study days
+start at the rollover time in Anki preferences.
 
 The deck table is on the left and the **New Cards Admitted Over Time** chart is
 on the right. Longer periods group consecutive study days into bars. The chart
@@ -320,6 +320,8 @@ The total covers surviving cards. Each row counts cards directly in the named
 deck and shows its full path. A card studied in a filtered deck counts toward
 its home deck, and a moved card follows its current home deck. The table starts
 with the highest count first. Click either heading to sort by that column.
+Drag the right edge of either column heading to resize it. Drag the divider
+between the table and chart to adjust their widths.
 
 Missing review history or records from older schedulers can affect the counts.
 
