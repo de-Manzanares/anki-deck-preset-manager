@@ -33,9 +33,11 @@ release when upgrading Anki.
 
 New Cards Admitted uses the same native histogram and a synthetic response
 built from its read-only collection snapshot. The adapter relabels each bar
-with the historical study date or date range it represents. Verify the oldest
-and newest bars, dates with zero admissions, grouped counts, and the absence of
-forecast elements on the pinned release.
+with the historical study date or date range it represents and uses the native
+cumulative line and right-hand count axis. Verify the oldest and newest bars,
+dates with zero admissions, grouped counts, the running total, and the absence
+of forecast elements on the pinned release. A period with zero admissions uses
+Anki’s empty presentation with zero-height bars.
 [Anki 26.09.5 Future Due component](https://github.com/ankitects/anki/blob/c2d0ab093763cc00321732deca7725adb645b832/ts/routes/graphs/FutureDue.svelte) ·
 [Anki 26.09.5 histogram renderer](https://github.com/ankitects/anki/blob/c2d0ab093763cc00321732deca7725adb645b832/ts/routes/graphs/histogram-graph.ts)
 

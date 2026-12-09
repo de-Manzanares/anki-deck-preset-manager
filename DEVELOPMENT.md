@@ -2,7 +2,7 @@
 
 Anki Desktop `26.09.5` is the pinned development target. For collection APIs,
 hooks, and native Deck Options, see the [Anki development reference](ANKI-DEVELOPMENT.md).
-To try the `v0.2.0` development branch in Desktop, follow the
+To try the `v2` development branch in Desktop, follow the
 [local installation steps](README.md#install-locally).
 
 ## Set up the test environment
@@ -37,10 +37,12 @@ Run these commands from the repository root in the selected environment.
   The suite checks rename eligibility, stale previews, and native Undo and
   Redo. Pause and Resume checks cover collection persistence, stable-ID
   restoration, study-day expiry, and rollback. The suite also checks pooled
-  FSRS fit and save operations, native optimization scope, forecast
-  scenarios, projection limits, and trend fits. New Cards Admitted checks use
-  native answers and cover first transitions, home deck attribution, and
-  study-day boundaries. The tests import `aqt` and Qt without launching Desktop.
+  FSRS fit and save operations, native optimization scope, canonical deck-path
+  names and collision handling, and the visualizer URL for a valid draft.
+  Forecast checks cover scenarios, projection limits, and trend fits.
+  New Cards Admitted checks use native answers and cover first transitions,
+  home deck attribution, and study-day boundaries. The tests import `aqt` and
+  Qt without launching Desktop.
 
   ```sh
   python -m unittest discover -s tests -v
@@ -63,8 +65,9 @@ The full Desktop run covers these workflows.
   previews, native feedback, and collection-close behavior. Removal and rename
   checks cover stale previews, eligible entries with the browser closed, and
   menu updates after Undo, Redo, and profile switches. Aggregate fitting
-  checks cover preset selection, scope refresh, fit review, all three save
-  modes, and native deck-depth validation.
+  checks cover preset selection, scope refresh, fit review, visualizer button
+  availability, all three save modes, canonical new-deck naming, and native
+  deck-depth validation.
 - **Inventory and rates.** Search, sorting, both deck layouts and persistence
   across restarts, native Deck Options and single-preset optimization, deck
   branch moves, and study-day refresh through both change notification and
@@ -75,10 +78,10 @@ The full Desktop run covers these workflows.
   refreshes, and the FSRS-disabled state. The standalone timeline checks
   cover FSRS availability, sorting, refresh, and its window controls.
 - **Admission report.** Checks exercise the standalone menu entry, daily and
-  grouped native bars, the cumulative line and its count axis, hover dates and
-  counts, period selection by mouse and keyboard, proportional column resizing
-  with a manual split, sorting, query and chart failures, rollover refresh, and
-  profile isolation.
+  grouped native bars, cumulative counts and their right-hand axis, and the
+  empty chart. They also check hover dates and counts, period selection by
+  mouse and keyboard, fitted columns and a manual split, sorting, query and
+  chart failures, rollover refresh, and profile isolation.
 
 To run a named check, pass its name after a new base path. For example, run
 only the fallback timer check with this command.

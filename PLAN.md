@@ -13,7 +13,7 @@
   presets, protects the built-in Default preset, and uses a single native
   Undo step. [Deck Options](README.md#edit-in-anki-deck-options) ·
   [Remove unused presets](README.md#remove-unused-presets)
-- On the local `v0.2.0` development branch, **Tools → Deck Preset Manager →
+- On the local `v2` development branch, **Tools → Deck Preset Manager →
   Rename Presets from Deck Names** previews names for used presets. It suggests full paths
   from the highest assigned deck in each branch, omits presets whose names
   already match a source path exactly, and protects the built-in Default
@@ -28,12 +28,15 @@
   [Move a deck branch](README.md#move-a-deck-branch-to-the-top-level) ·
   [Pause and Resume](README.md#pause-and-resume-new-cards)
 - **Create Aggregate Preset** fits FSRS against pooled review history from
-  ordinary decks directly assigned to selected presets. Save a new preset
-  unassigned, assign it to an eligible existing deck, or create a target deck.
+  ordinary decks directly assigned to selected presets. Open the FSRS
+  visualizer with the current draft. Save the preset unassigned, assign it
+  to an eligible existing deck, or create a target deck. For a new target
+  deck, the suggested preset name is the full path as Anki will save it.
   [Create an aggregate preset](README.md#create-an-aggregate-preset)
 - **New Card Timeline** estimates when decks will finish introducing their
   remaining new cards. **New Cards Admitted** reports historical first
-  admissions and their current home decks. **Predicted Daily Load** compares
+  admissions and their current home decks, with a fitted deck table and a
+  running total alongside admission counts. **Predicted Daily Load** compares
   projected FSRS study workload across five horizons.
   [Timeline](README.md#new-card-timeline) ·
   [Admissions](README.md#new-cards-admitted) ·

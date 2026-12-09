@@ -2,10 +2,35 @@
 
 The last GitHub release, `v0.1.0`, provides the tagged source. Its locally
 built archive passed installation checks on Anki Desktop `26.09.5`. The local
-`v0.2.0` branch is development work. To prepare a release candidate from it,
+`v2` branch is development work. To prepare a release candidate from it,
 follow the versioning and verification steps below. List a Desktop version as
 supported after the candidate passes the release checks on that version.
 [Deck Preset Manager v0.1.0](https://github.com/de-Manzanares/anki-deck-preset-manager/releases/tag/v0.1.0)
+
+## Unreleased changes
+
+These draft release notes describe the local `v2` development branch.
+It reports add-on version `0.1.0` while the candidate is in development.
+
+- **Preset tools.** Open the preset browser and collection-wide tools from
+  **Tools → Deck Preset Manager**. Rename presets from their deck names,
+  move a nested deck branch to the top level with a fitted preset, edit
+  new-card limits inline, and pause or resume new-card rates across the
+  profile. [Preset tool commands](README.md#use-the-deck-preset-manager-menu)
+- **Create Aggregate Preset.** Fit FSRS from selected presets’ contributing
+  decks and visualize the draft's parameters and desired retention in your
+  browser. Save the preset unassigned or assign it to an eligible existing
+  deck or a new deck. For a new deck, the suggested preset name is the full
+  path as Anki will save it.
+  [Create an aggregate preset](README.md#create-an-aggregate-preset)
+- **Study reports.** New Card Timeline estimates when each deck will finish
+  introducing its new cards. New Cards Admitted shows past first admissions
+  by deck and over time, with fitted table columns, per-bucket bars, and a
+  cumulative line. Predicted Daily Load compares projected study workload
+  under different introduction rates.
+  [New Card Timeline](README.md#new-card-timeline) ·
+  [New Cards Admitted](README.md#new-cards-admitted) ·
+  [Predicted Daily Load](README.md#predicted-daily-load)
 
 ## Choose distribution channels
 
@@ -166,10 +191,13 @@ and `__version__` in its `__init__.py`.
    native **Deck Options**, and check that the inventory reflects an
    assignment change after Deck Options closes. In **View → Settings…**,
    select **Flat**, restart Anki, and reopen the inventory to confirm it
-   remembers the layout. For a development candidate, open **New Card
-   Timeline**, **New Cards Admitted**, and **Predicted Daily Load** from the
-   submenu. With FSRS enabled and test study history, confirm both packaged
-   charts load.
+   remembers the layout. For a development candidate, open **Create
+   Aggregate Preset**, **New Card Timeline**, **New Cards Admitted**, and
+   **Predicted Daily Load** from the submenu. With FSRS enabled and test
+   study history, fit an aggregate draft and confirm the visualizer opens
+   with the draft settings. Choose a new deck and check its preset-name
+   suggestion. Confirm both packaged charts load and that the admissions
+   table fits its pane and the chart shows a cumulative line with admissions.
 2. For a direct-install update, install the previous published archive in a
    second data directory when one is available for that Desktop version.
    Set up and record test presets, assignments, and deck overrides. Install

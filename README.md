@@ -4,16 +4,16 @@ Deck Preset Manager shows which decks in your current Anki Desktop profile
 use each saved preset. A preset is a named set of deck options that multiple
 decks can share. Use the add-on to find unused presets, see which decks share
 settings, remove unused presets, and open Anki's Deck Options for a specific
-deck. The `v0.2.0` development branch adds bulk renaming, deck branch
+deck. The `v2` development branch adds bulk renaming, deck branch
 moves, new-card rate editing and Pause and Resume, and pooled FSRS fitting.
 It also adds reports for remaining new cards, past admissions, and projected
-study workload.
+study workload. See the [unreleased changes](RELEASE-GUIDELINES.md#unreleased-changes).
 
 ## Install locally
 
-**Development.** Use the local checkout of the `v0.2.0` branch. Run
+**Development.** Use the local checkout of the `v2` branch. Run
 `git worktree list` to find it if it is already checked out. If the branch
-exists locally and has no checkout, run `git switch v0.2.0` from the
+exists locally and has no checkout, run `git switch v2` from the
 repository root. The pinned development target is Anki Desktop `26.09.5`.
 [Development commands](#use-the-deck-preset-manager-menu)
 
@@ -43,7 +43,7 @@ collection.
 ### Install a locally built archive
 
 Run the archive recipe from the root of the checkout you want to install.
-For development, use the [recipe on the `v0.2.0` branch](RELEASE-GUIDELINES.md#build-the-archive).
+For development, use the [recipe on the `v2` branch](RELEASE-GUIDELINES.md#build-the-archive).
 For the release, check out the `v0.1.0` tag and use that checkout's
 `RELEASE-GUIDELINES.md`. The development branch currently reports
 `__version__ = "0.1.0"`, so identify your development build by its source
@@ -155,7 +155,7 @@ The removal preserves deck assignments and other preset settings.
 
 ## Rename presets from deck names
 
-On the `v0.2.0` development branch, choose
+On the `v2` development branch, choose
 **Tools → Deck Preset Manager → Rename Presets from Deck Names** in Anki.
 The preview covers used presets in the current profile, regardless of your search or
 selected row. Anki's built-in Default preset is protected even if renamed.
@@ -244,7 +244,7 @@ See **Maximum reviews/day** in Anki's Deck Options.
 
 ## Edit a deck’s new-card limit
 
-On the `v0.2.0` development branch, double-click **New cards per day** for
+On the `v2` development branch, double-click **New cards per day** for
 an assigned deck in either layout, or select the deck and press **F2**.
 Choose **Preset**, **This deck**, or **Today only** to see that scope’s saved
 value. A **Preset** edit shows the decks using it. Existing deck and
@@ -337,7 +337,8 @@ minimum widths for their headings. Drag between the headings to change the split
 The bars use the left axis and show admissions per study day, or per group of
 consecutive days for longer periods. The line uses the right axis and shows the
 running total for the selected period. Buckets with no admissions leave the
-total unchanged. Hover over a bar to see its exact date or date range and count.
+total unchanged. An empty period shows zero-height bars. Hover over a bar
+to see its exact date or date range and count.
 
 Use the window controls to minimize, maximize, or restore the report. Selecting
 **New Cards Admitted** from the menu again brings the open report back with its
@@ -354,7 +355,7 @@ Missing review history or records from older schedulers can affect the counts.
 
 Use **Predicted Daily Load** to estimate how many cards you’ll study each
 day and compare new-card policies against a forecast with zero introductions.
-On the `v0.2.0` development branch, choose
+On the `v2` development branch, choose
 **Tools → Deck Preset Manager → Predicted Daily Load** in Anki. Select
 **1 month**, **3 months**, **6 months**, **9 months**, or **12 months** to show 31, 90,
 180, 270, or 365 study days, including today. The chart defaults to
