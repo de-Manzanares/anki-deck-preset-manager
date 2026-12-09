@@ -13,13 +13,13 @@
   presets, protects the built-in Default preset, and uses a single native
   Undo step. [Deck Options](README.md#edit-in-anki-deck-options) ·
   [Remove unused presets](README.md#remove-unused-presets)
-- On the local `v0.2.0` development branch, **Tools → Rename Presets from
-  Deck Names…** previews names for used presets. It suggests full paths
+- On the local `v0.2.0` development branch, **Tools → Deck Preset Manager →
+  Rename Presets from Deck Names** previews names for used presets. It suggests full paths
   from the highest assigned deck in each branch, omits presets whose names
   already match a source path exactly, and protects the built-in Default
   preset. Confirmed renames apply in one native Undo step.
   [Rename presets from deck names](README.md#rename-presets-from-deck-names)
-- The development branch also includes **Tools → Predicted Daily Load…**.
+- The development branch also includes **Tools → Deck Preset Manager → Predicted Daily Load**.
   The chart compares FSRS study workloads across five horizons, with
   controls for a top-level deck's introduction rate and the saved rates
   of other decks. [User guide](README.md#predicted-daily-load) ·
@@ -153,7 +153,7 @@ The fast suite covers the simulator, scenario limits, and trend calculations
 on pinned Anki. [Developer verification](DEVELOPMENT.md#verify)
 
 The development branch also supports [editing deck new-card limits](README.md#edit-a-decks-new-card-limit)
-and [setting the profile’s new-card rates to zero](README.md#set-new-cards-to-zero-for-the-profile).
+and [pausing all new cards](README.md#pause-all-new-cards).
 Both changes refresh the separate forecast with actual saved rates. Pinned
 collection and Desktop checks cover the edit scope, override precedence,
 stale previews, failure recovery, Undo, and forecast updates.

@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from aqt.main import AnkiQt
 
 
-SOURCE_PREVIEW_TITLE = "Preview Preset Sources"
+SOURCE_PREVIEW_TITLE = "Create Aggregate Preset"
 SOURCE_ID = Qt.ItemDataRole.UserRole
 PRESET_NAME = Qt.ItemDataRole.UserRole + 1
 LEAVE_UNASSIGNED = "Leave unassigned"

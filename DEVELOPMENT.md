@@ -56,7 +56,9 @@ before opening Anki if it cannot start or connect to that display.
 
 It checks the Anki Tools submenu and its action order, standalone previews
 and study windows, native feedback, cross-window refreshes, and window
-closure when the collection closes. It also covers search and sorting,
+closure when the collection closes. It checks removal and rename eligibility
+with the Preset Browser closed, including after Undo, Redo, and profile
+switching. It also covers search and sorting,
 both deck layouts and their persistence across restarts, native Deck
 Options, refreshes and profile
 switching, and the study-day change notification and fallback timer. It

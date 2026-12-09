@@ -1,6 +1,7 @@
 """Choose deck-derived names and apply a batch in one Anki operation."""
 
 from collections import Counter
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 from anki.collection import Collection, OpChanges
@@ -71,16 +72,20 @@ def _rename_row(preset: Preset) -> RenameRow:
     return RenameRow(preset.id, preset.name, tuple(sources), assigned)
 
 
-def read_rename_preview(col: Collection) -> RenamePreview:
-    presets = sorted(read_inventory(col).presets, key=lambda preset: (preset.name.casefold(), preset.id))
-    rows = []
+def eligible_rename_rows(presets: Iterable[Preset]) -> Iterator[RenameRow]:
     for preset in presets:
         if not preset.decks or preset.id == DEFAULT_DECK_CONF_ID:
             continue
         row = _rename_row(preset)
         if all(source.path != preset.name for source in row.sources):
-            rows.append(row)
-    return RenamePreview(tuple(rows), {preset.id: preset.name for preset in presets})
+            yield row
+
+
+def read_rename_preview(col: Collection) -> RenamePreview:
+    presets = sorted(read_inventory(col).presets, key=lambda preset: (preset.name.casefold(), preset.id))
+    return RenamePreview(
+        tuple(eligible_rename_rows(presets)), {preset.id: preset.name for preset in presets},
+    )
 
 
 def rename_presets(

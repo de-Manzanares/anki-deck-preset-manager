@@ -35,7 +35,7 @@ a locally built archive.
    checkout into the add-ons folder. The resulting path should end in
    `addons21/anki_deck_preset_manager/__init__.py`.
 4. Restart Anki and open a profile. On the development branch, choose
-   **Tools → Deck Preset Manager → Preset Browser…**. In v0.1.0, choose
+   **Tools → Deck Preset Manager → Preset Browser**. In v0.1.0, choose
    **Tools → Deck Preset Manager**.
 
 To uninstall, quit Anki, remove the copied `anki_deck_preset_manager` folder,
@@ -59,9 +59,9 @@ and restart. Open a profile and use the menu path for your version above.
 ## Find presets and their decks
 
 On the development branch, each command in Anki’s **Tools → Deck Preset Manager**
-submenu opens directly. **Preset Browser…** opens the inventory, where you can
+submenu opens directly. **Preset Browser** opens the inventory, where you can
 change the deck layout under **View → Settings…**. Predicted Daily Load, New
-Card Timeline, and Preview Preset Sources stay open when you close the browser.
+Card Timeline, and Create Aggregate Preset stay open when you close the browser.
 Switching profiles closes windows tied to the previous collection.
 
 - Use **Search** to find a preset by name or by any part of an assigned deck's
@@ -76,9 +76,11 @@ Switching profiles closes windows tied to the previous collection.
   counts toward its own preset, so a parent deck and its subdeck can count
   toward different presets. Unused presets show a count of zero.
 
-## Preview preset sources
+<a id="preview-preset-sources"></a>
 
-Choose **Tools → Deck Preset Manager → Preview Preset Sources…** in Anki and
+## Create an aggregate preset
+
+Choose **Tools → Deck Preset Manager → Create Aggregate Preset** in Anki and
 check the presets you want to use. **Search** filters by preset name and
 ignores case. **Select all** checks the visible results. Searching keeps your
 existing checks, including those hidden by the filter.
@@ -106,12 +108,12 @@ preset.
 ## Remove unused presets
 
 On the development branch, choose
-**Tools → Deck Preset Manager → Remove Unused Presets…** in Anki. In v0.1.0,
+**Tools → Deck Preset Manager → Remove Unused Presets** in Anki. In v0.1.0,
 open the manager and choose **Tools → Remove Unused Presets…** there.
 The preview lists eligible presets across the current profile, regardless
 of your search or selected row. Eligible presets have no directly assigned
 ordinary decks. Anki's built-in Default preset is protected even if renamed
-or unused. The development command reports when there are no unused presets.
+or unused. The development command is disabled when there are no unused presets.
 
 Uncheck any presets you want to keep, then click **Remove** with the
 displayed count. If a checked preset was renamed, deleted, or assigned to
@@ -132,10 +134,10 @@ The removal preserves deck assignments and other preset settings.
 ## Rename presets from deck names
 
 On the `v0.2.0` development branch, choose
-**Tools → Deck Preset Manager → Rename Presets from Deck Names…** in Anki.
+**Tools → Deck Preset Manager → Rename Presets from Deck Names** in Anki.
 The preview covers used presets in the current profile, regardless of your search or
 selected row. Anki's built-in Default preset is protected even if renamed.
-Unused presets are omitted.
+Unused presets are omitted. The command is disabled when no presets are eligible.
 [Install the development version](#install-locally)
 
 A source is an ordinary deck directly assigned to the preset with no ancestor
@@ -230,9 +232,11 @@ Today-only overrides keep their precedence. Enter a whole number from 0 to
 editor. A **Today only** limit expires when Anki’s next study day begins.
 Anki’s **Undo** restores the previous value. [Install the development version](#install-locally)
 
-## Set new cards to zero for the profile
+<a id="set-new-cards-to-zero-for-the-profile"></a>
 
-Choose **Tools → Deck Preset Manager → Set New Cards to Zero…** in Anki and
+## Pause all new cards
+
+Choose **Tools → Deck Preset Manager → Pause All New Cards** in Anki and
 review the current and proposed rates for every shared preset, including
 Default and unused presets. The preview also lists each ordinary deck’s
 saved **This deck** override and
@@ -256,7 +260,7 @@ assignments.
 
 ## New Card Timeline
 
-Choose **Tools → Deck Preset Manager → New Card Timeline…** in Anki. Enable FSRS
+Choose **Tools → Deck Preset Manager → New Card Timeline** in Anki. Enable FSRS
 in Anki's Deck Options to use the timeline. The table lists ordinary decks
 with eligible new cards, their remaining counts, their saved daily rates,
 and the study days needed to introduce those cards. Each row uses the full
@@ -283,7 +287,7 @@ review limits, and sibling burying can delay introductions.
 Use **Predicted Daily Load** to estimate how many cards you’ll study each
 day and compare new-card policies against a forecast with zero introductions.
 On the `v0.2.0` development branch, choose
-**Tools → Deck Preset Manager → Predicted Daily Load…** in Anki. Select
+**Tools → Deck Preset Manager → Predicted Daily Load** in Anki. Select
 **1 month**, **3 months**, **6 months**, **9 months**, or **12 months** to show 31, 90,
 180, 270, or 365 study days, including today. The chart defaults to
 **1 month**. Enable FSRS in Anki's Deck Options to use the chart.

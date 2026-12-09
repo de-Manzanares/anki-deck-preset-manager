@@ -21,7 +21,7 @@ from aqt.qt import (
 )
 
 from .inventory import Limit
-from .new_card_rates import INVALID_RATE, MAX_NEW_CARDS, RateScope, ZeroPreview
+from .new_card_rates import INVALID_RATE, MAX_NEW_CARDS, PAUSE_TITLE, RateScope, ZeroPreview
 
 
 class _RateField(QLineEdit):
@@ -116,13 +116,10 @@ class DeckRateEditor(QWidget):
             self.submitted.emit(self.scope, self._rate())
 
 
-ZERO_TITLE = "Set New Cards to Zero"
-
-
 class ZeroRatePreview(QDialog):
     def __init__(self, parent: QWidget, snapshot: ZeroPreview, *, stale: bool) -> None:
         super().__init__(parent)
-        self.setWindowTitle(ZERO_TITLE)
+        self.setWindowTitle(PAUSE_TITLE)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.resize(660, 540)
         self.snapshot = snapshot
@@ -159,7 +156,7 @@ class ZeroRatePreview(QDialog):
             layout.addWidget(QLabel("Every shared preset rate is already zero."))
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
-        apply = buttons.addButton(ZERO_TITLE, QDialogButtonBox.ButtonRole.ActionRole)
+        apply = buttons.addButton(PAUSE_TITLE, QDialogButtonBox.ButtonRole.ActionRole)
         apply.setAutoDefault(False)
         apply.setEnabled(snapshot.has_changes)
         apply.clicked.connect(self.accept)

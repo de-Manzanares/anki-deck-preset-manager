@@ -72,16 +72,17 @@ class DesktopCheck:
     def native_tools_menu(self):
         menu = self.action.menu()
         assert menu is not None, "Deck Preset Manager should open an Anki Tools submenu"
-        assert [action.text() for action in menu.actions()] == [
-            "Preset Browser…", "Remove Unused Presets…", "Rename Presets from Deck Names…",
-            "Set New Cards to Zero…", "Predicted Daily Load…", "New Card Timeline…",
-            "Preview Preset Sources…",
+        actions = menu.actions()
+        assert [None if action.isSeparator() else action.text() for action in actions] == [
+            "Pause All New Cards", "Remove Unused Presets", "Rename Presets from Deck Names",
+            None, "Create Aggregate Preset", "New Card Timeline", "Predicted Daily Load", "Preset Browser",
         ]
-        for action in menu.actions()[1:]:
-            title = action.text().removesuffix("…")
-            assert action.isEnabled()
+        for action in actions[:-1]:
+            if action.isSeparator():
+                continue
+            wait_until(action.isEnabled, f"{action.text()} available")
             action.trigger()
-            window = self.wait_for_window(title)
+            window = self.wait_for_window(action.text())
             assert not self.visible_window("Deck Preset Manager")
             window.close()
 
@@ -109,7 +110,7 @@ class DesktopCheck:
         removal.trigger()
         preview, _, cancel, _ = self.removal_preview()
         assert not self.rename_action().isEnabled()
-        assert not self.tool_action("Set New Cards to Zero…").isEnabled()
+        assert not self.tool_action("Pause All New Cards").isEnabled()
         cancel.click()
         assert self.rename_action().isEnabled() and not preview.isVisible()
 
@@ -123,6 +124,104 @@ class DesktopCheck:
         assert not self.action.isEnabled() and len(closed) == 4
         gui_hooks.collection_did_temporarily_close(col)
         assert self.action.isEnabled()
+        wait_until(lambda: removal.isEnabled() and self.rename_action().isEnabled(),
+                   "eligible commands after reopening the collection")
+
+    def native_menu_eligibility(self):
+        from anki_deck_preset_manager import inventory
+
+        col = self.mw.col
+        decks = col.decks
+        configs = {config["name"]: config for config in decks.all_config()}
+        french = decks.id_for_name("Languages::French")
+        removal, rename = self.removal_action(), self.rename_action()
+
+        def expect(remove, rename_presets, description):
+            wait_until(
+                lambda: (removal.isEnabled(), rename.isEnabled()) == (remove, rename_presets),
+                description,
+            )
+            assert not self.visible_window("Deck Preset Manager")
+
+        expect(True, True, "initial removal and rename eligibility")
+        captured, release = Event(), Event()
+        reopened, release_reopened = Event(), Event()
+        read_inventory = inventory.read_inventory
+
+        def hold_menu_snapshots(collection):
+            snapshot = read_inventory(collection)
+            if not captured.is_set():
+                captured.set()
+                assert release.wait(8)
+            else:
+                reopened.set()
+                assert release_reopened.wait(8)
+            return snapshot
+
+        with patch.object(inventory, "read_inventory", hold_menu_snapshots):
+            try:
+                gui_hooks.operation_did_execute(OpChanges(deck_config=True), None)
+                wait_until(captured.is_set, "the original menu eligibility snapshot")
+                gui_hooks.collection_will_temporarily_close(col)
+                assert not self.action.isEnabled()
+                decks.update_config(configs["Language Review"] | {"name": "Languages::French"})
+                decks.update_config(configs["Travel Review"] | {"name": "Trips"})
+                gui_hooks.collection_did_temporarily_close(col)
+                release.set()
+                wait_until(reopened.is_set, "the reopened collection's eligibility snapshot")
+                QTest.qWait(100)
+                assert self.action.isEnabled()
+                assert not removal.isEnabled() and not rename.isEnabled()
+            finally:
+                release.set()
+                release_reopened.set()
+        expect(True, False, "only unused presets eligible")
+
+        unassigned_deck = add_deck(col, "Unassigned", DEFAULT_DECK_CONF_ID)
+        options = decks.get_deck_configs_for_update(unassigned_deck)
+        unassigned_config = next(
+            entry.config for entry in options.all_config if entry.config.id == configs["Unassigned"]["id"]
+        )
+        update_deck_configs(parent=self.mw, input=UpdateDeckConfigs(
+            target_deck_id=unassigned_deck,
+            configs=[unassigned_config],
+            limits=options.current_deck.limits,
+            card_state_customizer=options.card_state_customizer,
+            new_cards_ignore_review_limit=options.new_cards_ignore_review_limit,
+            apply_all_parent_limits=options.apply_all_parent_limits,
+            fsrs=options.fsrs,
+            fsrs_health_check=options.fsrs_health_check,
+        )).run_in_background()
+        expect(False, False, "all custom presets assigned and matching")
+        assert self.tool_action("Pause All New Cards").isEnabled()
+
+        rename_deck(parent=self.mw, deck_id=french, new_name="Languages::French Study").run_in_background()
+        expect(False, True, "only a rename eligible after a deck name change")
+        undo(parent=self.mw)
+        expect(False, False, "rename eligibility cleared by Undo")
+        redo(parent=self.mw)
+        expect(False, True, "rename eligibility restored by Redo")
+
+        new = decks.add_config_returning_id("Menu eligibility check")
+        gui_hooks.operation_did_execute(OpChanges(deck_config=True), None)
+        expect(True, True, "both commands enabled independently")
+        removal.trigger()
+        _, rows, _, apply = self.removal_preview()
+        assert set(rows) == {"Menu eligibility check"}
+        apply.click()
+        expect(False, True, "only rename eligible after removing the last unused preset")
+        assert new not in {config["id"] for config in decks.all_config()}
+        undo(parent=self.mw)
+        expect(True, True, "removal eligibility restored by Undo")
+        redo(parent=self.mw)
+        expect(False, True, "removal eligibility cleared by Redo")
+
+        decks.rename(french, "Languages::French")
+        decks.remove([unassigned_deck])
+        for name in ("Language Review", "Travel Review"):
+            decks.update_config(configs[name])
+        gui_hooks.operation_did_execute(OpChanges(deck=True, deck_config=True), None)
+        expect(True, True, "restored menu eligibility fixture")
 
     def tool_feedback(self, message):
         return any(
@@ -136,6 +235,7 @@ class DesktopCheck:
         col = self.mw.col
         before = {config["id"]: config["name"] for config in col.decks.all_config()}
         action = self.removal_action()
+        wait_until(action.isEnabled, "the initial removal action")
         with patch.object(dialog, "read_removal_preview", side_effect=RuntimeError("test preview error")):
             action.trigger()
             assert not action.isEnabled() and not self.rename_action().isEnabled()
@@ -149,20 +249,21 @@ class DesktopCheck:
         assert set(rows) == {"Unassigned"}
         apply.click()
         wait_until(lambda: self.tool_feedback("Removed 1 preset."), "native success feedback")
-        assert action.isEnabled()
+        wait_until(lambda: not action.isEnabled() and self.rename_action().isEnabled(),
+                   "only the rename command available after removal")
         assert not self.visible_window("Deck Preset Manager")
         assert set(before.values()) - {config["name"] for config in col.decks.all_config()} == {"Unassigned"}
 
         action.trigger()
-        wait_until(lambda: self.tool_feedback("No unused presets to remove."), "native empty feedback")
-        assert action.isEnabled() and not self.visible_window("Remove Unused Presets")
+        assert not self.visible_window("Remove Unused Presets")
         gui_hooks.collection_will_temporarily_close(col)
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        assert not self.tool_feedback("No unused presets to remove.")
+        assert not self.tool_feedback("Removed 1 preset.")
         gui_hooks.collection_did_temporarily_close(col)
         undo(parent=self.mw)
         wait_until(
-            lambda: before == {config["id"]: config["name"] for config in col.decks.all_config()},
+            lambda: action.isEnabled()
+            and before == {config["id"]: config["name"] for config in col.decks.all_config()},
             "standalone removal undone",
         )
         closeTooltip()
@@ -184,18 +285,20 @@ class DesktopCheck:
             return snapshot
 
         with patch.object(dialog, "read_removal_preview", hold_first_snapshot):
+            wait_until(action.isEnabled, "the initial removal action")
             action.trigger()
             try:
                 wait_until(captured.is_set, "the old collection session's removal snapshot")
                 assert not self.rename_action().isEnabled()
                 gui_hooks.collection_will_temporarily_close(col)
                 assert not self.action.isEnabled()
-                gui_hooks.collection_did_temporarily_close(col)
-                assert self.action.isEnabled() and action.isEnabled()
                 extra = col.decks.add_config_returning_id("New collection session")
-                action.trigger()
+                gui_hooks.collection_did_temporarily_close(col)
+                assert self.action.isEnabled() and not action.isEnabled()
             finally:
                 release.set()
+            wait_until(action.isEnabled, "the reopened session's removal action")
+            action.trigger()
             preview, rows, cancel, _ = self.removal_preview()
 
         assert set(rows) == {"Unassigned", "New collection session"}
@@ -206,6 +309,7 @@ class DesktopCheck:
         assert not self.visible_window("Deck Preset Manager")
         cancel.click()
         col.decks.remove_config(extra)
+        gui_hooks.operation_did_execute(OpChanges(deck_config=True), None)
 
     def visible_window(self, title, *, after=None):
         return next(
@@ -224,7 +328,7 @@ class DesktopCheck:
         if layout is not None:
             self.mw.addonManager.writeConfig(ADDON, {"deck_layout": layout})
         assert self.action.isEnabled()
-        self.tool_action("Preset Browser…").trigger()
+        self.tool_action("Preset Browser").trigger()
         self.dialog = wait_until(
             lambda: next(
                 (window for window in self.mw.app.topLevelWidgets()
@@ -661,8 +765,8 @@ class DesktopCheck:
         wait_until(lambda: not status.text() and self.forecast_presented(web), "the what-if chart")
         assert self.first_day_introductions(web) > 0
 
-        title = "Set New Cards to Zero"
-        action = self.tool_action(f"{title}…")
+        title = "Pause All New Cards"
+        action = self.tool_action(title)
 
         def preview():
             return self.visible_window(title)
@@ -706,6 +810,7 @@ class DesktopCheck:
 
         confirm(fresh)
         wait_until(lambda: self.new_limit("Zero Rate Deck") == "0 · Preset", "the refreshed inventory")
+        assert title in self.mw.form.actionUndo.text()
         wait_until(lambda: not status.text() and self.forecast_presented(web), "the zero-rate chart")
         assert saved.isChecked() and sources.currentText() == "None"
         assert self.forecast_ranges(chart)["3 months"].isChecked()
@@ -1117,10 +1222,10 @@ class DesktopCheck:
         col.decks.remove([did])
 
     def open_source_picker(self):
-        action = self.tool_action("Preview Preset Sources…")
+        action = self.tool_action("Create Aggregate Preset")
         assert action.isEnabled()
         action.trigger()
-        picker = self.wait_for_window("Preview Preset Sources")
+        picker = self.wait_for_window("Create Aggregate Preset")
         sources = next(
             view for view in picker.findChildren(QListWidget)
             if view.accessibleName() == "Source presets"
@@ -1630,7 +1735,7 @@ class DesktopCheck:
         self.switch_profile("Inventory Test")
 
     def removal_action(self):
-        return self.tool_action("Remove Unused Presets…")
+        return self.tool_action("Remove Unused Presets")
 
     def click_removal_menu(self):
         tools = self.mw.form.menuTools
@@ -1795,19 +1900,16 @@ class DesktopCheck:
             )
         assert {config["id"] for config in decks.all_config()} == before
 
-        # The command remains available when there are no eligible presets.
         search = self.dialog.findChild(QLineEdit)
         search.setText("Stale Keep")
         action.trigger()
         _, _, _, remove = self.removal_preview()
         remove.click()
         wait_until(
-            lambda: action.isEnabled() and text_rows(self.presets) == [],
+            lambda: not action.isEnabled() and text_rows(self.presets) == [],
             "no remaining eligible presets",
         )
         assert action.isVisible()
-        action.trigger()
-        wait_until(lambda: self.tool_feedback("No unused presets to remove."), "empty removal feedback")
         assert not {kept, renamed, unchanged, new}.intersection(config["id"] for config in decks.all_config())
         # Restore the fixture and remove this check's extra presets.
         undo(parent=self.mw)
@@ -1817,7 +1919,7 @@ class DesktopCheck:
         )
         redo(parent=self.mw)
         wait_until(
-            lambda: action.isEnabled() and text_rows(self.presets) == [],
+            lambda: not action.isEnabled() and text_rows(self.presets) == [],
             "remove the restored presets again after Redo",
         )
         assert action.isVisible() and search.text() == "Stale Keep"
@@ -1876,7 +1978,7 @@ class DesktopCheck:
         assert cancel.isDefault() and configs() == before
         remove.click()
         wait_until(lambda: clean not in configs(), "legacy removal confirmation")
-        wait_until(action.isEnabled, "legacy removal inventory refresh")
+        wait_until(lambda: not action.isEnabled(), "legacy removal inventory refresh")
         assert decks.get_config(DEFAULT_DECK_CONF_ID)["fsrsParams6"] == [2.0] * 19
         undo(parent=self.mw)
         wait_until(lambda: clean in configs(), "legacy removal undo")
@@ -1888,7 +1990,7 @@ class DesktopCheck:
             decks.update_config(config)
 
     def rename_action(self):
-        return self.tool_action("Rename Presets from Deck Names…")
+        return self.tool_action("Rename Presets from Deck Names")
 
     def rename_preview(self, after=None):
         preview = self.wait_for_window("Rename Presets from Deck Names", after=after)
@@ -2017,7 +2119,7 @@ class DesktopCheck:
         apply.click()
 
         def no_eligible_presets():
-            return action.isEnabled() and any(
+            return not action.isEnabled() and any(
                 label.isVisible() and label.text() == "No presets are eligible to rename."
                 for label in self.dialog.findChildren(QLabel)
             )
@@ -2026,10 +2128,9 @@ class DesktopCheck:
         assert decks.get_config(language["id"])["name"] == "Languages::French"
         assert decks.get_config(travel["id"])["name"] == "Trips"
 
-        action.trigger()
-        wait_until(no_eligible_presets, "the manager's no-eligible message on opening the action")
         decks.update_config(language)
         decks.update_config(travel)
+        gui_hooks.operation_did_execute(OpChanges(deck_config=True), None)
         self.dialog.close()
 
     @staticmethod
@@ -2047,7 +2148,7 @@ class DesktopCheck:
     def open_forecast(self, *, with_browser=True):
         if with_browser:
             self.open_inventory(count=len(self.mw.col.decks.all_config()))
-        self.tool_action("Predicted Daily Load…").trigger()
+        self.tool_action("Predicted Daily Load").trigger()
         return self.wait_for_window("Predicted Daily Load")
 
     @staticmethod
@@ -2073,7 +2174,7 @@ class DesktopCheck:
         })()""")
 
     def open_new_card_timeline(self):
-        self.tool_action("New Card Timeline…").trigger()
+        self.tool_action("New Card Timeline").trigger()
         return self.wait_for_window("New Card Timeline")
 
     def forecast_new_card_timeline(self):
@@ -2142,7 +2243,8 @@ class DesktopCheck:
             assert not table.item(1, 2).toolTip()
 
             chart = self.open_forecast()
-            assert all(button.text() != "New Card Timeline…" for button in chart.findChildren(QPushButton))
+            assert all(button.text().removesuffix("…") != "New Card Timeline"
+                       for button in chart.findChildren(QPushButton))
             web = chart.findChild(StatsWebView)
             sources = self.forecast_control(chart, QComboBox, "Introduce new cards from")
             wait_until(sources.isEnabled, "chart and timeline open independently")
@@ -3672,12 +3774,11 @@ class DesktopCheck:
         self.mw.loadProfile(lambda: loaded.append(True))
         wait_until(lambda: loaded, "second profile load")
         assert Path(self.mw.col.path).is_relative_to(self.base / "Other Profile")
+        assert not self.visible_window("Deck Preset Manager")
+        assert not self.removal_action().isEnabled() and not self.rename_action().isEnabled()
         self.open_inventory(count=1, layout="flat")
         assert text_rows(self.presets) == ["Default"]
-        assert self.removal_action().isEnabled() and self.rename_action().isEnabled()
-        self.rename_action().trigger()
-        wait_until(lambda: self.tool_feedback("No presets are eligible to rename."), "empty rename feedback")
-        assert not self.visible_window("Rename Presets from Deck Names")
+        assert not self.removal_action().isEnabled() and not self.rename_action().isEnabled()
         assert text_rows(self.presets, 1) == ["1"]
         assert text_rows(self.details) == ["Other Profile Deck"]
         native = self.open_options("Other Profile Deck")
@@ -3685,6 +3786,10 @@ class DesktopCheck:
         native.close()
         wait_until(lambda: self.options_button().isEnabled(), "second profile's refresh")
         self.dialog.close()
+        self.switch_profile("Inventory Test")
+        wait_until(lambda: self.removal_action().isEnabled() and self.rename_action().isEnabled(),
+                   "the original profile's eligibility restored without the Browser")
+        assert not self.visible_window("Deck Preset Manager")
 
     def settings(self, current):
         menu = self.dialog.findChild(QMenuBar)
@@ -3976,7 +4081,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
         try:
             desktop = DesktopCheck(base)
             for name in checks or [
-                "native_tools_menu", "native_tool_feedback", "native_preview_lifecycle",
+                "native_tools_menu", "native_menu_eligibility", "native_tool_feedback", "native_preview_lifecycle",
                 "forecast_new_card_timeline", "new_card_timeline_window_controls",
                 "source_picker", "source_fit", "source_new_deck",
                 "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",

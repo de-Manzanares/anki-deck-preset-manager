@@ -45,6 +45,7 @@ from aqt.qt import (
 )
 from aqt.utils import closeTooltip, tooltip
 
+from . import inventory
 from .forecast_dialog import TITLE as FORECAST_TITLE, ForecastDialog
 from .inventory import AssignedDeck, Inventory, Limit, Preset, read_inventory
 from .move import (
@@ -57,6 +58,7 @@ from .move import (
     read_move_preview,
 )
 from .new_card_rates import (
+    PAUSE_TITLE,
     RateScope,
     StaleDeckRate,
     StaleZeroPreview,
@@ -66,15 +68,23 @@ from .new_card_rates import (
     zero_new_card_rates,
 )
 from .new_card_timeline_dialog import TITLE as TIMELINE_TITLE, NewCardTimelineDialog
-from .rate_widgets import ZERO_TITLE, DeckRateEditor, ZeroRatePreview
+from .rate_widgets import DeckRateEditor, ZeroRatePreview
 from .removal import (
     RemovalPreview,
     StaleRemoval,
     read_removal_preview,
     remove_unused_presets,
+    unused_presets,
 )
 
-from .rename import RenameChoice, RenamePreview, StaleRename, read_rename_preview, rename_presets
+from .rename import (
+    RenameChoice,
+    RenamePreview,
+    StaleRename,
+    eligible_rename_rows,
+    read_rename_preview,
+    rename_presets,
+)
 from .source_preview import SOURCE_PREVIEW_TITLE, SourcePreview
 
 if TYPE_CHECKING:
@@ -87,6 +97,7 @@ if TYPE_CHECKING:
 
 
 TITLE = "Deck Preset Manager"
+REMOVE_TITLE = "Remove Unused Presets"
 RENAME_TITLE = "Rename Presets from Deck Names"
 NO_UNUSED_PRESETS = "No unused presets to remove."
 NO_ELIGIBLE_RENAMES = "No presets are eligible to rename."
@@ -132,7 +143,7 @@ class _RemovalPreview(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.setWindowTitle("Remove Unused Presets")
+        self.setWindowTitle(REMOVE_TITLE)
         self.resize(460, 360)
         self.snapshot = snapshot
 
@@ -404,23 +415,24 @@ class PresetManager:
         self._profile_active = False
         self._menu = mw.form.menuTools.addMenu(TITLE)
         self._menu.setEnabled(False)
-        self._menu.addAction("Preset Browser…", lambda: self._launch(_PresetSession.open_browser))
         self._edit_actions = (
             self._menu.addAction(
-                "Remove Unused Presets…", lambda: self._launch(_PresetSession.preview_unused)
+                PAUSE_TITLE, lambda: self._launch(_PresetSession.preview_zero_rates)
             ),
             self._menu.addAction(
-                f"{RENAME_TITLE}…", lambda: self._launch(_PresetSession.preview_rename)
+                REMOVE_TITLE, lambda: self._launch(_PresetSession.preview_unused)
             ),
             self._menu.addAction(
-                f"{ZERO_TITLE}…", lambda: self._launch(_PresetSession.preview_zero_rates)
+                RENAME_TITLE, lambda: self._launch(_PresetSession.preview_rename)
             ),
         )
-        self._menu.addAction(f"{FORECAST_TITLE}…", lambda: self._launch(_PresetSession.open_forecast))
-        self._menu.addAction(f"{TIMELINE_TITLE}…", lambda: self._launch(_PresetSession.open_timeline))
+        self._menu.addSeparator()
         self._menu.addAction(
-            f"{SOURCE_PREVIEW_TITLE}…", lambda: self._launch(_PresetSession.open_source_preview)
+            SOURCE_PREVIEW_TITLE, lambda: self._launch(_PresetSession.open_source_preview)
         )
+        self._menu.addAction(TIMELINE_TITLE, lambda: self._launch(_PresetSession.open_timeline))
+        self._menu.addAction(FORECAST_TITLE, lambda: self._launch(_PresetSession.open_forecast))
+        self._menu.addAction("Preset Browser", lambda: self._launch(_PresetSession.open_browser))
         gui_hooks.profile_did_open.append(self._profile_opened)
         gui_hooks.profile_will_close.append(self._profile_closing)
         gui_hooks.collection_will_temporarily_close.append(self._collection_closing)
@@ -467,10 +479,14 @@ class PresetManager:
 class _PresetSession:
     """Own the collection-specific windows opened by Anki's Tools submenu."""
 
-    def __init__(self, mw: AnkiQt, col: Collection, edit_actions: tuple[QAction, ...]) -> None:
+    def __init__(self, mw: AnkiQt, col: Collection, edit_actions: tuple[QAction, QAction, QAction]) -> None:
         self._mw = mw
         self._col: Collection | None = col
-        self._edit_actions = edit_actions
+        self._pause_action, self._remove_action, self._rename_action = edit_actions
+        self._remove_available = False
+        self._rename_available = False
+        self._loading_eligibility = False
+        self._eligibility_refresh_pending = False
         self._dialog: PresetDialog | None = None
         self._forecast: ForecastDialog | None = None
         self._timeline: NewCardTimelineDialog | None = None
@@ -479,6 +495,7 @@ class _PresetSession:
         self._preview: QDialog | None = None
         self._pending = False
         self._update_controls()
+        self._refresh_eligibility()
 
     @property
     def active(self) -> bool:
@@ -504,10 +521,12 @@ class _PresetSession:
         self._refresh_study_estimates()
 
     def operation_executed(self, changes: OpChanges, initiator: object | None) -> None:
-        if self._dialog is not None and (changes.deck or changes.deck_config):
-            self._dialog.collection_changed(initiator)
-        if self._source_preview is not None and (changes.deck or changes.deck_config):
-            self._source_preview.refresh()
+        if changes.deck or changes.deck_config:
+            self._refresh_eligibility()
+            if self._dialog is not None:
+                self._dialog.collection_changed(initiator)
+            if self._source_preview is not None:
+                self._source_preview.refresh()
         if changes.deck or changes.deck_config or changes.card or changes.config:
             self._refresh_study_estimates()
 
@@ -584,8 +603,35 @@ class _PresetSession:
     def update_edit_actions(self) -> None:
         if self.active:
             ready = self._can_edit()
-            for action in self._edit_actions:
-                action.setEnabled(ready)
+            self._pause_action.setEnabled(ready)
+            self._remove_action.setEnabled(ready and self._remove_available)
+            self._rename_action.setEnabled(ready and self._rename_available)
+
+    def _refresh_eligibility(self) -> None:
+        if self._loading_eligibility:
+            self._eligibility_refresh_pending = True
+            return
+        self._loading_eligibility = True
+
+        def load(active_col: Collection | None) -> tuple[bool, bool]:
+            presets = inventory.read_inventory(self._require_collection(active_col)).presets
+            return bool(unused_presets(presets)), next(eligible_rename_rows(presets), None) is not None
+
+        def finished(available: tuple[bool, bool]) -> None:
+            if not self.active:
+                return
+            self._loading_eligibility = False
+            if self._eligibility_refresh_pending:
+                # A newer deck or preset change supersedes this snapshot.
+                self._eligibility_refresh_pending = False
+                self._refresh_eligibility()
+            else:
+                self._remove_available, self._rename_available = available
+                self.update_edit_actions()
+
+        QueryOp(parent=self._mw, op=load, success=finished).failure(
+            lambda _error: finished((False, False))
+        ).run_in_background()
 
     def _update_controls(self) -> None:
         self.update_edit_actions()
@@ -700,6 +746,7 @@ class _PresetSession:
             if snapshot.rows:
                 self._show_rename_preview(snapshot)
             else:
+                self._rename_available = False
                 self._report(NO_ELIGIBLE_RENAMES)
 
         self._start_preview(
@@ -739,6 +786,7 @@ class _PresetSession:
                     "Rename details changed. Review the updated preview and confirm again.",
                 )
             else:
+                self._rename_available = False
                 self._report(NO_ELIGIBLE_RENAMES)
 
         noun = "preset" if count == 1 else "presets"
@@ -757,6 +805,7 @@ class _PresetSession:
         previous: dict[DeckConfigId, str] | None = None,
     ) -> None:
         if not snapshot.presets:
+            self._remove_available = False
             self._report(NO_UNUSED_PRESETS)
             return
         preview = _RemovalPreview(self._mw, snapshot, previous)

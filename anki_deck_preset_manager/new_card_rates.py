@@ -14,6 +14,7 @@ from .preset_updates import preset_for_update, save_preset_only, save_presets
 
 MAX_NEW_CARDS = 9_999
 INVALID_RATE = f"Enter a whole number from 0 to {MAX_NEW_CARDS:,}."
+PAUSE_TITLE = "Pause All New Cards"
 
 
 class RateScope(Enum):
@@ -192,7 +193,7 @@ def zero_new_card_rates(col: Collection, expected: ZeroPreview) -> OpChanges:
 
     def apply() -> None:
         nonlocal target, changes
-        target = col.add_custom_undo_entry("Set New Cards to Zero")
+        target = col.add_custom_undo_entry(PAUSE_TITLE)
         if configs:
             save_presets(col, configs)
             changes = col.merge_undo_entries(target)
