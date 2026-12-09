@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
+from urllib.parse import urlencode
 
 from anki.errors import Interrupted
 from aqt.operations import CollectionOp, QueryOp
@@ -14,6 +15,7 @@ from aqt.qt import (
     QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QSignalBlocker,
     Qt, QVBoxLayout, QWidget,
 )
+from aqt.utils import openLink
 
 from .inventory import Inventory, Preset, SourceDeck, read_inventory
 from .source_fit import (
@@ -32,6 +34,7 @@ SOURCE_ID = Qt.ItemDataRole.UserRole
 PRESET_NAME = Qt.ItemDataRole.UserRole + 1
 LEAVE_UNASSIGNED = "Leave unassigned"
 CREATE_NEW_DECK = "Create new deck…"
+FSRS_VISUALIZER_URL = "https://open-spaced-repetition.github.io/anki_fsrs_visualizer/"
 
 
 def _preset_choices(presets: tuple[Preset, ...]) -> list[tuple[int, str]]:
@@ -75,6 +78,7 @@ class SourcePreview(QDialog):
         self._source_decks: tuple[SourceDeck, ...] = ()
         self._scope: DeckScope = ()
         self._draft: SourceFit | None = None
+        self._automatic_name = True
         self._fitting = False
         self._fit_cancelled = False
         self._saving = False
@@ -178,6 +182,11 @@ class SourcePreview(QDialog):
         self._fit_button = buttons.addButton("Fit FSRS", QDialogButtonBox.ButtonRole.ActionRole)
         self._fit_button.setAutoDefault(False)
         self._fit_button.clicked.connect(self._start_fit)
+        self._visualize_button = buttons.addButton(
+            "Visualize FSRS Schedule", QDialogButtonBox.ButtonRole.ActionRole,
+        )
+        self._visualize_button.setAutoDefault(False)
+        self._visualize_button.clicked.connect(self._visualize_fit)
         self._cancel_button = buttons.addButton("Cancel Fit", QDialogButtonBox.ButtonRole.ActionRole)
         self._cancel_button.setAutoDefault(False)
         self._cancel_button.clicked.connect(self._cancel_fit)
@@ -186,7 +195,7 @@ class SourcePreview(QDialog):
         self._search.textChanged.connect(self._filter_presets)
         self._select_all.clicked.connect(self._check_visible_presets)
         self._presets.itemChanged.connect(self._update_contributions)
-        self._name.textChanged.connect(self._update_controls)
+        self._name.textChanged.connect(self._preset_name_changed)
         self._new_deck_name.textChanged.connect(self._update_controls)
         self._target.currentIndexChanged.connect(self._update_controls)
         self._update_contributions()
@@ -208,6 +217,7 @@ class SourcePreview(QDialog):
             return
 
         self._loading_inventory = True
+        self._update_controls()
 
         def load(active_col: Collection | None) -> Inventory:
             if active_col is not col or self._col is not col or col.db is None:
@@ -320,6 +330,10 @@ class SourcePreview(QDialog):
         self._draft = None
         self._result.hide()
 
+    def _preset_name_changed(self, name: str) -> None:
+        self._automatic_name = not name.strip()
+        self._update_controls()
+
     def _update_controls(self) -> None:
         busy = self._fitting or self._saving
         self._presets.setEnabled(not busy)
@@ -327,6 +341,10 @@ class SourcePreview(QDialog):
         self._select_all.setEnabled(not busy and any_visible)
         self._no_matches.setVisible(not any_visible)
         self._fit_button.setEnabled(not busy and not self._inventory_error and bool(self._scope))
+        self._visualize_button.setEnabled(
+            not busy and not self._loading_inventory and not self._inventory_error
+            and self._draft is not None
+        )
         self._cancel_button.setVisible(self._fitting)
         self._cancel_button.setEnabled(not self._fit_cancelled)
         self._close_button.setEnabled(not self._saving)
@@ -336,12 +354,18 @@ class SourcePreview(QDialog):
         target_chosen = self._target.currentIndex() >= 0
         creating_deck = self._target.currentData() == CREATE_NEW_DECK
         self._new_deck_row.setVisible(creating_deck)
+        deck_name = self._new_deck_name.text().strip()
+        if self._automatic_name:
+            suggested = deck_name if creating_deck and self._draft is not None else ""
+            if self._name.text() != suggested:
+                with QSignalBlocker(self._name):
+                    self._name.setText(suggested)
         self._target_notice.setVisible(self._draft is not None and not target_chosen)
         self._save_button.setEnabled(
             not busy and not self._inventory_error and self._draft is not None
             and bool(self._name.text().strip())
             and target_chosen and not self._target_refresh_pending
-            and (not creating_deck or bool(self._new_deck_name.text().strip()))
+            and (not creating_deck or bool(deck_name))
         )
 
     def _on_finished(self) -> None:
@@ -408,6 +432,17 @@ class SourcePreview(QDialog):
     def _report_fit_error(self, error: Exception) -> None:
         if self._finish_fit():
             self._status.setText("Fit cancelled." if isinstance(error, Interrupted) else str(error))
+
+    def _visualize_fit(self) -> None:
+        draft = self._draft
+        if draft is None or not self._is_open() or not self._visualize_button.isEnabled():
+            return
+        query = urlencode({
+            "a": "fsrs-6",
+            "w": ",".join(str(value) for value in draft.parameters),
+            "m": draft.defaults.desired_retention,
+        })
+        openLink(f"{FSRS_VISUALIZER_URL}?{query}")
 
     def _save_fit(self) -> None:
         col, draft = self._col, self._draft
