@@ -61,6 +61,12 @@ class SourceFit:
         return self.parameters == tuple(self.defaults.fsrs_params_6)
 
 
+@dataclass(frozen=True)
+class SavedSourceFit:
+    changes: OpChanges
+    name: str
+
+
 def fit_sources(
     col: Collection, preset_ids: frozenset[DeckConfigId], scope: DeckScope,
 ) -> SourceFit:
@@ -116,8 +122,12 @@ def _check_save_safety(
             raise ValueError(f"Check the scheduling settings for “{preset.name}” in Deck Options.")
 
 
+def new_deck_name_parts(name: str) -> list[str]:
+    return [normalize("NFC", part.strip()) for part in name.split("::")]
+
+
 def _new_deck_path(col: Collection, name: str) -> str:
-    parts = [normalize("NFC", part.strip()) for part in name.split("::")]
+    parts = new_deck_name_parts(name)
     if any(category(character) == "Cc" for character in name) or any(
         not part or part.startswith(":") or part.endswith(":") for part in parts
     ):
@@ -194,9 +204,20 @@ def save_source_fit(
     col: Collection, draft: SourceFit, name: str, *, target: SourceDeck | None = None,
     new_deck_name: str | None = None,
 ) -> OpChanges:
-    name = normalize("NFC", name.strip())
-    if not name or any(category(character) == "Cc" for character in name):
-        raise ValueError("Enter a nonempty preset name without control characters.")
+    return save_source_fit_with_name(
+        col, draft, name, target=target, new_deck_name=new_deck_name,
+    ).changes
+
+
+def save_source_fit_with_name(
+    col: Collection, draft: SourceFit, name: str | None, *, target: SourceDeck | None = None,
+    new_deck_name: str | None = None,
+) -> SavedSourceFit:
+    """Save the fit and return its final name. None uses the new deck's path."""
+    if name is not None:
+        name = normalize("NFC", name.strip())
+        if not name or any(category(character) == "Cc" for character in name):
+            raise ValueError("Enter a nonempty preset name without control characters.")
     decks = col.decks.all()
     ordinary = source_decks_for(decks)
     _check_scope(ordinary, draft.preset_ids, draft.scope)
@@ -205,13 +226,20 @@ def save_source_fit(
             raise ValueError("Choose one target deck.")
         if target not in available_targets(ordinary, draft.scope):
             raise StaleTargetDeck(TARGET_CHANGED)
+    path = None
+    if name is None:
+        if new_deck_name is None:
+            raise ValueError("Choose a new deck to use its path as the preset name.")
+        path = _new_deck_path(col, new_deck_name)
+        name = path
     options = col.decks.get_deck_configs_for_update(target.id if target else draft.scope[0][0])
     existing_names = {normalize("NFC", entry.config.name).casefold() for entry in options.all_config}
     if name.casefold() in existing_names:
         raise ValueError(f"The preset name “{name}” is already in use.")
 
     _check_save_safety(col, decks, options)
-    path = _new_deck_path(col, new_deck_name) if new_deck_name is not None else None
+    if path is None and new_deck_name is not None:
+        path = _new_deck_path(col, new_deck_name)
     preset = DeckConfig(name=name, config=draft.defaults)
     preset.config.fsrs_params_6[:] = draft.parameters
     preset.config.param_search = ""
@@ -237,5 +265,7 @@ def save_source_fit(
         fsrs_health_check=options.fsrs_health_check,
     )
     if path is not None:
-        return _save_with_new_deck(col, path, {int(deck["id"]) for deck in decks}, request)
-    return col.decks.update_deck_configs(request)
+        changes = _save_with_new_deck(col, path, {int(deck["id"]) for deck in decks}, request)
+    else:
+        changes = col.decks.update_deck_configs(request)
+    return SavedSourceFit(changes, name)

@@ -170,26 +170,69 @@ class SourcePreviewTest(unittest.TestCase):
         self.col.decks.add_config_returning_id("Study::Taken preset")
         before = self.collection_contents()
         weights = self.weights.toPlainText()
-        for path, error in (
-            ("Study", "already exists"),
-            ("Study::Taken preset", "already in use"),
+        for entered, path, error in (
+            (" sTUDY ", "sTUDY", "already exists"),
+            ("  sTUDY :: Taken preset  ", "Study::Taken preset", "already in use"),
         ):
             with self.subTest(path=path):
-                self.enter_text(self.deck, path)
+                self.enter_text(self.deck, entered)
                 self.click_save()
                 self.assertTrue(any(error in label.text() for label in self.preview.findChildren(QLabel)))
                 self.assertEqual(self.weights.toPlainText(), weights)
                 self.assertEqual(self.name.text(), path)
                 self.assertEqual(self.collection_contents(), before)
 
-        path = "Study::New parent::Physics"
-        self.enter_text(self.deck, path)
+        self.enter_text(self.deck, "Study::")
+        self.assertEqual(self.deck.text(), "Study::")
+        entered = "  sTUDY :: New term :: Physics  "
+        path = "Study::New term::Physics"
+        self.enter_text(self.deck, entered)
+        self.assertEqual(self.deck.text(), entered)
+        self.assertEqual(self.name.text(), path)
         self.click_save()
         self.assertFalse(self.weights.isVisible())
         new_deck = self.col.decks.by_name(path)
         saved = self.col._backend.get_deck_config(new_deck["conf"])
         self.assertEqual(saved.name, path)
         self.assertEqual(", ".join(f"{weight:.9g}" for weight in saved.config.fsrs_params_6), weights)
+
+    def test_saves_manual_name_when_deck_path_is_canonicalized(self):
+        self.fit()
+        self.target.setCurrentText("Create new deck…")
+        self.enter_text(self.deck, "  sTUDY :: New term :: Physics  ")
+        self.enter_text(self.name, "Separate  Physics preset")
+        self.click_save()
+        deck = self.col.decks.by_name("Study::New term::Physics")
+        self.assertEqual(
+            self.col._backend.get_deck_config(deck["conf"]).name, "Separate  Physics preset",
+        )
+
+    def test_resolves_a_new_parent_again_when_saving_automatic_name(self):
+        self.fit()
+        self.target.setCurrentText("Create new deck…")
+        self.enter_text(self.deck, "semester::Exam")
+        self.assertEqual(self.name.text(), "semester::Exam")
+        # The newly available parent has not reached the preview's inventory.
+        add_deck(self.col, "Semester", DEFAULT_DECK_CONF_ID)
+        self.click_save()
+        deck = self.col.decks.by_name("Semester::Exam")
+        self.assertEqual(self.col._backend.get_deck_config(deck["conf"]).name, "Semester::Exam")
+        self.assertTrue(any(
+            "Created preset “Semester::Exam”" in label.text()
+            for label in self.preview.findChildren(QLabel)
+        ))
+
+    def test_suggestion_uses_native_matching_for_unicode_parents(self):
+        add_deck(self.col, "Straße", DEFAULT_DECK_CONF_ID)
+        add_deck(self.col, "ﬃ", DEFAULT_DECK_CONF_ID)
+        self.preview.refresh()
+        self.finish_operation()
+        self.fit()
+        self.target.setCurrentText("Create new deck…")
+        self.enter_text(self.deck, "STRASSE::Exam")
+        self.assertEqual(self.name.text(), "Straße::Exam")
+        self.enter_text(self.deck, "FFI::Exam")
+        self.assertEqual(self.name.text(), "FFI::Exam")
 
     def test_visualizer_opens_exact_active_draft_without_writing(self):
         visualize = self.buttons["Visualize FSRS Schedule"]

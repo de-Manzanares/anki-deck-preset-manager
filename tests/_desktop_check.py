@@ -1773,7 +1773,7 @@ class DesktopCheck:
         assert not deck_name.isVisible()
         targets.setCurrentText("Create new deck…")
         assert deck_name.isVisible() and not save.isEnabled()
-        deck_name.setText("Study::Initial")
+        deck_name.setText("  sTUDY :: Initial  ")
         assert preset_name.text() == "Study::Initial" and save.isEnabled()
         deck_name.clear()
         assert preset_name.text() == "" and not save.isEnabled()

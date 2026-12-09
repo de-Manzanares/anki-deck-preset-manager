@@ -119,10 +119,10 @@ dates are preserved. If the target changes before saving, choose a target
 again.
 
 To use a new target, choose **Create new deck…** and enter a name or a path
-such as `Courses::Physics`. The preset name follows the full deck path until
-you enter your own name. Clear your custom name to follow the path again.
-**Save Preset** creates the deck, any missing
-parents, and the fitted preset. Only the new target deck uses the new preset.
+such as `Courses::Physics`. The preset name follows the full deck path as
+Anki will save it until you enter your own name. Clear your custom name to
+follow the path again. **Save Preset** creates the deck, any missing parents,
+and the fitted preset. Only the new target deck uses the new preset.
 One Undo or Redo covers the creations and assignment together.
 Subsequent optimization uses Anki's normal scope for decks assigned to the
 preset.
