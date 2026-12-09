@@ -10,8 +10,8 @@ from typing import TYPE_CHECKING
 
 from aqt.operations import QueryOp
 from aqt.qt import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHeaderView, QLabel,
-    QTableWidget, QTableWidgetItem, QTimer, Qt, QVBoxLayout,
+    QButtonGroup, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView,
+    QLabel, QRadioButton, QTableWidget, QTableWidgetItem, QTimer, Qt, QVBoxLayout,
 )
 
 from .admitted_chart import AdmittedChart
@@ -28,7 +28,12 @@ PERIODS = (1, 3, 6, 9, 12)
 
 class NewCardsAdmittedDialog(QDialog):
     def __init__(self, mw: AnkiQt, col: Collection) -> None:
-        super().__init__(mw)
+        super().__init__(
+            mw,
+            Qt.WindowType.Window
+            | Qt.WindowType.WindowMinMaxButtonsHint
+            | Qt.WindowType.WindowCloseButtonHint,
+        )
         self._mw = mw
         self._col = col
         self._closed = Event()
@@ -37,22 +42,31 @@ class NewCardsAdmittedDialog(QDialog):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle(TITLE)
 
-        self._period = QComboBox()
+        self._period = QButtonGroup(self)
+        period_options = QHBoxLayout()
         for months in PERIODS:
-            self._period.addItem("1 month" if months == 1 else f"{months} months", months)
+            button = QRadioButton("1 month" if months == 1 else f"{months} months")
+            self._period.addButton(button, months)
+            period_options.addWidget(button)
+        self._period.button(1).setChecked(True)
+        period_options.addStretch()
         form = QFormLayout()
-        form.addRow("&Period", self._period)
+        form.addRow("Period", period_options)
 
         self._summary = QLabel()
         self._summary.setTextFormat(Qt.TextFormat.PlainText)
         self._summary.setWordWrap(True)
 
         self._chart = AdmittedChart(self)
+        self._chart.setMaximumHeight(380)
         self._chart.failed.connect(self._chart_failed)
         self._chart_status = QLabel("Unable to draw the chart.")
         self._chart_status.hide()
 
         self._table = QTableWidget(0, 2)
+        table_size = self._table.sizePolicy()
+        table_size.setRetainSizeWhenHidden(True)
+        self._table.setSizePolicy(table_size)
         self._table.setAccessibleName(TITLE)
         self._table.setHorizontalHeaderLabels(("Current home deck", "Cards admitted"))
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -68,21 +82,28 @@ class NewCardsAdmittedDialog(QDialog):
         self._retry = buttons.addButton("Retry", QDialogButtonBox.ButtonRole.ActionRole)
         self._retry.clicked.connect(self.refresh)
 
+        chart_pane = QVBoxLayout()
+        chart_pane.addStretch()
+        chart_pane.addWidget(self._chart, 1)
+        chart_pane.addWidget(self._chart_status, alignment=Qt.AlignmentFlag.AlignHCenter)
+        chart_pane.addStretch()
+        panes = QHBoxLayout()
+        panes.addWidget(self._table, 1)
+        panes.addLayout(chart_pane, 2)
+
         layout = QVBoxLayout(self)
         layout.addLayout(form)
         layout.addWidget(self._summary)
-        layout.addWidget(self._chart, 2)
-        layout.addWidget(self._chart_status)
-        layout.addWidget(self._table, 1)
+        layout.addLayout(panes, 1)
         layout.addWidget(buttons)
-        self.resize(720, 560)
+        self.resize(960, 560)
 
         self._rollover = QTimer(self)
         self._rollover.setSingleShot(True)
         self._rollover.setTimerType(Qt.TimerType.PreciseTimer)
         self._rollover.timeout.connect(self.refresh)
         self.finished.connect(self._finish)
-        self._period.currentIndexChanged.connect(self.refresh)
+        self._period.idToggled.connect(self._period_changed)
         self.refresh()
 
     def _active(self) -> bool:
@@ -92,6 +113,10 @@ class NewCardsAdmittedDialog(QDialog):
         self._closed.set()
         self._rollover.stop()
         self._chart.cleanup()
+
+    def _period_changed(self, _months: int, checked: bool) -> None:
+        if checked:
+            self.refresh()
 
     def refresh(self) -> None:
         if not self._active():
@@ -103,7 +128,7 @@ class NewCardsAdmittedDialog(QDialog):
         self._show_status("Loading new cards admitted…")
         self._retry.hide()
         col = self._col
-        months = self._period.currentData()
+        months = self._period.checkedId()
         closed = self._closed
 
         def load(active_col: Collection | None) -> NewCardsAdmittedReport:

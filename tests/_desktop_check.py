@@ -2316,7 +2316,6 @@ class DesktopCheck:
             action.trigger()
             report = self.wait_for_window("New Cards Admitted")
             assert not self.visible_window("Deck Preset Manager")
-            period = report.findChild(QComboBox)
             table = report.findChild(QTableWidget)
             assert table.horizontalHeaderItem(0).text() == "Current home deck"
 
@@ -2324,10 +2323,21 @@ class DesktopCheck:
                 return any(label.isVisible() and message in label.text()
                            for label in report.findChildren(QLabel))
 
-            assert [period.itemText(i) for i in range(period.count())] == [
+            period_buttons = sorted(report.findChildren(QRadioButton), key=lambda button: button.x())
+            assert [button.text() for button in period_buttons] == [
                 "1 month", "3 months", "6 months", "9 months", "12 months",
             ]
-            assert period.currentText() == "1 month"
+            assert all(button.isVisible() and button.isEnabled() for button in period_buttons)
+            periods = dict(zip((1, 3, 6, 9, 12), period_buttons, strict=True))
+
+            def assert_period(months):
+                assert [period for period, button in periods.items() if button.isChecked()] == [months]
+
+            def select_period(months):
+                QTest.mouseClick(periods[months], Qt.MouseButton.LeftButton)
+                assert_period(months)
+
+            assert_period(1)
             wait_until(lambda: label_contains("13 cards admitted"), "the default collection total")
             assert text_rows(table) == ["Admitted B", "Admitted A"]
             assert text_rows(table, 1) == ["11", "2"]
@@ -2389,7 +2399,7 @@ class DesktopCheck:
             assert text_rows(table, 1) == ["2", "11"]
             table.sortItems(0, Qt.SortOrder.AscendingOrder)
             assert text_rows(table) == ["Admitted A", "Admitted B"]
-            period.setCurrentIndex(1)
+            select_period(3)
             wait_until(lambda: label_contains("14 cards admitted"), "the three-month total")
             assert text_rows(table) == ["Admitted A", "Admitted B", "Admitted C::Nested"]
 
@@ -2406,9 +2416,80 @@ class DesktopCheck:
             last_label = last["start"] if last["start"] == last["end"] else f"{last['start']} to {last['end']}"
             assert hover(last["start"]) == f"{last_label}\n{last['count']} cards admitted"
 
+            def assert_layout(*, min_gap=0):
+                summary = next(label for label in report.findChildren(QLabel)
+                               if label.isVisible() and "14 cards admitted" in label.text())
+
+                def centered_plot():
+                    bounds = self.eval_web(web, '''
+                        (() => {
+                            const heading = document.querySelector("#admitted-chart h1");
+                            const plot = document.querySelector("#admitted-chart svg");
+                            if (!heading || !plot) return null;
+                            return {
+                                top: heading.getBoundingClientRect().top,
+                                bottom: plot.getBoundingClientRect().bottom,
+                                viewportHeight: window.innerHeight,
+                                title: heading.textContent,
+                            };
+                        })()
+                    ''')
+                    if bounds and bounds["viewportHeight"] == web.height():
+                        table_bounds = table.geometry()
+                        origin = web.mapTo(report, web.rect().topLeft())
+                        assert table_bounds.right() < origin.x()
+                        assert max(button.geometry().bottom() for button in period_buttons) < summary.y()
+                        assert summary.geometry().bottom() < min(table_bounds.top(), origin.y())
+                        top = origin.y() + bounds["top"]
+                        bottom = origin.y() + bounds["bottom"]
+                        center = (top + bottom) / 2
+                        if (abs(center - table_bounds.center().y()) <= 12
+                                and top - table_bounds.top() >= min_gap
+                                and table_bounds.bottom() - bottom >= min_gap):
+                            return bounds
+
+                plot = wait_until(centered_plot, "the visible chart centered next to the deck table")
+                assert plot["title"] == "New Cards Admitted Over Time"
+
+            assert_layout()
+            flags = report.windowFlags()
+            assert flags & Qt.WindowType.WindowMinimizeButtonHint
+            assert flags & Qt.WindowType.WindowMaximizeButtonHint
+            assert flags & Qt.WindowType.WindowCloseButtonHint
+            report.showMinimized()
+            assert report.isMinimized()
+            action.trigger()
+            wait_until(lambda: report.isVisible() and not report.isMinimized(),
+                       "the report to return from the Tools menu")
+            assert self.wait_for_window("New Cards Admitted") is report
+            assert_period(3)
+            assert label_contains("14 cards admitted")
+
+            normal_size = report.size()
+            report.showMaximized()
+            wait_until(report.isMaximized, "the report to maximize")
+            assert not report.isFullScreen()
+            assert_period(3)
+            assert label_contains("14 cards admitted")
+            assert_layout()
+            report.showNormal()
+            wait_until(lambda: not report.isMaximized() and report.size() == normal_size,
+                       "the report to return to its normal size")
+            assert_period(3)
+
+            # A private Xvfb display can report the maximized state without resizing.
+            report.resize(normal_size.width(), normal_size.height() + 180)
+            wait_until(lambda: report.height() == normal_size.height() + 180, "the resized report")
+            assert_layout(min_gap=30)
+
+            select_period(1)
+            wait_until(lambda: label_contains("13 cards admitted"), "the reselected one-month total")
+            assert text_rows(table) == ["Admitted A", "Admitted B"]
+            bins(first_day, today)
+
             chart = new_cards_admitted_dialog.AdmittedChart
             with patch.object(chart, "show_report", side_effect=OSError("test chart asset unavailable")):
-                period.setCurrentIndex(2)
+                select_period(6)
                 wait_until(lambda: label_contains("14 cards admitted")
                            and label_contains("Unable to draw the chart."), "the report without a chart")
                 assert not web.isVisible()
@@ -2418,17 +2499,17 @@ class DesktopCheck:
             with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted",
                               return_value=replace(original, rows=(("Admitted A", 1),),
                                                    daily=(1,) + (0,) * (len(original.daily) - 1))):
-                period.setCurrentIndex(1)
+                select_period(3)
                 wait_until(lambda: label_contains("1 card admitted"), "a singular report total")
             with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted",
                               return_value=replace(original, rows=(("Admitted A", 1234),),
                                                    daily=(1234,) + (0,) * (len(original.daily) - 1))):
-                period.setCurrentIndex(2)
+                select_period(6)
                 wait_until(lambda: label_contains("1,234 cards admitted"), "a formatted report total")
 
             with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted",
                               side_effect=RuntimeError("test load error")):
-                period.setCurrentIndex(1)
+                select_period(3)
                 wait_until(lambda: label_contains("Unable to load"), "retryable report failure")
             retry = next(button for button in report.findChildren(QPushButton)
                          if button.text() == "Retry")
@@ -2449,7 +2530,7 @@ class DesktopCheck:
                 return snapshot
 
             with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted", near_rollover):
-                period.setCurrentIndex(0)
+                select_period(1)
                 wait_until(lambda: len(rollover_reads) == 2
                            and label_contains(rollover_reads[1].end.isoformat()),
                            "the report to refresh at the next study-day cutoff")
@@ -2469,11 +2550,11 @@ class DesktopCheck:
                 return snapshot
 
             with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted", controlled_read):
-                period.setCurrentIndex(3)
+                select_period(9)
                 try:
                     wait_until(entered.is_set, "the pending nine-month query")
-                    period.setCurrentIndex(4)
-                    period.setCurrentIndex(0)
+                    select_period(12)
+                    select_period(1)
                     assert not table.isVisible()
                 finally:
                     release.set()
@@ -2487,7 +2568,7 @@ class DesktopCheck:
             closed = []
             report.finished.connect(closed.append)
             with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted", controlled_read):
-                period.setCurrentIndex(3)
+                select_period(9)
                 try:
                     wait_until(entered.is_set, "the pending old-profile query")
                     self.mw.unloadProfile(lambda: unloaded.append(True))
@@ -2506,6 +2587,8 @@ class DesktopCheck:
                                        for label in other.findChildren(QLabel)),
                            "an empty report for the other profile")
                 assert other.findChild(QTableWidget).rowCount() == 0
+                assert [button.text() for button in other.findChildren(QRadioButton)
+                        if button.isChecked()] == ["1 month"]
                 other.close()
         finally:
             if self.mw.col is not None:

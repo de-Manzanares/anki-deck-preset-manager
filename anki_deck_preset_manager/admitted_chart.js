@@ -12,7 +12,7 @@
         const { heading, card, svg, bars, hoverColumns, all } = histogram;
         isolateHistogram(card, card.parentElement);
         card.id = "admitted-chart";
-        heading.textContent = "Admissions by study date";
+        heading.textContent = "New Cards Admitted Over Time";
         const style = document.createElement("style");
         style.textContent = `
             body { margin: 0; overflow: hidden; }
@@ -138,7 +138,7 @@
             showDetail(column?.__data__?.[0]?.x0 ?? bar?.__data__?.x0);
         });
         svg.setAttribute("tabindex", "0");
-        svg.setAttribute("aria-label", "New Cards Admitted. Use the left and right arrow keys to inspect counts by study date.");
+        svg.setAttribute("aria-label", `${heading.textContent}. Use the left and right arrow keys to inspect counts by study date.`);
         svg.addEventListener("focus", () => showDetail(0));
         svg.addEventListener("blur", () => showDetail());
         svg.addEventListener("keydown", event => {
