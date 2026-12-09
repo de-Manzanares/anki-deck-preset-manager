@@ -1,7 +1,7 @@
 """Exercise the installed add-on in isolated Anki Desktop profiles."""
 
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from math import ceil, floor, log10
 from pathlib import Path
 import re
@@ -75,7 +75,7 @@ class DesktopCheck:
         assert [action.text() for action in menu.actions()] == [
             "Preset Browser…", "Remove Unused Presets…", "Rename Presets from Deck Names…",
             "Set New Cards to Zero…", "Predicted Daily Load…", "New Card Timeline…",
-            "Preview Preset Sources…",
+            "New Cards Started…", "Preview Preset Sources…",
         ]
         for action in menu.actions()[1:]:
             title = action.text().removesuffix("…")
@@ -2076,6 +2076,125 @@ class DesktopCheck:
         self.tool_action("New Card Timeline…").trigger()
         return self.wait_for_window("New Card Timeline")
 
+    def new_cards_started(self):
+        original_profile = self.mw.pm.name
+        profile = "New Cards Started Test"
+        self.mw.pm.create(profile)
+        self.switch_profile(profile)
+        col = self.mw.col
+        model = col.models.by_name("Basic")
+        col.set_config("fsrs", False)
+        try:
+            for name, count in (("Started A", 2), ("Started B", 11), ("Started C::Nested", 1)):
+                deck = add_deck(col, name, DEFAULT_DECK_CONF_ID)
+                for i in range(count):
+                    note = col.new_note(model)
+                    note["Front"] = f"{name} {i}"
+                    col.add_note(note, deck)
+                    card = note.cards()[0]
+                    card.start_timer()
+                    col.sched.answerCard(card, 4)
+                    if name.endswith("Nested"):
+                        col.db.execute(
+                            "UPDATE revlog SET id = ? WHERE cid = ?",
+                            int((time.time() - 60 * 86400) * 1000), card.id,
+                        )
+            self.tool_action("New Cards Started…").trigger()
+            report = self.wait_for_window("New Cards Started")
+            assert not self.visible_window("Deck Preset Manager")
+            period = report.findChild(QComboBox)
+            table = report.findChild(QTableWidget)
+            assert table.horizontalHeaderItem(0).text() == "Current home deck"
+
+            def label_contains(message):
+                return any(label.isVisible() and message in label.text()
+                           for label in report.findChildren(QLabel))
+
+            assert [period.itemText(i) for i in range(period.count())] == [
+                "1 month", "3 months", "6 months", "9 months", "12 months",
+            ]
+            assert period.currentText() == "1 month"
+            wait_until(lambda: label_contains("13 cards started"), "the default collection total")
+            assert text_rows(table) == ["Started B", "Started A"]
+            assert text_rows(table, 1) == ["11", "2"]
+            today = (datetime.now() - timedelta(hours=col.get_preferences().scheduling.rollover)).date()
+            assert label_contains(today.isoformat())
+
+            table.sortItems(1, Qt.SortOrder.AscendingOrder)
+            assert text_rows(table, 1) == ["2", "11"]
+            table.sortItems(0, Qt.SortOrder.AscendingOrder)
+            assert text_rows(table) == ["Started A", "Started B"]
+            period.setCurrentIndex(1)
+            wait_until(lambda: label_contains("14 cards started"), "the three-month total")
+            assert text_rows(table) == ["Started A", "Started B", "Started C::Nested"]
+
+            from anki_deck_preset_manager import new_cards_started_dialog
+
+            read = new_cards_started_dialog.read_new_cards_started
+            with patch.object(new_cards_started_dialog, "read_new_cards_started",
+                              side_effect=RuntimeError("test load error")):
+                period.setCurrentIndex(2)
+                wait_until(lambda: label_contains("Unable to load"), "retryable report failure")
+            retry = next(button for button in report.findChildren(QPushButton)
+                         if button.text() == "Retry")
+            assert retry.isVisible()
+            retry.click()
+            wait_until(lambda: label_contains("14 cards started"), "the successful retry")
+
+            entered, release = Event(), Event()
+            called = []
+
+            def controlled_read(active_col, months):
+                called.append(months)
+                snapshot = read(active_col, months)
+                if months == 9:
+                    entered.set()
+                    if not release.wait(6):
+                        raise AssertionError("test did not release the report query")
+                return snapshot
+
+            with patch.object(new_cards_started_dialog, "read_new_cards_started", controlled_read):
+                period.setCurrentIndex(3)
+                try:
+                    wait_until(entered.is_set, "the pending nine-month query")
+                    period.setCurrentIndex(4)
+                    period.setCurrentIndex(0)
+                    assert not table.isVisible()
+                finally:
+                    release.set()
+                wait_until(lambda: label_contains("13 cards started"), "the latest period only")
+            assert called == [9, 1]
+            assert text_rows(table) == ["Started A", "Started B"]
+
+            entered.clear()
+            release.clear()
+            unloaded = []
+            closed = []
+            report.finished.connect(closed.append)
+            with patch.object(new_cards_started_dialog, "read_new_cards_started", controlled_read):
+                period.setCurrentIndex(3)
+                try:
+                    wait_until(entered.is_set, "the pending old-profile query")
+                    self.mw.unloadProfile(lambda: unloaded.append(True))
+                finally:
+                    release.set()
+                wait_until(lambda: unloaded, "the old profile to unload")
+                assert closed and self.mw.col is None and not self.action.isEnabled()
+                self.mw.pm.openProfile("Other Profile")
+                loaded = []
+                self.mw.loadProfile(lambda: loaded.append(True))
+                wait_until(lambda: loaded, "the other profile to load")
+                self.tool_action("New Cards Started…").trigger()
+                other = self.wait_for_window("New Cards Started")
+                wait_until(lambda: any("0 cards started" in label.text()
+                                       for label in other.findChildren(QLabel)),
+                           "an empty report for the other profile")
+                assert other.findChild(QTableWidget).rowCount() == 0
+                other.close()
+        finally:
+            if self.mw.col is not None:
+                self.switch_profile(original_profile)
+
     def forecast_new_card_timeline(self):
         col = self.mw.col
         original_fsrs = col.get_config("fsrs")
@@ -3977,7 +4096,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
             desktop = DesktopCheck(base)
             for name in checks or [
                 "native_tools_menu", "native_tool_feedback", "native_preview_lifecycle",
-                "forecast_new_card_timeline", "new_card_timeline_window_controls",
+                "forecast_new_card_timeline", "new_card_timeline_window_controls", "new_cards_started",
                 "source_picker", "source_fit", "source_new_deck",
                 "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
                 "default_layout", "branch_move", "snapshot", "window_controls", "review_limits", "list", "double_click",

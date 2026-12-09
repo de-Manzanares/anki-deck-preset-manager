@@ -66,6 +66,7 @@ from .new_card_rates import (
     zero_new_card_rates,
 )
 from .new_card_timeline_dialog import TITLE as TIMELINE_TITLE, NewCardTimelineDialog
+from .new_cards_started_dialog import TITLE as STARTED_TITLE, NewCardsStartedDialog
 from .rate_widgets import ZERO_TITLE, DeckRateEditor, ZeroRatePreview
 from .removal import (
     RemovalPreview,
@@ -418,6 +419,7 @@ class PresetManager:
         )
         self._menu.addAction(f"{FORECAST_TITLE}…", lambda: self._launch(_PresetSession.open_forecast))
         self._menu.addAction(f"{TIMELINE_TITLE}…", lambda: self._launch(_PresetSession.open_timeline))
+        self._menu.addAction(f"{STARTED_TITLE}…", lambda: self._launch(_PresetSession.open_started))
         self._menu.addAction(
             f"{SOURCE_PREVIEW_TITLE}…", lambda: self._launch(_PresetSession.open_source_preview)
         )
@@ -474,6 +476,7 @@ class _PresetSession:
         self._dialog: PresetDialog | None = None
         self._forecast: ForecastDialog | None = None
         self._timeline: NewCardTimelineDialog | None = None
+        self._started: NewCardsStartedDialog | None = None
         self._source_preview: SourcePreview | None = None
         self._forecast_saved_rates = False
         self._preview: QDialog | None = None
@@ -494,7 +497,9 @@ class _PresetSession:
     def close(self) -> None:
         self._col = None
         closeTooltip()
-        for window in (self._preview, self._forecast, self._timeline, self._source_preview, self._dialog):
+        for window in (
+            self._preview, self._forecast, self._timeline, self._started, self._source_preview, self._dialog,
+        ):
             if window is not None:
                 window.close()
 
@@ -502,6 +507,8 @@ class _PresetSession:
         if self._dialog is not None:
             self._dialog.refresh()
         self._refresh_study_estimates()
+        if self._started is not None:
+            self._started.refresh()
 
     def operation_executed(self, changes: OpChanges, initiator: object | None) -> None:
         if self._dialog is not None and (changes.deck or changes.deck_config):
@@ -510,6 +517,8 @@ class _PresetSession:
             self._source_preview.refresh()
         if changes.deck or changes.deck_config or changes.card or changes.config:
             self._refresh_study_estimates()
+        if self._started is not None and (changes.deck or changes.card or changes.config):
+            self._started.refresh()
 
     def open_browser(self) -> None:
         col = self._col
@@ -553,6 +562,18 @@ class _PresetSession:
 
     def _timeline_closed(self) -> None:
         self._timeline = None
+
+    def open_started(self) -> None:
+        col = self._col
+        if col is None:
+            return
+        if self._started is None:
+            self._started = NewCardsStartedDialog(self._mw, col)
+            self._started.finished.connect(self._started_closed)
+        _show_window(self._started)
+
+    def _started_closed(self) -> None:
+        self._started = None
 
     def open_source_preview(self) -> None:
         col = self._col

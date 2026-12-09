@@ -17,6 +17,7 @@ repository root. The pinned development target is Anki Desktop `26.09.5`.
 [Rename presets from deck names](#rename-presets-from-deck-names) ·
 [Move a deck branch to the top level](#move-a-deck-branch-to-the-top-level) ·
 [New Card Timeline](#new-card-timeline) ·
+[New Cards Started](#new-cards-started) ·
 [Predicted Daily Load](#predicted-daily-load)
 
 **Released version.** The last release is `v0.1.0`. To install it, use the
@@ -61,7 +62,8 @@ and restart. Open a profile and use the menu path for your version above.
 On the development branch, each command in Anki’s **Tools → Deck Preset Manager**
 submenu opens directly. **Preset Browser…** opens the inventory, where you can
 change the deck layout under **View → Settings…**. Predicted Daily Load, New
-Card Timeline, and Preview Preset Sources stay open when you close the browser.
+Card Timeline, New Cards Started, and Preview Preset Sources stay open when you
+close the browser.
 Switching profiles closes windows tied to the previous collection.
 
 - Use **Search** to find a preset by name or by any part of an assigned deck's
@@ -277,6 +279,28 @@ resize, maximize, or restore the timeline.
 
 The estimate assumes daily study at the listed pace. Shared parent limits,
 review limits, and sibling burying can delay introductions.
+
+## New Cards Started
+
+Choose **Tools → Deck Preset Manager → New Cards Started…** in Anki. The report
+shows how many cards in the active profile first entered Learning or Review
+through a graded answer from New. It works with FSRS on or off. A later answer,
+a reset and restart, preview-only study, or manually setting a due date adds
+nothing to the count.
+
+Choose **1 month** (the default), **3 months**, **6 months**, **9 months**, or
+**12 months**. The report displays the first and last study dates, including
+both dates. The first date is the same day of the month that many calendar
+months earlier, or the last day of the month if needed. The last date is
+today's Anki study day, which starts at the rollover time in Anki preferences.
+
+The total covers surviving cards. Each row counts cards directly in the named
+deck and shows its full path. A card studied in a filtered deck counts toward
+its home deck, and a moved card follows its current home deck. The table starts
+with the highest count first. Click either heading to sort by that column.
+
+Counts use the review history available in this collection. Missing or older
+scheduler history can leave some first starts unidentifiable.
 
 ## Predicted Daily Load
 
