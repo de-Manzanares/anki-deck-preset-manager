@@ -33,6 +33,14 @@ class StaleTargetDeck(ValueError):
     """The selected target no longer matches the available target decks."""
 
 
+class DuplicatePresetName(ValueError):
+    """The name is occupied in the preset inventory used to validate the save."""
+
+    def __init__(self, name: str, existing_names: frozenset[str]) -> None:
+        super().__init__(f"The preset name “{name}” is already in use.")
+        self.existing_names = existing_names
+
+
 TARGET_CHANGED = "The target deck changed. Choose a target again or select Leave unassigned."
 _MISSING_PRESET = "A deck is assigned to a missing preset. Check its Deck Options."
 
@@ -220,6 +228,10 @@ def _save_with_new_deck(
         raise
 
 
+def preset_name_key(name: str) -> str:
+    return normalize("NFC", name).casefold()
+
+
 def save_source_fit(
     col: Collection, draft: SourceFit, name: str, *, target: SourceDeck | None = None,
     new_deck_name: str | None = None,
@@ -231,12 +243,16 @@ def save_source_fit(
 
 def save_source_fit_with_name(
     col: Collection, draft: SourceFit, name: str | None, *, target: SourceDeck | None = None,
-    new_deck_name: str | None = None,
+    new_deck_name: str | None = None, automatic_existing_name: bool = False,
 ) -> SavedSourceFit:
     """Save the fit and return its final name. None uses the new deck's path."""
     if name is not None:
         name = normalize("NFC", name.strip())
-        if not name or any(category(character) == "Cc" for character in name):
+        checked_text = name
+        if automatic_existing_name and target is not None:
+            # Anki has already validated the native path. Check any added text.
+            checked_text = name.removeprefix(normalize("NFC", target.path))
+        if not name or any(category(character) == "Cc" for character in checked_text):
             raise ValueError("Enter a nonempty preset name without control characters.")
     decks = col.decks.all()
     ordinary = source_decks_for(decks)
@@ -254,9 +270,9 @@ def save_source_fit_with_name(
         name = path
     settings = _target_preset_settings(col, target) if target else draft.defaults
     options = col.decks.get_deck_configs_for_update(target.id if target else draft.scope[0][0])
-    existing_names = {normalize("NFC", entry.config.name).casefold() for entry in options.all_config}
-    if name.casefold() in existing_names:
-        raise ValueError(f"The preset name “{name}” is already in use.")
+    existing_names = frozenset(preset_name_key(entry.config.name) for entry in options.all_config)
+    if preset_name_key(name) in existing_names:
+        raise DuplicatePresetName(name, existing_names)
 
     _check_save_safety(col, decks, options)
     if path is None and new_deck_name is not None:

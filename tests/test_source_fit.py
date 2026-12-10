@@ -12,7 +12,9 @@ from anki.errors import Interrupted, InvalidInput
 
 from anki_deck_preset_manager.inventory import SourceDeck, read_inventory
 from anki_deck_preset_manager.preset_updates import save_presets
-from anki_deck_preset_manager.source_fit import fit_sources, save_source_fit, source_scope
+from anki_deck_preset_manager.source_fit import (
+    fit_sources, save_source_fit, save_source_fit_with_name, source_scope,
+)
 from tests.fixtures import add_deck
 from tests.fsrs_fixture import add_review_history, fit_fsrs
 
@@ -296,6 +298,23 @@ class SourceFitTest(unittest.TestCase):
         self.assertEqual(self.collection_content(), before)
         col.redo()
         self.assertEqual(self.collection_content(), after)
+
+    def test_automatic_existing_name_only_allows_controls_in_the_target_path(self):
+        col = self.col
+        _, selection, shown = self.small_source()
+        draft = fit_sources(col, selection, shown)
+        path = "Study::Home\x85Lab"
+        target = self.target(col.decks.add_normal_deck_with_name(path).id)
+        before = self.collection_content()
+        undo = col.undo_status()
+        for name in ("  ", "Other\x85name", f"{path}\x85 (new)"):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "without control characters"):
+                    save_source_fit_with_name(
+                        col, draft, name, target=target, automatic_existing_name=True,
+                    )
+                self.assertEqual(self.collection_content(), before)
+                self.assertEqual(col.undo_status(), undo)
 
     def test_refuses_target_with_cutoff_anki_would_shorten(self):
         col = self.col

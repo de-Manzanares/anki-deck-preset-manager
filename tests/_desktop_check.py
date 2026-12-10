@@ -1527,6 +1527,7 @@ class DesktopCheck:
         save_presets(col, [spring])
         biology_child = add_deck(col, "Biology::Spring", spring_id)
         chemistry_child = add_deck(col, "Chemistry::Spring", spring_id)
+        col.decks.add_config_returning_id("biology::updated spring")
         filtered = col.decks.new_deck_legacy(filtered=True)
         filtered["name"] = "Filtered"
         col.decks.add_deck_legacy(filtered)
@@ -1608,6 +1609,10 @@ class DesktopCheck:
         assert [targets.itemText(row) for row in range(targets.count())] == [
             "Leave unassigned", "Create new deck…", "Biology::Spring", "Chemistry::Spring", "Default",
         ]
+        targets.setCurrentText("Biology::Spring")
+        assert name.text() == "Biology::Spring" and save.isEnabled()
+        targets.setCurrentText("Leave unassigned")
+        assert not name.text() and not save.isEnabled()
         name.setText("Name retained while choosing")
         for label in ("Biology::Spring", "Chemistry::Spring"):
             targets.setCurrentText(label)
@@ -1675,6 +1680,9 @@ class DesktopCheck:
                    for label in picker.findChildren(QLabel))
         assert preset_ids() == before | {new_id}
         targets.setCurrentText("Biology::Updated Spring")
+        name.clear()
+        suggestion = "Biology::Updated Spring (new)"
+        assert name.text() == suggestion and save.isEnabled()
         spring.config.param_search = 'deck:"Biology::Updated Spring" -is:suspended'
         save_presets(col, [spring])
         previous = col._backend.get_deck_config(spring_id)
@@ -1687,7 +1695,7 @@ class DesktopCheck:
         wait_until(fit.isEnabled, "targeted save to finish")
         assert assignments() == {**old_assignments, biology_child: assigned_id}
         assigned = col._backend.get_deck_config(assigned_id)
-        assert assigned.name == "Spring term" and assigned.config == expected_config
+        assert assigned.name == suggestion and assigned.config == expected_config
         assert col._backend.get_deck_config(spring_id) == previous
 
         fit.click()

@@ -19,8 +19,9 @@ from aqt.utils import openLink
 
 from .inventory import Inventory, Preset, SourceDeck, read_inventory
 from .source_fit import (
-    TARGET_CHANGED, DeckScope, SavedSourceFit, SourceFit, StaleSourceScope, StaleTargetDeck,
-    available_targets, fit_sources, new_deck_name_parts, save_source_fit_with_name, source_scope,
+    TARGET_CHANGED, DeckScope, DuplicatePresetName, SavedSourceFit, SourceFit, StaleSourceScope,
+    StaleTargetDeck, available_targets, fit_sources, new_deck_name_parts, preset_name_key,
+    save_source_fit_with_name, source_scope,
 )
 
 if TYPE_CHECKING:
@@ -76,6 +77,7 @@ class SourcePreview(QDialog):
         self._mw = mw
         self._col: Collection | None = col
         self._source_decks: tuple[SourceDeck, ...] = ()
+        self._preset_names: frozenset[str] = frozenset()
         self._deck_paths: dict[str, dict[DeckId, str]] = {}
         self._scope: DeckScope = ()
         self._draft: SourceFit | None = None
@@ -257,6 +259,7 @@ class SourcePreview(QDialog):
         self._target_refresh_pending = False
         checked = self._checked_presets()
         names = {preset.id: preset.name for preset in inventory.presets}
+        self._preset_names = frozenset(preset_name_key(name) for name in names.values())
         with QSignalBlocker(self._presets):
             self._presets.clear()
             for preset_id, label in _preset_choices(inventory.presets):
@@ -338,7 +341,7 @@ class SourcePreview(QDialog):
         self._automatic_name = not name.strip()
         self._update_controls()
 
-    def _suggested_preset_name(self, deck_name: str) -> str:
+    def _new_deck_preset_name(self, deck_name: str) -> str:
         parts = new_deck_name_parts(deck_name)
         col = self._col
         for index in range(len(parts) - 1, 0, -1):
@@ -364,6 +367,15 @@ class SourcePreview(QDialog):
                 return "::".join([canonical, *parts[index:]])
         return "::".join(parts)
 
+    def _existing_deck_preset_name(self, path: str) -> str:
+        name = path
+        index = 1
+        while preset_name_key(name) in self._preset_names:
+            suffix = "new" if index == 1 else f"new {index}"
+            name = f"{path} ({suffix})"
+            index += 1
+        return name
+
     def _update_controls(self) -> None:
         busy = self._fitting or self._saving
         self._presets.setEnabled(not busy)
@@ -382,14 +394,20 @@ class SourcePreview(QDialog):
         self._new_deck_name.setEnabled(not self._saving)
         self._target.setEnabled(not busy and not self._target_refresh_pending)
         target_chosen = self._target.currentIndex() >= 0
-        creating_deck = self._target.currentData() == CREATE_NEW_DECK
+        target = self._target.currentData()
+        creating_deck = target == CREATE_NEW_DECK
         self._new_deck_row.setVisible(creating_deck)
         deck_name = self._new_deck_name.text().strip()
         if self._automatic_name and not self._saving:
-            suggested = (
-                self._suggested_preset_name(deck_name) if creating_deck and self._draft is not None
-                else ""
-            )
+            suggested = ""
+            if self._draft is not None:
+                if isinstance(target, SourceDeck):
+                    suggested = self._existing_deck_preset_name(target.path)
+                    # Qt counts UTF-16 units and silently truncates long text.
+                    if len(suggested.encode("utf-16-le")) // 2 > self._name.maxLength():
+                        self._name.setMaxLength(2**31 - 1)
+                elif creating_deck:
+                    suggested = self._new_deck_preset_name(deck_name)
             if self._name.text() != suggested:
                 with QSignalBlocker(self._name):
                     self._name.setText(suggested)
@@ -483,6 +501,7 @@ class SourcePreview(QDialog):
             return
         name: str | None = self._name.text()
         target = self._target.currentData()
+        automatic_existing_name = self._automatic_name and isinstance(target, SourceDeck)
         new_deck_name = None
         if target == CREATE_NEW_DECK:
             target = None
@@ -498,6 +517,7 @@ class SourcePreview(QDialog):
                 raise RuntimeError("The collection is unavailable.")
             return save_source_fit_with_name(
                 col, draft, name, target=target, new_deck_name=new_deck_name,
+                automatic_existing_name=automatic_existing_name,
             )
 
         def saved(result: SavedSourceFit) -> None:
@@ -523,9 +543,14 @@ class SourcePreview(QDialog):
                     self._show_fit_status(draft)
                     self.refresh()
                 else:
+                    message = str(error)
                     if isinstance(error, StaleSourceScope):
                         self._discard_result()
-                    self._status.setText(str(error))
+                    if isinstance(error, DuplicatePresetName) and target is not None:
+                        self._preset_names = error.existing_names
+                        if automatic_existing_name:
+                            message += " Review the new suggestion and save again."
+                    self._status.setText(message)
                 self._update_controls()
 
         CollectionOp(parent=self, op=run).success(saved).failure(failed).run_in_background(
