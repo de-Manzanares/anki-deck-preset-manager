@@ -59,6 +59,23 @@ check copies the source add-on into that base and creates two test profiles.
 It uses its private display for the whole run, including restarts, and stops
 before opening Anki if it cannot start or connect to that display.
 
+If Xvfb cannot bind its local socket or the launcher reports a missing
+Xauthority entry, startup stops before opening Anki. If sandbox restrictions
+prevent the bind, retry in an environment that permits a private,
+authenticated Xvfb display. Use the same launcher and a fresh disposable base.
+
+If Anki starts but a QtWebEngine `TypeError: Failed to fetch` dialog blocks
+the suite, retry the full check with a fresh disposable base and set the
+flags for that command only.
+
+```sh
+QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu --no-proxy-server" \
+  python -m tests.desktop_check /path/to/another/new/disposable/base
+```
+
+Record the initial failure, the setup or command change, and the retry
+outcome in the verification record.
+
 The full Desktop run covers these workflows.
 
 - **Tools and preset management.** Submenu order and eligibility, standalone
