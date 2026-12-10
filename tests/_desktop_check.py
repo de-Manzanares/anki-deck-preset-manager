@@ -30,11 +30,12 @@ from aqt.utils import closeTooltip, tr
 from aqt.webview import StatsWebView
 from aqt.qt import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QContextMenuEvent, QCoreApplication, QDialog,
-    QDialogButtonBox, QEvent, QItemSelectionModel, QLabel, QLineEdit, QListWidget, QMenu, QMenuBar,
-    QPalette, QPlainTextEdit, QPoint, QPushButton, QRadioButton, QSpinBox, QSplitter, QStyle,
+    QDialogButtonBox, QEvent, QInputDialog, QItemSelectionModel, QLabel, QLineEdit, QListWidget,
+    QMenu, QMenuBar, QMessageBox, QPalette, QPlainTextEdit, QPoint, QPushButton, QRadioButton,
+    QSpinBox, QSplitter, QStyle,
     QStyleOptionButton, QTableWidget, QTimer, QTreeWidget, Qt,
 )
-from PyQt6.QtTest import QTest
+from PyQt6.QtTest import QSignalSpy, QTest
 
 from tests.fixtures import add_deck, add_example, add_move_history
 from tests.fsrs_fixture import (
@@ -43,6 +44,7 @@ from tests.fsrs_fixture import (
 
 
 ADDON = "anki_deck_preset_manager"
+SOURCE_GROUPS_PROFILE = "Saved Source Groups Test"
 
 
 def wait_until(condition, description):
@@ -1377,20 +1379,8 @@ class DesktopCheck:
         search.clear()
         assert not no_matches.isVisible() and select_all.isEnabled()
 
-        divider = splitter.handle(1)
-
         def drag_divider(offset):
-            start = divider.rect().center()
-            destination = divider.mapToGlobal(start) + QPoint(offset, 0)
-            old_left, old_right = splitter.sizes()
-            QTest.mousePress(divider, Qt.MouseButton.LeftButton, pos=start)
-            QTest.mouseMove(divider, divider.mapFromGlobal(destination))
-            QTest.mouseRelease(divider, Qt.MouseButton.LeftButton,
-                               pos=divider.mapFromGlobal(destination))
-            QApplication.processEvents()
-            new_left, new_right = splitter.sizes()
-            assert (new_left - old_left) * offset > 0
-            assert (new_right - old_right) * offset < 0
+            self.drag_source_divider(splitter, offset)
             assert search.isVisible() and search.width() >= search.minimumSizeHint().width()
             assert select_all.isVisible()
             assert all(view.isVisible() and view.viewport().width() > 0 for view in (presets, decks))
@@ -1598,8 +1588,185 @@ class DesktopCheck:
         self.switch_profile("Inventory Test")
 
     @staticmethod
+    def drag_source_divider(splitter, offset):
+        divider = splitter.handle(1)
+        start = divider.rect().center()
+        destination = divider.mapToGlobal(start) + QPoint(offset, 0)
+        old_left, old_right = splitter.sizes()
+        QTest.mousePress(divider, Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseMove(divider, divider.mapFromGlobal(destination))
+        QTest.mouseRelease(divider, Qt.MouseButton.LeftButton,
+                           pos=divider.mapFromGlobal(destination))
+        QApplication.processEvents()
+        new_left, new_right = splitter.sizes()
+        assert (new_left - old_left) * offset > 0
+        assert (new_right - old_right) * offset < 0
+
+    @staticmethod
     def assert_source_paths(view, paths):
         assert [view.item(index).text() for index in range(view.count())] == paths
+
+    @staticmethod
+    def saved_groups_picker(picker):
+        return next(combo for combo in picker.findChildren(QComboBox)
+                    if combo.accessibleName() == "Saved groups")
+
+    @staticmethod
+    def apply_saved_group(groups, name):
+        index = groups.findText(name)
+        assert index >= 0, name
+        view = groups.view()
+        QTest.mouseClick(groups, Qt.MouseButton.LeftButton)
+        wait_until(view.isVisible, "saved group choices to open")
+        activated = QSignalSpy(groups.activated)
+        view.setCurrentIndex(view.model().index(index, 0))
+        QTest.keyClick(view, Qt.Key.Key_Return)
+        wait_until(lambda: len(activated) and groups.isEnabled(), "saved group to load")
+        assert groups.currentText() == name
+
+    def saved_source_groups(self):
+        self.mw.pm.create(SOURCE_GROUPS_PROFILE)
+        self.switch_profile(SOURCE_GROUPS_PROFILE)
+        col = self.mw.col
+        biology = col.decks.add_config_returning_id("Biology source")
+        language = col.decks.add_config_returning_id("Language source")
+        unassigned = col.decks.add_config_returning_id("Unassigned source")
+        old_deck = add_deck(col, "Old biology", biology)
+        language_deck = add_deck(col, "Language", language)
+        add_review_history(col, old_deck, long_interval_recall=0.20)
+        picker = self.open_source_picker()
+        groups = self.saved_groups_picker(picker)
+        controls = {button.text(): button for button in picker.findChildren(QPushButton)}
+        manage = controls["Manage saved groups"]
+        menu = manage.menu()
+        actions = {action.text(): action for action in menu.actions()}
+        assert set(actions) == {
+            "Save as new group…", "Update group", "Rename group…", "Delete group…",
+        }
+        lists = {view.accessibleName(): view for view in picker.findChildren(QListWidget)}
+        presets = lists["Source presets"]
+        scope = lists["Contributing decks"]
+        search = next(edit for edit in picker.findChildren(QLineEdit)
+                      if edit.accessibleName() == "Search presets")
+        weights = picker.findChild(QPlainTextEdit)
+        splitter = picker.findChild(QSplitter)
+        assert splitter is not None, "the saved group dialog retains the source divider"
+
+        def assert_above_panes(*widgets):
+            top = splitter.mapTo(picker, splitter.rect().topLeft()).y()
+            for widget in widgets:
+                assert widget.isVisible() and widget.width() >= widget.minimumSizeHint().width()
+                assert widget.mapTo(picker, widget.rect().bottomLeft()).y() < top
+
+        self.drag_source_divider(splitter, splitter.width())
+        assert_above_panes(groups, manage)
+        menu_opened = QSignalSpy(menu.aboutToShow)
+        menu.aboutToShow.connect(lambda: QTimer.singleShot(0, menu.hide))
+        QTest.mouseClick(manage, Qt.MouseButton.LeftButton)
+        assert len(menu_opened) == 1, "Manage saved groups opens while the deck pane is narrow"
+
+        def preset(name):
+            return presets.findItems(name, Qt.MatchFlag.MatchExactly)[0]
+
+        def checked():
+            return {presets.item(row).text() for row in range(presets.count())
+                    if presets.item(row).checkState() == Qt.CheckState.Checked}
+
+        def name_group(action, name):
+            def answer():
+                prompt = QApplication.activeModalWidget()
+                assert isinstance(prompt, QInputDialog)
+                prompt.setTextValue(name)
+                prompt.accept()
+
+            QTimer.singleShot(0, answer)
+            actions[action].trigger()
+            assert groups.currentText() == name
+
+        preset("Biology source").setCheckState(Qt.CheckState.Checked)
+        preset("Language source").setCheckState(Qt.CheckState.Checked)
+        preset("Unassigned source").setCheckState(Qt.CheckState.Checked)
+        search.setText("Biology")
+        assert preset("Language source").isHidden()
+        name_group("Save as new group…", "Pooled")
+        preset("Biology source").setCheckState(Qt.CheckState.Unchecked)
+        self.apply_saved_group(groups, "Pooled")
+        assert search.text() == ""
+        assert checked() == {"Biology source", "Language source", "Unassigned source"}
+        self.assert_source_paths(scope, ["Language", "Old biology"])
+
+        preset("Unassigned source").setCheckState(Qt.CheckState.Unchecked)
+        name_group("Save as new group…", "Two sources")
+        name_group("Rename group…", "Working group")
+        controls["Fit FSRS"].click()
+        wait_until(weights.isVisible, "the group fit")
+        previous = weights.toPlainText()
+        search.setText("Unassigned")
+        self.apply_saved_group(groups, "Working group")
+        assert search.text() == "" and weights.isVisible() and weights.toPlainText() == previous
+        self.apply_saved_group(groups, "Pooled")
+        assert not weights.isVisible()
+        self.assert_source_paths(scope, ["Language", "Old biology"])
+
+        renamed = col.decks.get_config(biology)
+        renamed["name"] = "Renamed biology source"
+        col.decks.update_config(renamed)
+        # This disposable fixture has no sync account.
+        col.mod_schema(check=False)
+        col.decks.remove_config(unassigned)
+        col.decks.add_config_returning_id("Unassigned source")
+        new_deck = add_deck(col, "Current biology", DEFAULT_DECK_CONF_ID)
+        col.decks.set_config_id_for_deck_dict(col.decks.get_legacy(new_deck), biology)
+        col.decks.set_config_id_for_deck_dict(col.decks.get_legacy(old_deck), DEFAULT_DECK_CONF_ID)
+        add_review_history(col, new_deck, long_interval_recall=0.35)
+        add_review_history(col, language_deck, long_interval_recall=0.40)
+        self.drag_source_divider(splitter, -splitter.width())
+        assert_above_panes(groups, manage)
+        self.apply_saved_group(groups, "Pooled")
+        assert checked() == {"Renamed biology source", "Language source"}
+        self.assert_source_paths(scope, ["Current biology", "Language"])
+        missing_notice = next(label for label in picker.findChildren(QLabel)
+                              if label.text() == "Missing presets: Unassigned source")
+        assert_above_panes(missing_notice)
+        controls["Fit FSRS"].click()
+        wait_until(weights.isVisible, "the current group fit")
+        defaults = col.decks.get_deck_configs_for_update(new_deck).defaults.config
+        expected = fit_fsrs(col, f"did:{new_deck},{language_deck} -is:suspended", defaults).params
+        assert weights.toPlainText() == ", ".join(f"{weight:.9g}" for weight in expected)
+
+        preset("Language source").setCheckState(Qt.CheckState.Unchecked)
+        actions["Update group"].trigger()
+        self.apply_saved_group(groups, "Pooled")
+        assert checked() == {"Renamed biology source"}
+        assert not any(label.isVisible() and label.text().startswith("Missing presets:")
+                       for label in picker.findChildren(QLabel))
+        self.apply_saved_group(groups, "Working group")
+
+        def confirm_delete():
+            prompt = QApplication.activeModalWidget()
+            assert isinstance(prompt, QMessageBox)
+            prompt.button(QMessageBox.StandardButton.Yes).click()
+
+        QTimer.singleShot(0, confirm_delete)
+        actions["Delete group…"].trigger()
+        assert groups.count() == 1 and groups.findText("Pooled") >= 0
+        self.switch_profile("Other Profile")
+        other = self.open_source_picker()
+        assert self.saved_groups_picker(other).count() == 0
+        other.close()
+        self.switch_profile("Inventory Test")
+
+    def source_groups_after_restart(self):
+        self.switch_profile(SOURCE_GROUPS_PROFILE)
+        picker = self.open_source_picker()
+        groups = self.saved_groups_picker(picker)
+        assert groups.count() == 1 and groups.currentIndex() == -1
+        self.apply_saved_group(groups, "Pooled")
+        scope = next(view for view in picker.findChildren(QListWidget)
+                     if view.accessibleName() == "Contributing decks")
+        self.assert_source_paths(scope, ["Current biology"])
+        picker.close()
+        self.switch_profile("Inventory Test")
 
     def source_fit(self):
         from anki_deck_preset_manager import source_fit, source_preview
@@ -1686,7 +1853,8 @@ class DesktopCheck:
 
         fit.click()
         wait_until(params.isVisible, "fit result to display")
-        assert params.mapTo(picker, QPoint()).y() > scope.mapTo(picker, scope.rect().bottomLeft()).y()
+        splitter = picker.findChild(QSplitter)
+        assert params.mapTo(picker, QPoint()).y() > splitter.mapTo(picker, splitter.rect().bottomLeft()).y()
         weights_text = ", ".join(f"{weight:.9g}" for weight in expected)
         assert params.toPlainText() == weights_text
         assert visualize.isEnabled()
@@ -4736,6 +4904,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
                 "native_tools_menu", "native_menu_eligibility", "native_tool_feedback", "native_preview_lifecycle",
                 "forecast_new_card_timeline", "new_card_timeline_window_controls", "new_cards_admitted",
                 "source_picker_layout", "source_picker", "source_fit", "source_new_deck",
+                "saved_source_groups",
                 "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
                 "default_layout", "branch_move", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "optimize_current_preset", "rollover", "rollover_timer", "deck_layout",
@@ -4763,16 +4932,24 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
 
 
 def run_checks(base: Path, checks: list[str]) -> int:
-    if checks and "layout_persistence" not in checks:
+    persistent_layout = not checks or "layout_persistence" in checks
+    persistent_groups = not checks or "saved_source_groups" in checks
+    if not (persistent_layout or persistent_groups):
         return run_desktop(base, checks)
 
     # Wait for the first process to release Anki's single-instance server.
     command = [sys.executable, "-m", "tests._desktop_check", str(base)]
     status = subprocess.call([*command, "--desktop", *checks])
-    for name in ("flat_after_restart", "nested_after_restart"):
+    first_restart = []
+    if persistent_layout:
+        first_restart.append("flat_after_restart")
+    if persistent_groups:
+        first_restart.append("source_groups_after_restart")
+    for restart_checks in (first_restart, ["nested_after_restart"] if persistent_layout else []):
         if status:
             return status
-        status = subprocess.call([*command, "--restart", name])
+        if restart_checks:
+            status = subprocess.call([*command, "--restart", *restart_checks])
     return status
 
 
