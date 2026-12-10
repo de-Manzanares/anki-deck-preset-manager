@@ -84,7 +84,9 @@ The full Desktop run covers these workflows.
   menu updates after Undo, Redo, and profile switches. Aggregate fitting
   checks cover preset selection, scope refresh, fit review, visualizer button
   availability, all three save modes, canonical new-deck naming, and native
-  deck-depth validation.
+  deck-depth validation. Saved group checks cover search-hidden choices,
+  live preset and deck changes, group management, profile isolation, and
+  a Desktop restart.
 - **Inventory and rates.** Search, sorting, both deck layouts and persistence
   across restarts, native Deck Options and single-preset optimization, deck
   branch moves, and study-day refresh through both change notification and

@@ -103,16 +103,31 @@ check the presets you want to use. **Search** filters by preset name and
 ignores case. **Select all** checks the visible results. Searching keeps your
 existing checks, including those hidden by the filter.
 
+Use **Manage saved groups → Save as new group…** to name the current
+checks, including checked presets hidden by search. **Saved groups** restores
+those checks and clears search. You can make one-off edits and load the same
+group again to restore its saved choices. **Update group** replaces its
+membership with the current checks. The menu also lets you rename or delete
+a group.
+
+Groups are stored locally in the current Anki profile. A renamed preset
+stays in its groups. If a preset goes missing, the dialog shows its last
+known name and checks the remaining members. Check any replacements you want
+to include and use **Update group** to save the revised selection.
+
 **Contributing decks** lists the full paths of the ordinary decks directly
 assigned to the checked presets. Filtered decks and decks assigned to other
-presets are excluded.
+presets are excluded. Loading a group refreshes the list from current
+assignments. If the checked presets or contributing decks change, fit again
+before saving.
 
 Click **Fit FSRS** to have Anki fit its default FSRS settings using eligible
 reviews from the contributing decks. Review the resulting parameters alongside
 the deck paths. The preview tells you if Anki retained its defaults.
 Click **Visualize FSRS Schedule** to open the FSRS visualizer in your browser
 with the current draft's parameters and desired retention.
-Enter a name and click **Save Preset**. **Leave unassigned** is the default.
+Choose the output preset name and destination for the current run and click
+**Save Preset**. **Leave unassigned** is the default.
 To assign the preset immediately, choose one ordinary **Target deck** outside
 the contributing decks. Its deck-specific overrides and existing review due
 dates are preserved. If the target changes before saving, choose a target

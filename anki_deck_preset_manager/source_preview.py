@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterator
+from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
@@ -11,9 +12,9 @@ from anki.errors import Interrupted
 from aqt.operations import CollectionOp, QueryOp
 
 from aqt.qt import (
-    QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
-    QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QSignalBlocker,
-    Qt, QVBoxLayout, QWidget,
+    QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QInputDialog,
+    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
+    QPushButton, QSignalBlocker, Qt, QVBoxLayout, QWidget,
 )
 from aqt.utils import openLink
 
@@ -22,6 +23,7 @@ from .source_fit import (
     TARGET_CHANGED, DeckScope, SavedSourceFit, SourceFit, StaleSourceScope, StaleTargetDeck,
     available_targets, fit_sources, new_deck_name_parts, save_source_fit_with_name, source_scope,
 )
+from .source_groups import GROUPS_FILENAME, SavedGroups, read_groups, write_groups
 
 if TYPE_CHECKING:
     from anki.collection import Collection
@@ -87,6 +89,10 @@ class SourcePreview(QDialog):
         self._loading_inventory = False
         self._inventory_refresh_pending = False
         self._inventory_error = False
+        self._group_path = Path(mw.pm.profileFolder()) / GROUPS_FILENAME
+        self._saved_groups: SavedGroups | None = None
+        self._active_group: str | None = None
+        self._group_to_load: str | None = None
         self.finished.connect(self._on_finished)
         self.setWindowTitle(SOURCE_PREVIEW_TITLE)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -110,7 +116,40 @@ class SourcePreview(QDialog):
         search_row.addWidget(self._search, 1)
         search_row.addWidget(self._select_all)
 
+        self._groups = QComboBox()
+        self._groups.setAccessibleName("Saved groups")
+        self._groups.setPlaceholderText("Choose a group")
+        self._groups.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self._groups.setMinimumContentsLength(16)
+        self._groups.activated.connect(self._load_group)
+        groups_label = QLabel("Saved &groups")
+        groups_label.setBuddy(self._groups)
+        self._manage_groups = QPushButton("Manage saved groups")
+        self._manage_groups.setAutoDefault(False)
+        menu = QMenu(self._manage_groups)
+        menu.addAction("Save as new group…", self._save_group_as_new)
+        self._update_group_action = menu.addAction("Update group", self._update_group)
+        self._rename_group_action = menu.addAction("Rename group…", self._rename_group)
+        self._delete_group_action = menu.addAction("Delete group…", self._delete_group)
+        self._manage_groups.setMenu(menu)
+        groups_row = QHBoxLayout()
+        groups_row.addWidget(groups_label)
+        groups_row.addWidget(self._groups, 1)
+        groups_row.addWidget(self._manage_groups)
+
+        self._group_error = QLabel()
+        self._missing_members = QLabel()
+        for label in (self._group_error, self._missing_members):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+            label.hide()
+
         layout = QVBoxLayout(self)
+        layout.addLayout(groups_row)
+        layout.addWidget(self._group_error)
+        layout.addWidget(self._missing_members)
         layout.addLayout(search_row)
         self._add_list(layout, self._presets, "Source presets")
         layout.addWidget(self._no_matches)
@@ -199,6 +238,11 @@ class SourcePreview(QDialog):
         self._name.textChanged.connect(self._preset_name_changed)
         self._new_deck_name.textChanged.connect(self._update_controls)
         self._target.currentIndexChanged.connect(self._update_controls)
+        try:
+            self._saved_groups = read_groups(self._group_path)
+        except (OSError, ValueError) as error:
+            self._show_group_error(f"Unable to load saved groups. {error}")
+        self._set_group_choices()
         self._update_contributions()
 
     @staticmethod
@@ -234,6 +278,8 @@ class SourcePreview(QDialog):
                 self.refresh()
                 return
             if inventory is None:
+                self._group_to_load = None
+                self._groups.setCurrentIndex(self._groups.findText(self._active_group or ""))
                 self._inventory_error = True
                 self._status.setText(f"Unable to load presets. {error}")
                 self._update_controls()
@@ -257,6 +303,15 @@ class SourcePreview(QDialog):
         self._target_refresh_pending = False
         checked = self._checked_presets()
         names = {preset.id: preset.name for preset in inventory.presets}
+        self._remember_preset_names(names)
+        if self._group_to_load is not None:
+            # Apply the group to refreshed rows before comparing it with the draft.
+            self._active_group = self._group_to_load
+            self._group_to_load = None
+            assert self._saved_groups is not None
+            checked = frozenset(self._saved_groups[self._active_group])
+            with QSignalBlocker(self._search):
+                self._search.clear()
         with QSignalBlocker(self._presets):
             self._presets.clear()
             for preset_id, label in _preset_choices(inventory.presets):
@@ -268,16 +323,127 @@ class SourcePreview(QDialog):
                 )
                 self._presets.addItem(item)
         self._filter_presets()
+        self._show_missing_members()
         self._update_contributions()
 
     def _preset_items(self) -> Iterator[QListWidgetItem]:
         return (self._presets.item(row) for row in range(self._presets.count()))
 
     def _checked_presets(self) -> frozenset[DeckConfigId]:
-        return frozenset(
-            item.data(SOURCE_ID) for item in self._preset_items()
+        return frozenset(self._checked_members())
+
+    def _set_group_choices(self) -> None:
+        self._groups.clear()
+        self._groups.addItems(sorted(self._saved_groups or {}, key=str.casefold))
+        self._groups.setCurrentIndex(self._groups.findText(self._active_group or ""))
+
+    def _load_group(self, index: int) -> None:
+        if index < 0 or not self._groups.isEnabled() or not self._is_open():
+            return
+        self._group_to_load = self._groups.itemText(index)
+        self.refresh()
+
+    def _checked_members(self) -> dict[DeckConfigId, str]:
+        return {
+            item.data(SOURCE_ID): item.data(PRESET_NAME) for item in self._preset_items()
             if item.checkState() == Qt.CheckState.Checked
+        }
+
+    def _prompt_group_name(self, title: str, current: str | None = None) -> str | None:
+        name, accepted = QInputDialog.getText(self, title, "Group name", text=current or "")
+        if not accepted or not self._is_open():
+            return None
+        name = name.strip()
+        if not name:
+            self._show_group_error("Enter a group name.")
+            return None
+        if any(
+            other != current and other.casefold() == name.casefold()
+            for other in self._saved_groups or {}
+        ):
+            self._show_group_error("A saved group already uses that name.")
+            return None
+        return name
+
+    def _save_group_as_new(self) -> None:
+        name = self._prompt_group_name("Save as new group")
+        if name is not None:
+            groups = {**(self._saved_groups or {}), name: self._checked_members()}
+            self._commit_groups(groups, name)
+
+    def _update_group(self) -> None:
+        if self._active_group is None or self._saved_groups is None:
+            return
+        groups = {**self._saved_groups, self._active_group: self._checked_members()}
+        self._commit_groups(groups, self._active_group)
+
+    def _rename_group(self) -> None:
+        if self._active_group is None or self._saved_groups is None:
+            return
+        name = self._prompt_group_name("Rename group", self._active_group)
+        if name is not None:
+            groups = self._saved_groups.copy()
+            groups[name] = groups.pop(self._active_group)
+            self._commit_groups(groups, name)
+
+    def _delete_group(self) -> None:
+        if self._active_group is None or self._saved_groups is None:
+            return
+        prompt = QMessageBox(
+            QMessageBox.Icon.Question, "Delete group", "",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self,
         )
+        prompt.setTextFormat(Qt.TextFormat.PlainText)
+        prompt.setText(f"Delete the saved group “{self._active_group}”?")
+        prompt.setDefaultButton(QMessageBox.StandardButton.No)
+        answer = prompt.exec()
+        prompt.deleteLater()
+        if answer == QMessageBox.StandardButton.Yes and self._is_open():
+            groups = self._saved_groups.copy()
+            del groups[self._active_group]
+            self._commit_groups(groups, None)
+
+    def _commit_groups(self, groups: SavedGroups, active: str | None) -> None:
+        if not self._is_open() or not self._persist_groups(groups):
+            return
+        self._active_group = active
+        self._set_group_choices()
+        self._show_missing_members()
+        self._update_controls()
+
+    def _remember_preset_names(self, names: dict[DeckConfigId, str]) -> None:
+        if not self._saved_groups:
+            return
+        # Keep the last observed name for IDs that are currently missing.
+        updated = {
+            group: {key: names.get(key, name) for key, name in members.items()}
+            for group, members in self._saved_groups.items()
+        }
+        if updated != self._saved_groups:
+            self._persist_groups(updated)
+
+    def _persist_groups(self, groups: SavedGroups) -> bool:
+        try:
+            write_groups(self._group_path, groups)
+        except OSError as error:
+            self._show_group_error(f"Unable to save groups. {error}")
+            return False
+        self._saved_groups = groups
+        self._show_group_error("")
+        return True
+
+    def _show_group_error(self, text: str) -> None:
+        self._group_error.setText(text)
+        self._group_error.setVisible(bool(text))
+
+    def _show_missing_members(self) -> None:
+        active = (self._saved_groups or {}).get(self._active_group or "", {})
+        available = {item.data(SOURCE_ID) for item in self._preset_items()}
+        missing = sorted(
+            (name for key, name in active.items() if key not in available), key=str.casefold,
+        )
+        self._missing_members.setText("Missing presets: " + ", ".join(missing) if missing else "")
+        self._missing_members.setVisible(bool(missing))
 
     def _filter_presets(self) -> None:
         query = self._search.text().strip().casefold()
@@ -365,8 +531,18 @@ class SourcePreview(QDialog):
         return "::".join(parts)
 
     def _update_controls(self) -> None:
-        busy = self._fitting or self._saving
+        busy = self._fitting or self._saving or self._group_to_load is not None
+        manage_groups = (
+            not busy and not self._loading_inventory and not self._inventory_error
+            and self._saved_groups is not None and bool(self._presets.count())
+        )
+        self._groups.setEnabled(manage_groups and self._groups.count() > 0)
+        self._manage_groups.setEnabled(manage_groups)
+        has_group = manage_groups and self._active_group is not None
+        for action in (self._update_group_action, self._rename_group_action, self._delete_group_action):
+            action.setEnabled(has_group)
         self._presets.setEnabled(not busy)
+        self._search.setEnabled(self._group_to_load is None)
         any_visible = any(not item.isHidden() for item in self._preset_items())
         self._select_all.setEnabled(not busy and any_visible)
         self._no_matches.setVisible(not any_visible)

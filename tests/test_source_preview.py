@@ -1,5 +1,6 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -7,8 +8,8 @@ from urllib.parse import parse_qs, urlsplit
 from anki.collection import Collection
 from anki.decks import DEFAULT_DECK_CONF_ID
 from aqt.qt import (
-    QApplication, QComboBox, QCoreApplication, QEvent, QLabel, QLineEdit, QListWidget,
-    QPlainTextEdit, QPushButton, Qt, QWidget,
+    QApplication, QComboBox, QCoreApplication, QEvent, QInputDialog, QLabel, QLineEdit,
+    QListWidget, QMessageBox, QPlainTextEdit, QPushButton, Qt, QWidget,
 )
 from PyQt6.QtTest import QTest
 
@@ -65,8 +66,14 @@ class SourcePreviewTest(unittest.TestCase):
             self.enterContext(patch.object(source_preview, name, side_effect=self.queue_operation))
         self.owner = QWidget()
         self.owner.col = self.col
+        self.owner.pm = SimpleNamespace(profileFolder=lambda: folder)
+        self.addCleanup(self.owner.close)
+        self.open_preview()
+        self.check_source(Qt.CheckState.Checked)
+        self.addCleanup(lambda: self.close_preview())
+
+    def open_preview(self):
         self.preview = source_preview.SourcePreview(self.owner, self.col)
-        self.addCleanup(self.close_preview)
         self.preview.show()
         self.preview.activateWindow()
         self.app.processEvents()
@@ -76,17 +83,18 @@ class SourcePreviewTest(unittest.TestCase):
             view for view in self.preview.findChildren(QListWidget)
             if view.accessibleName() == "Source presets"
         )
-        self.check_source(Qt.CheckState.Checked)
         fields = {field.accessibleName(): field for field in self.preview.findChildren(QLineEdit)}
+        self.search = fields["Search presets"]
         self.name = fields["Preset name"]
         self.deck = fields["New deck name"]
-        self.target = self.preview.findChild(QComboBox)
+        choices = {combo.accessibleName(): combo for combo in self.preview.findChildren(QComboBox)}
+        self.target = choices["Target deck"]
+        self.groups = choices.get("Saved groups")
         self.weights = self.preview.findChild(QPlainTextEdit)
         self.buttons = {button.text(): button for button in self.preview.findChildren(QPushButton)}
 
     def close_preview(self):
         self.preview.close()
-        self.owner.close()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
     def queue_operation(self, **kwargs):
@@ -101,7 +109,42 @@ class SourcePreviewTest(unittest.TestCase):
         self.assertTrue(self.weights.isVisible())
 
     def check_source(self, state):
-        self.source_list.findItems("Source preset", Qt.MatchFlag.MatchExactly)[0].setCheckState(state)
+        self.check_preset("Source preset", state)
+
+    def check_preset(self, name, state=Qt.CheckState.Checked):
+        self.source_list.findItems(name, Qt.MatchFlag.MatchExactly)[0].setCheckState(state)
+
+    def checked_presets(self):
+        return {
+            self.source_list.item(row).text() for row in range(self.source_list.count())
+            if self.source_list.item(row).checkState() == Qt.CheckState.Checked
+        }
+
+    def missing_labels(self):
+        return [label.text() for label in self.preview.findChildren(QLabel)
+                if label.isVisible() and label.text().startswith("Missing presets:")]
+
+    def contributing_decks(self):
+        view = next(view for view in self.preview.findChildren(QListWidget)
+                    if view.accessibleName() == "Contributing decks")
+        return [view.item(row).text() for row in range(view.count())]
+
+    def group_action(self, name):
+        menu = self.buttons["Manage saved groups"].menu()
+        return next(action for action in menu.actions() if action.text() == name)
+
+    def name_group(self, action, name, *, accept=True):
+        with patch.object(QInputDialog, "getText", return_value=(name, accept)):
+            self.group_action(action).trigger()
+
+    def activate_group(self, name):
+        self.assertIsNotNone(self.groups, "Create Aggregate Preset needs a Saved groups picker")
+        self.groups.setFocus()
+        index = self.groups.findText(name)
+        self.assertGreaterEqual(index, 0)
+        self.groups.setCurrentIndex(index)
+        self.groups.activated.emit(index)
+        self.finish_operation()
 
     def click_save(self):
         self.assertTrue(self.buttons["Save Preset"].isEnabled())
@@ -122,6 +165,169 @@ class SourcePreviewTest(unittest.TestCase):
             QTest.keyClicks(field, text)
         else:
             QTest.keyClick(field, Qt.Key.Key_Backspace)
+
+    def test_saved_group_actions_restore_exact_checks_and_keep_edits_transient(self):
+        self.assertIsNotNone(self.groups, "Create Aggregate Preset needs a Saved groups picker")
+        self.assertFalse(self.group_action("Update group").isEnabled())
+        before = self.collection_contents()
+        self.check_preset("Default")
+        self.search.setText("Source")
+        self.assertTrue(self.source_list.findItems("Default", Qt.MatchFlag.MatchExactly)[0].isHidden())
+        self.name_group("Save as new group…", "Pooled")
+        self.assertEqual(self.groups.currentText(), "Pooled")
+        self.name_group("Save as new group…", " pooled ")
+        self.assertEqual(self.groups.count(), 1)
+        self.assertTrue(any("already uses that name" in label.text()
+                            for label in self.preview.findChildren(QLabel)))
+        self.check_source(Qt.CheckState.Unchecked)
+        self.activate_group("Pooled")
+        self.assertEqual(self.search.text(), "")
+        self.assertEqual(self.checked_presets(), {"Default", "Source preset"})
+        self.assertEqual(self.contributing_decks(), ["Default", "Source deck", "Study"])
+
+        self.check_preset("Default", Qt.CheckState.Unchecked)
+        self.name_group("Save as new group…", "Solo")
+        self.name_group("Rename group…", "Discarded name", accept=False)
+        self.assertEqual(self.groups.currentText(), "Solo")
+        self.name_group("Rename group…", "One source")
+        self.activate_group("Pooled")
+        self.assertEqual(self.checked_presets(), {"Default", "Source preset"})
+        self.activate_group("One source")
+        self.assertEqual(self.checked_presets(), {"Source preset"})
+
+        self.check_preset("Default")
+        self.search.setText("Source")
+        self.group_action("Update group").trigger()
+        self.check_source(Qt.CheckState.Unchecked)
+        self.activate_group("One source")
+        self.assertEqual(self.checked_presets(), {"Default", "Source preset"})
+        with patch.object(QMessageBox, "exec", return_value=QMessageBox.StandardButton.No):
+            self.group_action("Delete group…").trigger()
+        self.assertEqual(self.groups.currentText(), "One source")
+        with patch.object(QMessageBox, "exec", return_value=QMessageBox.StandardButton.Yes):
+            self.group_action("Delete group…").trigger()
+        self.assertEqual(self.groups.findText("One source"), -1)
+        self.assertEqual(self.groups.count(), 1)
+        self.assertEqual(self.checked_presets(), {"Default", "Source preset"})
+        self.assertEqual(self.collection_contents(), before)
+
+    def test_group_members_follow_ids_and_report_last_observed_names(self):
+        extra = self.col.decks.add_config_returning_id("Unassigned source")
+        self.preview.refresh()
+        self.finish_operation()
+        self.check_preset("Unassigned source")
+        self.name_group("Save as new group…", "Original sources")
+        self.close_preview()
+        self.open_preview()
+
+        for preset_id, new_name in (
+            (self.source_preset, "Renamed source"),
+            (extra, "Final observed name"),
+        ):
+            preset = self.col.decks.get_config(preset_id)
+            preset["name"] = new_name
+            self.col.decks.update_config(preset)
+        self.activate_group("Original sources")
+        self.assertEqual(self.checked_presets(), {"Renamed source", "Final observed name"})
+
+        self.col.decks.remove_config(extra)
+        replacement = self.col.decks.add_config_returning_id("Final observed name")
+        self.assertNotEqual(extra, replacement)
+        self.col.decks.add_config_returning_id("Another later preset")
+        self.close_preview()
+        self.open_preview()
+        self.activate_group("Original sources")
+        self.assertEqual(self.checked_presets(), {"Renamed source"})
+
+        self.assertEqual(self.missing_labels(), ["Missing presets: Final observed name"])
+        self.check_preset("Final observed name")
+        self.group_action("Update group").trigger()
+        self.close_preview()
+        self.open_preview()
+        self.activate_group("Original sources")
+        self.assertEqual(self.checked_presets(), {"Renamed source", "Final observed name"})
+        self.assertEqual(self.missing_labels(), [])
+
+    def test_group_uses_current_fit_scope_and_only_keeps_a_matching_draft(self):
+        self.assertIsNotNone(self.groups, "Create Aggregate Preset needs a Saved groups picker")
+        self.col.decks.add_config_returning_id("No decks")
+        self.preview.refresh()
+        self.finish_operation()
+        self.name_group("Save as new group…", "Primary")
+        self.check_preset("No decks")
+        self.name_group("Save as new group…", "Same decks plus unused preset")
+        self.activate_group("Primary")
+        self.fit()
+        self.enter_text(self.name, "One-off output name")
+        self.target.setCurrentText("Study")
+        weights = self.weights.toPlainText()
+        self.search.setText("No decks")
+        self.activate_group("Primary")
+        self.assertEqual(self.search.text(), "")
+        self.assertTrue(self.weights.isVisible())
+        self.assertEqual(self.weights.toPlainText(), weights)
+        self.assertEqual(self.target.currentText(), "Study")
+        self.assertEqual(self.name.text(), "One-off output name")
+        self.assertTrue(self.buttons["Save Preset"].isEnabled())
+        self.assertTrue(self.buttons["Visualize FSRS Schedule"].isEnabled())
+
+        self.activate_group("Same decks plus unused preset")
+        self.assertEqual(self.checked_presets(), {"Source preset", "No decks"})
+        self.assertEqual(self.contributing_decks(), ["Source deck"])
+        self.assertFalse(self.weights.isVisible())
+        self.assertFalse(self.buttons["Save Preset"].isEnabled())
+        self.assertFalse(self.buttons["Visualize FSRS Schedule"].isEnabled())
+
+        self.activate_group("Primary")
+        self.fit()
+        col = self.col
+        new_deck = add_deck(col, "Newly assigned", DEFAULT_DECK_CONF_ID)
+        col.decks.set_config_id_for_deck_dict(col.decks.get_legacy(new_deck), self.source_preset)
+        col.decks.set_config_id_for_deck_dict(col.decks.get_legacy(self.source), DEFAULT_DECK_CONF_ID)
+        add_review_history(col, new_deck, long_interval_recall=0.25)
+        add_review_history(col, self.source, long_interval_recall=0.65)
+        self.activate_group("Primary")
+        self.assertEqual(self.checked_presets(), {"Source preset"})
+        self.assertEqual(self.contributing_decks(), ["Newly assigned"])
+        self.assertFalse(self.weights.isVisible())
+        self.assertFalse(self.buttons["Save Preset"].isEnabled())
+        self.assertFalse(self.buttons["Visualize FSRS Schedule"].isEnabled())
+
+        self.close_preview()
+        self.open_preview()
+        self.activate_group("Primary")
+        self.assertEqual(self.contributing_decks(), ["Newly assigned"])
+        self.fit()
+        defaults = col.decks.get_deck_configs_for_update(new_deck).defaults.config
+        expected = fit_fsrs(col, f"did:{new_deck} -is:suspended", defaults).params
+        wider = fit_fsrs(col, f"did:{new_deck},{self.source} -is:suspended", defaults).params
+        self.assertNotEqual(expected, wider)
+        self.assertEqual(self.weights.toPlainText(), ", ".join(f"{weight:.9g}" for weight in expected))
+        self.assertEqual(self.target.currentText(), "Leave unassigned")
+        self.assertEqual(self.name.text(), "")
+
+    def test_an_empty_update_removes_every_missing_member(self):
+        extra = self.col.decks.add_config_returning_id("Unassigned source")
+        self.preview.refresh()
+        self.finish_operation()
+        self.check_preset("Unassigned source")
+        self.name_group("Save as new group…", "Original sources")
+
+        self.col.decks.remove_config(extra)
+        self.col.decks.remove_config(self.source_preset)
+        self.activate_group("Original sources")
+
+        self.assertEqual(self.checked_presets(), set())
+        self.assertEqual(self.contributing_decks(), [])
+        self.assertFalse(self.buttons["Fit FSRS"].isEnabled())
+        self.assertEqual(self.missing_labels(), ["Missing presets: Source preset, Unassigned source"])
+        self.group_action("Update group").trigger()
+        self.assertEqual(self.missing_labels(), [])
+        self.close_preview()
+        self.open_preview()
+        self.activate_group("Original sources")
+        self.assertEqual(self.checked_presets(), set())
+        self.assertEqual(self.missing_labels(), [])
 
     def test_auto_name_follows_full_deck_path_until_manual_override(self):
         self.fit()
