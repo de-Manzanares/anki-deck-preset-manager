@@ -129,9 +129,14 @@ with the current draft's parameters and desired retention.
 Choose the output preset name and destination for the current run and click
 **Save Preset**. **Leave unassigned** is the default.
 To assign the preset immediately, choose one ordinary **Target deck** outside
-the contributing decks. Its deck-specific overrides and existing review due
-dates are preserved. If the target changes before saving, choose a target
-again.
+the contributing decks. The suggested name is the deck's full path, with
+the first available suffix such as `(new)` or `(new 2)` if a preset already
+uses that name. You can enter your own name or clear it to restore the
+suggestion. If the suggested name is taken before you save, review the updated
+suggestion and click **Save Preset** again. The deck receives a copy of its current
+preset with only the name and FSRS weights changed. Its optimization search,
+deck-specific overrides, and existing review due dates are preserved. If the
+target changes before saving, choose a target again.
 
 To use a new target, choose **Create new deck…** and enter a name or a path
 such as `Courses::Physics`. The preset name follows the full deck path as

@@ -348,9 +348,9 @@ class SourcePreviewTest(unittest.TestCase):
         self.enter_text(self.deck, "")
         self.assertEqual(self.name.text(), "")
         self.enter_text(self.deck, "Study::Chemistry")
-        for target in ("Study", "Leave unassigned"):
+        for target, suggested in (("Study", "Study"), ("Leave unassigned", "")):
             self.target.setCurrentText(target)
-            self.assertEqual(self.name.text(), "")
+            self.assertEqual(self.name.text(), suggested)
             self.target.setCurrentText("Create new deck…")
             self.assertEqual(self.name.text(), "Study::Chemistry")
 
@@ -361,6 +361,13 @@ class SourcePreviewTest(unittest.TestCase):
         for target in ("Study", "Leave unassigned", "Create new deck…"):
             self.target.setCurrentText(target)
             self.assertEqual(self.name.text(), "My preset")
+        self.target.setCurrentText("Study")
+        self.enter_text(self.name, "")
+        self.assertEqual(self.name.text(), "Study")
+        self.target.setCurrentText("Leave unassigned")
+        self.assertEqual(self.name.text(), "")
+        self.target.setCurrentText("Create new deck…")
+        self.enter_text(self.name, "My preset")
         self.enter_text(self.deck, "Study::History")
         self.enter_text(self.name, "")
         self.assertEqual(self.name.text(), "Study::History")
@@ -369,6 +376,132 @@ class SourcePreviewTest(unittest.TestCase):
         self.enter_text(self.name, "Study::Music")
         self.enter_text(self.deck, "Study::Art")
         self.assertEqual(self.name.text(), "Study::Music")
+
+    def test_saves_full_existing_deck_path_with_first_available_suffix(self):
+        path = "Study::Café"
+        target_id = add_deck(self.col, path, DEFAULT_DECK_CONF_ID)
+        for existing in ("study::CAFE\u0301", "STUDY::CAFÉ (NEW)", f"{path} (new 3)"):
+            self.col.decks.add_config_returning_id(existing)
+        self.preview.refresh()
+        self.finish_operation()
+        self.fit()
+        self.assertEqual(self.name.text(), "")
+        self.assertFalse(self.buttons["Save Preset"].isEnabled())
+        self.target.setCurrentText("Study")
+        self.assertEqual(self.name.text(), "Study")
+        self.target.setCurrentText(path)
+        suggested = self.name.text()
+        self.assertEqual(suggested, f"{path} (new 2)")
+
+        before_decks, before_presets = self.collection_contents()
+        self.click_save()
+        after_decks, after_presets = self.collection_contents()
+        new_id, = after_presets.keys() - before_presets.keys()
+        self.assertEqual(after_presets[new_id]["name"], suggested)
+        self.assertEqual({key: after_presets[key] for key in before_presets}, before_presets)
+        self.assertEqual(
+            {key: deck["conf"] for key, deck in after_decks.items()},
+            {**{key: deck["conf"] for key, deck in before_decks.items()}, target_id: new_id},
+        )
+
+    def test_saves_existing_deck_suggestion_beyond_default_field_length(self):
+        # Qt counts the emoji as two UTF-16 units. The path fits in the
+        # default 32,767 units, but adding the required suffix does not.
+        path = "Study::" + "😀" * 16_380
+        target_id = add_deck(self.col, path, DEFAULT_DECK_CONF_ID)
+        self.col.decks.add_config_returning_id(path)
+        self.preview.refresh()
+        self.finish_operation()
+        self.fit()
+        self.target.setCurrentText(path)
+        expected = f"{path} (new)"
+        self.assertEqual(len(self.name.text()), len(expected))
+        self.assertEqual(self.name.text(), expected)
+        self.name.end(False)
+        QTest.keyClicks(self.name, "!")
+        self.assertEqual(len(self.name.text()), len(expected) + 1)
+        self.assertEqual(self.name.text(), expected + "!")
+        self.name.clear()
+        self.assertEqual(self.name.text(), expected)
+
+        self.click_save()
+        target = self.col.decks.get_legacy(target_id)
+        self.assertEqual(self.col._backend.get_deck_config(target["conf"]).name, expected)
+
+    def test_saves_native_existing_path_that_manual_validation_rejects(self):
+        path = "Study::Home\x85Lab"
+        target_id = self.col.decks.add_normal_deck_with_name(path).id
+        self.preview.refresh()
+        self.finish_operation()
+        self.fit()
+        self.target.setCurrentText(path)
+        self.assertEqual(self.name.text(), path)
+
+        self.enter_text(self.name, "Custom preset")
+        self.name.setText(path)
+        before = self.collection_contents()
+        self.click_save()
+        self.assertEqual(self.collection_contents(), before)
+        self.assertTrue(any(
+            "without control characters" in label.text()
+            for label in self.preview.findChildren(QLabel)
+        ))
+
+        self.name.clear()
+        self.assertEqual(self.name.text(), path)
+        self.click_save()
+        target = self.col.decks.get_legacy(target_id)
+        self.assertEqual(self.col._backend.get_deck_config(target["conf"]).name, path)
+
+    def test_stale_existing_deck_suggestion_requires_a_second_save(self):
+        self.fit()
+        self.target.setCurrentText("Study")
+        self.assertEqual(self.name.text(), "Study")
+        # Take both names after the preview reads the preset inventory.
+        self.col.decks.add_config_returning_id("STUDY")
+        self.col.decks.add_config_returning_id("study (NEW)")
+        before = self.collection_contents()
+        undo = self.col.undo_status()
+
+        self.click_save()
+
+        self.assertTrue(any(
+            "“Study” is already in use" in label.text()
+            for label in self.preview.findChildren(QLabel)
+        ))
+        self.assertTrue(self.weights.isVisible())
+        self.assertEqual(self.target.currentText(), "Study")
+        self.assertEqual(self.name.text(), "Study (new 2)")
+        self.assertEqual(self.collection_contents(), before)
+        self.assertEqual(self.col.undo_status(), undo)
+
+        self.click_save()
+        deck = self.col.decks.by_name("Study")
+        self.assertEqual(self.col._backend.get_deck_config(deck["conf"]).name, "Study (new 2)")
+
+    def test_retyped_existing_deck_suggestion_stays_for_correction(self):
+        self.fit()
+        self.target.setCurrentText("Study")
+        self.enter_text(self.name, "Study")
+        self.col.decks.add_config_returning_id("STUDY")
+        before = self.collection_contents()
+        undo = self.col.undo_status()
+
+        self.click_save()
+
+        self.assertTrue(any(
+            "“Study” is already in use" in label.text()
+            for label in self.preview.findChildren(QLabel)
+        ))
+        self.assertTrue(self.weights.isVisible())
+        self.assertEqual(self.name.text(), "Study")
+        self.assertEqual(self.collection_contents(), before)
+        self.assertEqual(self.col.undo_status(), undo)
+
+        self.enter_text(self.name, "My study preset")
+        self.click_save()
+        deck = self.col.decks.by_name("Study")
+        self.assertEqual(self.col._backend.get_deck_config(deck["conf"]).name, "My study preset")
 
     def test_corrects_automatic_name_after_deck_and_preset_collisions(self):
         self.fit()

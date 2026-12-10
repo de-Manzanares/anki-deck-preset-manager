@@ -11,7 +11,9 @@ from anki.deck_config_pb2 import DeckConfig, DeckConfigsForUpdate
 from anki.decks import DeckConfigId, DeckDict, DeckId, UpdateDeckConfigs
 
 from .inventory import SourceDeck, source_decks_for
-from .preset_updates import discard_failed_undo_step
+from .preset_updates import (
+    cutoff_is_after_study_date, discard_failed_undo_step, rollback_native_writes,
+)
 
 
 DeckScope = tuple[tuple[DeckId, str], ...]
@@ -32,7 +34,16 @@ class StaleTargetDeck(ValueError):
     """The selected target no longer matches the available target decks."""
 
 
+class DuplicatePresetName(ValueError):
+    """The name is occupied in the preset inventory used to validate the save."""
+
+    def __init__(self, name: str, existing_names: frozenset[str]) -> None:
+        super().__init__(f"The preset name “{name}” is already in use.")
+        self.existing_names = existing_names
+
+
 TARGET_CHANGED = "The target deck changed. Choose a target again or select Leave unassigned."
+_MISSING_PRESET = "A deck is assigned to a missing preset. Check its Deck Options."
 
 
 def available_targets(decks: tuple[SourceDeck, ...], scope: DeckScope) -> tuple[SourceDeck, ...]:
@@ -108,7 +119,7 @@ def _check_save_safety(
             continue
         preset = configs.get(int(deck["conf"]))
         if preset is None:
-            raise ValueError("A deck is assigned to a missing preset. Check its Deck Options.")
+            raise ValueError(_MISSING_PRESET)
         settings = preset.config
         compared = (settings.learn_steps, settings.relearn_steps, settings.fsrs_params_6)
         if (
@@ -120,6 +131,19 @@ def _check_save_safety(
             )
         ):
             raise ValueError(f"Check the scheduling settings for “{preset.name}” in Deck Options.")
+
+
+def _target_preset_settings(col: Collection, target: SourceDeck) -> DeckConfig.Config:
+    current = col._backend.get_deck_config(target.preset_id)
+    if current.id != target.preset_id:
+        raise ValueError(_MISSING_PRESET)
+    cutoff = current.config.ignore_revlogs_before_date
+    if cutoff and cutoff_is_after_study_date(col, cutoff):
+        raise ValueError(
+            f"Set a review history cutoff on or before the current study date in Deck Options "
+            f"for “{current.name}”, or choose another target or Leave unassigned."
+        )
+    return current.config
 
 
 def new_deck_name_parts(name: str) -> list[str]:
@@ -189,6 +213,10 @@ def _save_with_new_deck(
         raise
 
 
+def preset_name_key(name: str) -> str:
+    return normalize("NFC", name).casefold()
+
+
 def save_source_fit(
     col: Collection, draft: SourceFit, name: str, *, target: SourceDeck | None = None,
     new_deck_name: str | None = None,
@@ -200,12 +228,16 @@ def save_source_fit(
 
 def save_source_fit_with_name(
     col: Collection, draft: SourceFit, name: str | None, *, target: SourceDeck | None = None,
-    new_deck_name: str | None = None,
+    new_deck_name: str | None = None, automatic_existing_name: bool = False,
 ) -> SavedSourceFit:
     """Save the fit and return its final name. None uses the new deck's path."""
     if name is not None:
         name = normalize("NFC", name.strip())
-        if not name or any(category(character) == "Cc" for character in name):
+        checked_text = name
+        if automatic_existing_name and target is not None:
+            # Anki has already validated the native path. Check any added text.
+            checked_text = name.removeprefix(normalize("NFC", target.path))
+        if not name or any(category(character) == "Cc" for character in checked_text):
             raise ValueError("Enter a nonempty preset name without control characters.")
     decks = col.decks.all()
     ordinary = source_decks_for(decks)
@@ -221,17 +253,27 @@ def save_source_fit_with_name(
             raise ValueError("Choose a new deck to use its path as the preset name.")
         path = _new_deck_path(col, new_deck_name)
         name = path
-    options = col.decks.get_deck_configs_for_update(target.id if target else draft.scope[0][0])
-    existing_names = {normalize("NFC", entry.config.name).casefold() for entry in options.all_config}
-    if name.casefold() in existing_names:
-        raise ValueError(f"The preset name “{name}” is already in use.")
 
-    _check_save_safety(col, decks, options)
+    settings: DeckConfig.Config
+    options: DeckConfigsForUpdate
+
+    def check_save() -> None:
+        nonlocal settings, options
+        settings = _target_preset_settings(col, target) if target else draft.defaults
+        options = col.decks.get_deck_configs_for_update(target.id if target else draft.scope[0][0])
+        existing_names = frozenset(preset_name_key(entry.config.name) for entry in options.all_config)
+        if preset_name_key(name) in existing_names:
+            raise DuplicatePresetName(name, existing_names)
+        _check_save_safety(col, decks, options)
+
+    # Reading study timing can initialize collection settings during validation.
+    rollback_native_writes(col, check_save)
     if path is None and new_deck_name is not None:
         path = _new_deck_path(col, new_deck_name)
-    preset = DeckConfig(name=name, config=draft.defaults)
+    preset = DeckConfig(name=name, config=settings)
     preset.config.fsrs_params_6[:] = draft.parameters
-    preset.config.param_search = ""
+    if target is None:
+        preset.config.param_search = ""
     limits = options.current_deck.limits if target else None
     if limits is not None:
         # Anki reads back the last today-only amounts even when they have expired.
