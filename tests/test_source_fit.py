@@ -11,6 +11,7 @@ from anki.decks import DEFAULT_DECK_CONF_ID
 from anki.errors import Interrupted, InvalidInput
 
 from anki_deck_preset_manager.inventory import SourceDeck, read_inventory
+from anki_deck_preset_manager.preset_updates import save_presets
 from anki_deck_preset_manager.source_fit import fit_sources, save_source_fit, source_scope
 from tests.fixtures import add_deck
 from tests.fsrs_fixture import add_review_history, fit_fsrs
@@ -191,10 +192,19 @@ class SourceFitTest(unittest.TestCase):
 
         ordinary["conf"] = 99_999_999
         col.decks.update_dict(ordinary)
+        fallback = col.decks.get_config(DEFAULT_DECK_CONF_ID)
+        fallback["ignoreRevlogsBeforeDate"] = "2100-01-01"
+        col.decks.update_config(fallback)
+        selected = self.target(other)
+        col.set_config("sourceFitPriorUndo", True, undoable=True)
+        content = self.collection_content()
+        undo = col.undo_status()
         with self.assertRaisesRegex(ValueError, "assigned to a missing preset"):
             save_source_fit(col, draft, "Invalid assignment")
-        self.assertEqual(self.preset_ids(), before)
-        self.assertEqual(col.decks.get_legacy(other)["conf"], 99_999_999)
+        with self.assertRaisesRegex(ValueError, "assigned to a missing preset"):
+            save_source_fit(col, draft, "Invalid target assignment", target=selected)
+        self.assertEqual(self.collection_content(), content)
+        self.assertEqual(col.undo_status(), undo)
 
     def test_assigns_only_the_target_and_preserves_its_overrides_and_review_due(self):
         col = self.col
@@ -205,22 +215,27 @@ class SourceFitTest(unittest.TestCase):
         self.assertGreater(today, 1)
         source, selection, shown = self.small_source()
         source_preset, = selection
-        draft = fit_sources(col, selection, shown)
         col.set_config("fsrs", True)
 
-        old = col.decks.add_config("Prior target settings")
+        old_id = col.decks.add_config_returning_id("Prior target settings")
+        old = col._backend.get_deck_config(old_id)
         defaults = col.decks.get_deck_configs_for_update(source).defaults.config
-        old["fsrsParams6"] = list(defaults.fsrs_params_6)
-        old["fsrsParams6"][0] += 0.3
-        col.decks.update_config(old)
+        old.config.fsrs_params_6[:] = defaults.fsrs_params_6
+        old.config.fsrs_params_6[0] += 0.3
+        old.config.param_search = 'deck:"Course::Class" -is:suspended'
+        old.config.learn_steps[:] = [2, 12]
+        old.config.new_per_day = 23
+        old.config.desired_retention = 0.86
+        old.config.ignore_revlogs_before_date = "2000-01-01"
+        save_presets(col, [old])
         target = add_deck(
-            col, "Course::Class", old["id"],
+            col, "Course::Class", old_id,
             newLimit=0, reviewLimit=47, desiredRetention=0.79,
             newLimitToday={"limit": 0, "today": today},
             reviewLimitToday={"limit": 13, "today": today - 1},
         )
-        child = add_deck(col, "Course::Class::Archive", old["id"])
-        unrelated = add_deck(col, "Other::Class", old["id"])
+        child = add_deck(col, "Course::Class::Archive", old_id)
+        unrelated = add_deck(col, "Other::Class", old_id)
         add_review_history(col, target, long_interval_recall=0.55, cards=3, reviews=2)
         add_review_history(col, child, long_interval_recall=0.65, cards=1, reviews=2)
         add_review_history(col, unrelated, long_interval_recall=0.85, cards=1, reviews=2)
@@ -241,22 +256,27 @@ class SourceFitTest(unittest.TestCase):
             for cid in col.find_cards(f"did:{source},{child},{unrelated}")
         }
 
+        draft = fit_sources(col, selection, shown)
+        selected = self.target(target)
+        old.config.reviews_per_day = 123
+        save_presets(col, [old])
+        expected_settings = col._backend.get_deck_config(old_id).config
+        expected_settings.fsrs_params_6[:] = draft.parameters
         before = self.collection_content()
         before_normal = col._backend.get_deck(target).normal
         with patch.object(col._backend, "compute_fsrs_params") as native:
-            changes = save_source_fit(col, draft, "Combined reviews", target=self.target(target))
+            changes = save_source_fit(col, draft, "Combined reviews", target=selected)
         native.assert_not_called()
         self.assertTrue(changes.deck and changes.deck_config)
         after = self.collection_content()
 
         preset_id, = after[0].keys() - before[0].keys()
         self.assertEqual(after[0][preset_id].name, "Combined reviews")
-        self.assertEqual(tuple(after[0][preset_id].config.fsrs_params_6), draft.parameters)
-        self.assertEqual(after[0][preset_id].config.param_search, "")
+        self.assertEqual(after[0][preset_id].config, expected_settings)
         self.assertEqual({key: after[0][key] for key in before[0]}, before[0])
         self.assertEqual(
             {deck["id"]: deck["conf"] for deck in col.decks.all() if deck["id"] in {source, child, unrelated}},
-            {source: source_preset, child: old["id"], unrelated: old["id"]},
+            {source: source_preset, child: old_id, unrelated: old_id},
         )
 
         before_normal.config_id = preset_id
@@ -277,6 +297,34 @@ class SourceFitTest(unittest.TestCase):
         col.redo()
         self.assertEqual(self.collection_content(), after)
 
+    def test_refuses_target_with_cutoff_anki_would_shorten(self):
+        col = self.col
+        _, selection, shown = self.small_source()
+        draft = fit_sources(col, selection, shown)
+        preset = col.decks.add_config("Future cutoff")
+        preset["ignoreRevlogsBeforeDate"] = "2100-01-01"
+        col.decks.update_config(preset)
+        target = add_deck(col, "Target", preset["id"])
+        add_review_history(col, target, cards=1, reviews=2, long_interval_recall=0.55)
+        selected = self.target(target)
+        # Anki may initialize these settings the first time it reads study timing.
+        col.remove_config("localOffset")
+        col.remove_config("rollover")
+        col.close()
+        col.reopen()
+        col.set_config("sourceFitPriorUndo", True, undoable=True)
+        before = self.collection_content()
+        undo = col.undo_status()
+        self.assertTrue({"localOffset", "rollover"}.isdisjoint(before[4]))
+        self.assertEqual(before[0][preset["id"]].config.ignore_revlogs_before_date, "2100-01-01")
+
+        with self.assertRaisesRegex(ValueError, "review history cutoff.*Deck Options"):
+            save_source_fit(col, draft, "Fitted", target=selected)
+        self.assertEqual(self.collection_content(), before)
+        self.assertEqual(col.undo_status(), undo)
+        col.undo()
+        self.assertIsNone(col.get_config("sourceFitPriorUndo"))
+
     def test_refuses_targets_that_are_stale_filtered_or_part_of_the_fit(self):
         col = self.col
         source, selection, shown = self.small_source()
@@ -287,38 +335,37 @@ class SourceFitTest(unittest.TestCase):
         filtered = col.decks.new_deck_legacy(filtered=True)
         filtered["name"] = "Filtered"
         filtered_id = col.decks.add_deck_legacy(filtered).id
-        before = self.preset_ids()
+
+        def assert_rejected(name, target, error="target deck changed"):
+            before = self.collection_content()
+            undo = col.undo_status()
+            with self.assertRaisesRegex(ValueError, error):
+                save_source_fit(col, draft, name, target=target)
+            self.assertEqual(self.collection_content(), before)
+            self.assertEqual(col.undo_status(), undo)
 
         for invalid in (
             self.target(source),
             SourceDeck(filtered_id, "Filtered", DEFAULT_DECK_CONF_ID),
         ):
-            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "target deck changed"):
-                save_source_fit(col, draft, "Invalid target", target=invalid)
-            self.assertEqual(self.preset_ids(), before)
+            with self.subTest(invalid=invalid):
+                assert_rejected("Invalid target", invalid)
 
         col.decks.rename(chosen, "Renamed")
-        with self.assertRaisesRegex(ValueError, "target deck changed"):
-            save_source_fit(col, draft, "Renamed target", target=snapshot)
+        assert_rejected("Renamed target", snapshot)
         renamed = self.target(chosen)
         col.decks.set_config_id_for_deck_dict(col.decks.get_legacy(chosen), other_preset)
-        with self.assertRaisesRegex(ValueError, "target deck changed"):
-            save_source_fit(col, draft, "Reassigned target", target=renamed)
-        self.assertEqual(col.decks.get_legacy(chosen)["conf"], other_preset)
+        assert_rejected("Reassigned target", renamed)
 
         reassigned = self.target(chosen)
         col.decks.remove([chosen])
-        with self.assertRaisesRegex(ValueError, "target deck changed"):
-            save_source_fit(col, draft, "Deleted target", target=reassigned)
-        self.assertEqual(self.preset_ids(), before)
+        assert_rejected("Deleted target", reassigned)
 
         added = add_deck(col, "Another target", DEFAULT_DECK_CONF_ID)
         added_target = self.target(added)
         preset_id, = selection
         col.decks.set_config_id_for_deck_dict(col.decks.get_legacy(added), preset_id)
-        with self.assertRaisesRegex(ValueError, "source decks changed"):
-            save_source_fit(col, draft, "Target became a source", target=added_target)
-        self.assertEqual(self.preset_ids(), before)
+        assert_rejected("Target became a source", added_target, "source decks changed")
 
     def test_creates_new_deck_and_missing_parents_with_one_native_undo_step(self):
         col = self.col
@@ -360,8 +407,10 @@ class SourceFitTest(unittest.TestCase):
         preset_id, = presets_after.keys() - presets_before.keys()
         options = presets_after[preset_id]
         self.assertEqual(options.name, "Physics reviews")
-        self.assertEqual(tuple(options.config.fsrs_params_6), draft.parameters)
-        self.assertEqual(options.config.param_search, "")
+        expected_settings = col.decks.get_deck_configs_for_update(source).defaults.config
+        expected_settings.fsrs_params_6[:] = draft.parameters
+        expected_settings.param_search = ""
+        self.assertEqual(options.config, expected_settings)
         self.assertEqual({key: presets_after[key] for key in presets_before}, presets_before)
         decks = {deck["id"]: deck for deck in col.decks.all()}
         self.assertEqual(decks.keys() - original.keys(), {parent, leaf})

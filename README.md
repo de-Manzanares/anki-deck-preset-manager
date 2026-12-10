@@ -114,9 +114,10 @@ Click **Visualize FSRS Schedule** to open the FSRS visualizer in your browser
 with the current draft's parameters and desired retention.
 Enter a name and click **Save Preset**. **Leave unassigned** is the default.
 To assign the preset immediately, choose one ordinary **Target deck** outside
-the contributing decks. Its deck-specific overrides and existing review due
-dates are preserved. If the target changes before saving, choose a target
-again.
+the contributing decks. The deck receives a copy of its current preset with
+only the name and FSRS weights changed. Its optimization search, deck-specific
+overrides, and existing review due dates are preserved. If the target changes
+before saving, choose a target again.
 
 To use a new target, choose **Create new deck…** and enter a name or a path
 such as `Courses::Physics`. The preset name follows the full deck path as

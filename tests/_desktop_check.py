@@ -1511,6 +1511,7 @@ class DesktopCheck:
 
     def source_fit(self):
         from anki_deck_preset_manager import source_fit, source_preview
+        from anki_deck_preset_manager.preset_updates import save_presets
 
         profile = "Source Fit Test"
         self.mw.pm.create(profile)
@@ -1520,8 +1521,12 @@ class DesktopCheck:
         biology = add_deck(col, "Biology", biology_preset)
         chemistry_preset = col.decks.add_config_returning_id("Chemistry source")
         chemistry = add_deck(col, "Chemistry", chemistry_preset)
-        biology_child = add_deck(col, "Biology::Spring", DEFAULT_DECK_CONF_ID)
-        chemistry_child = add_deck(col, "Chemistry::Spring", DEFAULT_DECK_CONF_ID)
+        spring_id = col.decks.add_config_returning_id("Spring settings")
+        spring = col._backend.get_deck_config(spring_id)
+        spring.config.new_per_day = 23
+        save_presets(col, [spring])
+        biology_child = add_deck(col, "Biology::Spring", spring_id)
+        chemistry_child = add_deck(col, "Chemistry::Spring", spring_id)
         filtered = col.decks.new_deck_legacy(filtered=True)
         filtered["name"] = "Filtered"
         col.decks.add_deck_legacy(filtered)
@@ -1670,14 +1675,20 @@ class DesktopCheck:
                    for label in picker.findChildren(QLabel))
         assert preset_ids() == before | {new_id}
         targets.setCurrentText("Biology::Updated Spring")
+        spring.config.param_search = 'deck:"Biology::Updated Spring" -is:suspended'
+        save_presets(col, [spring])
+        previous = col._backend.get_deck_config(spring_id)
+        expected_config = col._backend.get_deck_config(spring_id).config
+        expected_config.fsrs_params_6[:] = expected
         save.click()
         assigned_id, = wait_until(
             lambda: preset_ids() - before - {new_id}, "the refreshed target to be assigned",
         )
         wait_until(fit.isEnabled, "targeted save to finish")
         assert assignments() == {**old_assignments, biology_child: assigned_id}
-        assert self.mw.col.decks.get_legacy(chemistry_child)["conf"] == DEFAULT_DECK_CONF_ID
-        assert col._backend.get_deck_config(assigned_id).config.param_search == ""
+        assigned = col._backend.get_deck_config(assigned_id)
+        assert assigned.name == "Spring term" and assigned.config == expected_config
+        assert col._backend.get_deck_config(spring_id) == previous
 
         fit.click()
         wait_until(params.isVisible, "fit result before profile closes")

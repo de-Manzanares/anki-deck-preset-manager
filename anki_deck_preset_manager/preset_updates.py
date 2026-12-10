@@ -16,6 +16,11 @@ _PRESET_SAVE_SETTINGS = (
 _MISSING = object()
 
 
+def cutoff_is_after_study_date(col: Collection, cutoff: str) -> bool:
+    today = datetime.fromtimestamp(col.sched.day_cutoff - 86_400).date().isoformat()
+    return cutoff > today
+
+
 def preset_for_update(col: Collection, preset_id: DeckConfigId) -> DeckConfig:
     raw = col._backend.get_deck_config(preset_id)
     # The protobuf accessor can normalize old values as it reads them.
@@ -24,10 +29,10 @@ def preset_for_update(col: Collection, preset_id: DeckConfigId) -> DeckConfig:
         bytes(col.db.scalar("select config from deck_config where id = ?", preset_id))
     )
     settings = raw.config
-    today = datetime.fromtimestamp(col.sched.day_cutoff - 86_400).date().isoformat()
+    cutoff_in_future = cutoff_is_after_study_date(col, settings.ignore_revlogs_before_date)
     if (
         settings != stored
-        or settings.ignore_revlogs_before_date > today
+        or cutoff_in_future
         or (not settings.fsrs_params_6 and (settings.fsrs_params_4 or settings.fsrs_params_5))
     ):
         raise RuntimeError(f"Anki would change other preset settings when saving “{raw.name}”.")
