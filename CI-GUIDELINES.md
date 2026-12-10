@@ -12,8 +12,8 @@ Run checks from the repository root using the
 
 | Check | What it covers |
 | --- | --- |
-| Fast suite | `python -m unittest discover -s tests -v` covers assignments, rate edits and Pause and Resume, removal and rename, deck branch moves, pooled FSRS fit and save, aggregate naming and visualizer URLs, admission history, and forecast simulation, scenarios, and trends. Imports require `aqt` and Qt. The suite runs without launching Desktop. |
-| Desktop acceptance | `python -m tests.desktop_check /path/to/new/disposable/base` checks the source add-on in two disposable profiles. It covers submenu order and eligibility, the inventory and native Deck Options, preset tools, aggregate draft controls, New Card Timeline, the New Cards Admitted table and chart, and Predicted Daily Load. Use a new directory path and install the [Xvfb dependencies](DEVELOPMENT.md#set-up-the-test-environment). See the [developer guide](DEVELOPMENT.md#verify) for the exercised behavior. |
+| Fast suite | `python -m unittest discover -s tests -v` covers assignments, rate edits and Pause and Resume, removal and rename, deck branch moves, pooled FSRS fit and save, saved source groups, aggregate naming and visualizer URLs, admission history, and forecast simulation, scenarios, and trends. Imports require `aqt` and Qt. The suite runs without launching Desktop. |
+| Desktop acceptance | `python -m tests.desktop_check /path/to/new/disposable/base` checks the source add-on in disposable profiles. It covers submenu order and eligibility, the inventory and native Deck Options, preset tools, aggregate drafts and saved source groups, New Card Timeline, the New Cards Admitted table and chart, and Predicted Daily Load. Use a new directory path and install the [Xvfb dependencies](DEVELOPMENT.md#set-up-the-test-environment). See the [developer guide](DEVELOPMENT.md#verify) for the exercised behavior. |
 
 Before integrating software changes, run the fast suite on the Anki version
 pinned in the [developer guide](DEVELOPMENT.md#set-up-the-test-environment)

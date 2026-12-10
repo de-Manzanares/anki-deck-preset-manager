@@ -37,9 +37,13 @@ Run these commands from the repository root in the selected environment.
   The suite checks rename eligibility, stale previews, and native Undo and
   Redo. Pause and Resume checks cover collection persistence, stable-ID
   restoration, study-day expiry, and rollback. The suite also checks pooled
-  FSRS fit and save operations, native optimization scope, canonical deck-path
-  names and collision handling, and the visualizer URL for a valid draft.
-  Forecast checks cover scenarios, projection limits, and trend fits.
+  FSRS fit and all three save modes, including stale inputs, Undo and Redo,
+  rollback, and preservation of an existing target's preset settings, deck
+  overrides, and review due dates. Aggregate picker tests cover restoring
+  saved selections by preset ID, resolving missing presets and current
+  deck assignments, existing- and new-deck path suggestions, name collisions,
+  and the visualizer URL for a valid draft. Other tests check native
+  optimization scope, forecast scenarios, projection limits, and trend fits.
   New Cards Admitted checks use native answers and cover first transitions,
   home deck attribution, and study-day boundaries. The tests import `aqt` and
   Qt without launching Desktop.
@@ -55,9 +59,9 @@ Run these commands from the repository root in the selected environment.
   ```
 
 Choose a base directory path that does not exist for each Desktop run. The
-check copies the source add-on into that base and creates two test profiles.
-It uses its private display for the whole run, including restarts, and stops
-before opening Anki if it cannot start or connect to that display.
+check copies the source add-on into that base and creates disposable test
+profiles. It uses its private display for the whole run, including restarts,
+and stops before opening Anki if it cannot start or connect to that display.
 
 If Xvfb cannot bind its local socket or the launcher reports a missing
 Xauthority entry, startup stops before opening Anki. If sandbox restrictions
@@ -82,11 +86,14 @@ The full Desktop run covers these workflows.
   previews, native feedback, and collection-close behavior. Removal and rename
   checks cover stale previews, eligible entries with the browser closed, and
   menu updates after Undo, Redo, and profile switches. Aggregate fitting
-  checks cover preset selection, scope refresh, fit review, visualizer button
-  availability, all three save modes, canonical new-deck naming, and native
-  deck-depth validation. Saved group checks cover search-hidden choices,
-  live preset and deck changes, group management, profile isolation, and
-  a Desktop restart.
+  checks cover the resizable source and contributing-deck panes, selection
+  and scope refresh, fit review, visualizer button availability, and all
+  three save modes. They exercise existing-target name suggestions and
+  collisions, stale targets, preservation of the existing preset settings,
+  canonical new-deck naming, and native deck-depth validation. Saved group
+  checks cover search-hidden choices, live preset and deck changes, group
+  management, profile isolation, and a Desktop restart.
+  [Aggregate Desktop checks](tests/desktop_aggregate.py)
 - **Inventory and rates.** Search, sorting, both deck layouts and persistence
   across restarts, native Deck Options and single-preset optimization, deck
   branch moves, and study-day refresh through both change notification and
@@ -109,6 +116,15 @@ only the fallback timer check with this command.
 python -m tests.desktop_check /path/to/new/disposable/base rollover_timer
 ```
 
+To run the aggregate Desktop checks, use a fresh base and pass the check
+names below. The launcher runs `source_groups_after_restart` in a new
+Desktop process after `saved_source_groups`.
+
+```sh
+python -m tests.desktop_check /path/to/new/disposable/base \
+  source_picker_layout source_picker source_fit source_new_deck saved_source_groups
+```
+
 Use the [required local checks](CI-GUIDELINES.md#required-local-checks) to
 decide which checks to run and what to record. To check the exact bytes
 intended for distribution, follow the
@@ -117,10 +133,13 @@ and [Desktop installation checks](RELEASE-GUIDELINES.md#verify-installation-and-
 
 ## Verify the workload simulator
 
-`capture_forecast_snapshot()` reads an open collection as one serialized
-collection operation. The result can be passed to `simulate_forecast()`
-after the collection closes. Provide a positive number of study days and
-a mapping from top-level deck IDs to non-negative introduction maxima.
+`capture_forecast_snapshot()` in
+[`forecast_snapshot.py`](anki_deck_preset_manager/forecast_snapshot.py)
+reads an open collection as one serialized collection operation. The result
+can be passed to `simulate_forecast()` in
+[`forecast.py`](anki_deck_preset_manager/forecast.py) after the collection
+closes. Provide a positive number of study days and a mapping from
+top-level deck IDs to non-negative introduction maxima.
 Pass `saved_rates=True` to allow introductions in the other ordinary roots
 using their own saved limits. The default empty mapping introduces zero
 cards. The result includes separate distinct-card and answer counts for

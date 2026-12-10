@@ -17,11 +17,16 @@ It reports add-on version `0.1.0` while the candidate is in development.
   move a nested deck branch to the top level with a fitted preset, edit
   new-card limits inline, and pause or resume new-card rates across the
   profile. [Preset tool commands](README.md#use-the-deck-preset-manager-menu)
-- **Create Aggregate Preset.** Fit FSRS from selected presets’ contributing
-  decks and visualize the draft's parameters and desired retention in your
-  browser. Save the preset unassigned or assign it to an eligible existing
-  deck or a new deck. For a new deck, the suggested preset name is the full
-  path as Anki will save it.
+- **Create Aggregate Preset.** Select source presets beside a live list of
+  contributing decks. Save and reload source selections as named groups in
+  the current profile. Fit FSRS from the contributing decks and visualize
+  the draft's parameters and desired retention in your browser. Save the
+  preset unassigned, create a new target deck, or assign it to an eligible
+  existing deck. For an existing deck, the picker suggests its full path
+  with the first available suffix when needed. The save copies the deck's
+  current preset with the new name and fitted weights, preserving the deck's
+  overrides and existing review due dates. For a new deck, the suggestion
+  is its full path as Anki will save it.
   [Create an aggregate preset](README.md#create-an-aggregate-preset)
 - **Study reports.** New Card Timeline estimates when each deck will finish
   introducing its new cards. New Cards Admitted shows past first admissions

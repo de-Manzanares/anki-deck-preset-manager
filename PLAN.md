@@ -28,10 +28,15 @@
   [Move a deck branch](README.md#move-a-deck-branch-to-the-top-level) ·
   [Pause and Resume](README.md#pause-and-resume-new-cards)
 - **Create Aggregate Preset** fits FSRS against pooled review history from
-  ordinary decks directly assigned to selected presets. Open the FSRS
-  visualizer with the current draft. Save the preset unassigned, assign it
-  to an eligible existing deck, or create a target deck. For a new target
-  deck, the suggested preset name is the full path as Anki will save it.
+  ordinary decks directly assigned to selected presets. The picker shows
+  presets and their current contributing decks side by side. Named source
+  groups restore preset selections within the active profile. Open the
+  FSRS visualizer with the current draft. Save the preset unassigned,
+  assign it to an eligible existing deck, or create a target deck.
+  For an existing target, the picker suggests its full path with a suffix
+  if needed and saves a copy of its current preset with the new name and
+  fitted weights. For a new target, it suggests the full path as Anki will
+  save it.
   [Create an aggregate preset](README.md#create-an-aggregate-preset)
 - **New Card Timeline** estimates when decks will finish introducing their
   remaining new cards. **New Cards Admitted** reports historical first
@@ -100,8 +105,8 @@ confirmed change into a single undo step where Anki supports it.
   presets would be removed.
 - **Optional bulk editing of deck-level overrides.** Preview edits to
   per-deck daily limits independently of shared preset settings.
-- **Optional custom groups or tags.** Revisit after usage shows a need for
-  organization beyond names and assignment filters.
+- **Optional custom groups or tags for the inventory.** Revisit after usage
+  shows a need for inventory organization beyond names and assignment filters.
 
 ## Roadmap candidates
 

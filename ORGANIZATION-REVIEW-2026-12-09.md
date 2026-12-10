@@ -3,6 +3,15 @@
 December 9, 2026 · `codex/organization-review` ·
 `fba48a375ad49423484dea22048b2e665c45f4a1`
 
+The findings and line numbers below refer to the audited baseline. To see
+the source at a cited line, run this command from the repository root and
+substitute the path and line number from the finding.
+
+```sh
+git show fba48a375ad49423484dea22048b2e665c45f4a1:anki_deck_preset_manager/dialog.py |
+  nl -ba | sed -n '144p'
+```
+
 Start with the preview dialogs and the duplicated native preset-save request.
 Both have a clear boundary and can change independently. The forecast and
 Desktop harness each have ordering constraints that warrant a separate
@@ -19,13 +28,13 @@ form validation with the widgets and keep collection ownership and async
 callbacks with the session or browser. That makes separating the registration
 and session code from the browser a smaller follow-up. Preserve the shared
 busy checks and behavior when a profile closes with a preview open.
-[Removal preview](anki_deck_preset_manager/dialog.py#L144) ·
-[Move preview](anki_deck_preset_manager/dialog.py#L221) ·
-[Rename preview](anki_deck_preset_manager/dialog.py#L311) ·
-[Session lifecycle](anki_deck_preset_manager/dialog.py#L495) ·
-[Preset browser](anki_deck_preset_manager/dialog.py#L920) ·
-[Rate dialog precedent](anki_deck_preset_manager/rate_widgets.py#L121) ·
-[Desktop lifecycle check](tests/_desktop_check.py#L278)
+Removal preview (`anki_deck_preset_manager/dialog.py:144`) ·
+Move preview (`anki_deck_preset_manager/dialog.py:221`) ·
+Rename preview (`anki_deck_preset_manager/dialog.py:311`) ·
+Session lifecycle (`anki_deck_preset_manager/dialog.py:495`) ·
+Preset browser (`anki_deck_preset_manager/dialog.py:920`) ·
+Rate dialog precedent (`anki_deck_preset_manager/rate_widgets.py:121`) ·
+Desktop lifecycle check (`tests/_desktop_check.py:278`)
 
 ## 2. Make the two forecast phases explicit
 
@@ -42,11 +51,11 @@ and state changes easier to trace. Preserve separate random streams for existing
 and introductions, sibling burying across roots, and cancellation within long
 loops. The simulator cases cover mixed roots, clipped horizons, and the
 seeded baseline.
-[Snapshot capture](anki_deck_preset_manager/forecast.py#L315) ·
-[Gather and answer loop](anki_deck_preset_manager/forecast.py#L643) ·
-[Collection-free projection](anki_deck_preset_manager/forecast_dialog.py#L284) ·
-[Cross-root burying case](tests/test_forecast.py#L143) ·
-[Seeded baseline case](tests/test_forecast.py#L393)
+Snapshot capture (`anki_deck_preset_manager/forecast.py:315`) ·
+Gather and answer loop (`anki_deck_preset_manager/forecast.py:643`) ·
+Collection-free projection (`anki_deck_preset_manager/forecast_dialog.py:284`) ·
+Cross-root burying case (`tests/test_forecast.py:143`) ·
+Seeded baseline case (`tests/test_forecast.py:393`)
 
 ## 3. Share the native preset-save request and failed Undo cleanup
 
@@ -60,12 +69,12 @@ row-existence guard and transaction around new-deck creation in source
 fitting. These extractions give native defaults and failed Undo cleanup one
 place to change. Preserve stored data and Undo/Redo behavior when an operation
 fails, including at commit.
-[Target-zero request](anki_deck_preset_manager/preset_updates.py#L72) ·
-[Move validation and save](anki_deck_preset_manager/move.py#L182) ·
-[Shared Undo cleanup](anki_deck_preset_manager/preset_updates.py#L130) ·
-[Source-fit cleanup and transaction](anki_deck_preset_manager/source_fit.py#L162) ·
-[Move commit-failure case](tests/test_move.py#L465) ·
-[Source-fit Undo case](tests/test_source_fit.py#L488)
+Target-zero request (`anki_deck_preset_manager/preset_updates.py:72`) ·
+Move validation and save (`anki_deck_preset_manager/move.py:182`) ·
+Shared Undo cleanup (`anki_deck_preset_manager/preset_updates.py:130`) ·
+Source-fit cleanup and transaction (`anki_deck_preset_manager/source_fit.py:162`) ·
+Move commit-failure case (`tests/test_move.py:465`) ·
+Source-fit Undo case (`tests/test_source_fit.py:488`)
 
 ## 4. Organize Desktop checks by feature
 
@@ -78,17 +87,58 @@ migration. Preserve deferred Qt cleanup between checks and the layout
 persistence sequence across actual restarts. Feature modules would make
 scenario setup and assertions easier to inspect together while keeping the
 runner's process lifecycle visible.
-[Aggregate preset scenarios](tests/_desktop_check.py#L1342) ·
-[Default scenario order and cleanup](tests/_desktop_check.py#L4638) ·
-[Restart scenarios](tests/_desktop_check.py#L4605) ·
-[Restart orchestration](tests/_desktop_check.py#L4672)
+Aggregate preset scenarios (`tests/_desktop_check.py:1342`) ·
+Default scenario order and cleanup (`tests/_desktop_check.py:4638`) ·
+Restart scenarios (`tests/_desktop_check.py:4605`) ·
+Restart orchestration (`tests/_desktop_check.py:4672`)
 
 ## Review record
 
 The static review covered the add-on entry point, UI and collection
 boundaries, native preset writes, forecast and report layout, and Desktop
 and collection test structure. Vendored FSRS internals were outside the
-static review scope. All four findings are proposals for future assignments.
+static review scope.
+
+## Disposition on v2
+
+The following follow-up describes `v2` at
+`25b64886386307924af17cc685ef6e14eb280ee6`.
+
+1. **Feature dialogs extracted.** Commit `bc18578` moved the Rename, Removal,
+   and Move confirmation widgets and their form validation into
+   [`rename_dialog.py`](anki_deck_preset_manager/rename_dialog.py),
+   [`removal_dialog.py`](anki_deck_preset_manager/removal_dialog.py), and
+   [`move_dialog.py`](anki_deck_preset_manager/move_dialog.py). The session
+   and browser in [`dialog.py`](anki_deck_preset_manager/dialog.py) still
+   coordinate collection access, busy state, and callbacks. Separating
+   registration and session coordination from the browser remains a possible
+   follow-up.
+2. **Forecast phases extracted.** Commit `44950ea` moved collection reads,
+   timing, and history replay to
+   [`forecast_snapshot.py`](anki_deck_preset_manager/forecast_snapshot.py).
+   [`forecast.py`](anki_deck_preset_manager/forecast.py) gathers and answers
+   events for each root in that order through `_gather_root()` and
+   `_answer_root()`. The answer phase updates sibling burying before the
+   next root gathers. Simulation keeps separate random streams for existing
+   cards and introductions and checks for cancellation inside long loops.
+   [Forecast tests](tests/test_forecast.py)
+3. **Native request and Undo cleanup shared.** Commit `7b8dadd` moved
+   target-zero request construction to `preset_save_request()` in
+   [`preset_updates.py`](anki_deck_preset_manager/preset_updates.py), used
+   by `save_presets()` and Move's `_apply_move()`. Move still validates the
+   saved FSRS weights and empty optimization search before assigning the
+   clone. New-deck fitting calls
+   `discard_failed_undo_step()` inside its own transaction, retaining the
+   check that a created deck still exists before applying Undo.
+   [Move save](anki_deck_preset_manager/move.py) ·
+   [Source-fit save](anki_deck_preset_manager/source_fit.py)
+4. **Aggregate Desktop scenarios extracted.** Commit `1e1c6ca` moved the
+   first feature group to [`tests/desktop_aggregate.py`](tests/desktop_aggregate.py).
+   The [runner](tests/_desktop_check.py) still exposes the existing check
+   names, dispatches checks in order, delivers deferred Qt cleanup, and
+   starts new Desktop processes for restart checks. Later aggregate work
+   added layout and saved-group scenarios to the feature module. Other
+   feature scenarios remain in the runner.
 
 ## Verification
 
