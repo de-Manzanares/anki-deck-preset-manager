@@ -1339,6 +1339,98 @@ class DesktopCheck:
         wait_until(sources.count, "the source preset snapshot")
         return picker
 
+    def source_picker_layout(self):
+        profile = "Source Picker Layout Test"
+        self.mw.pm.create(profile)
+        self.switch_profile(profile)
+        col = self.mw.col
+        preset = col.decks.add_config_returning_id("Courses")
+        for index in range(40):
+            col.decks.add_config_returning_id(f"Extra source {index:02}")
+            add_deck(col, f"Course {index:02}", preset)
+        long_path = "Studies::Languages::" + "Advanced vocabulary and reading practice " * 3 + "French"
+        add_deck(col, long_path, preset)
+
+        picker = self.open_source_picker()
+        splitter = picker.findChild(QSplitter)
+        assert splitter is not None, "the source and contribution panes need a draggable divider"
+        left, right = (splitter.widget(index) for index in range(2))
+        presets = left.findChild(QListWidget)
+        decks = right.findChild(QListWidget)
+        assert presets is not None and presets.accessibleName() == "Source presets"
+        assert decks is not None and decks.accessibleName() == "Contributing decks"
+        assert left.geometry().right() < right.geometry().left()
+        assert abs(left.width() - right.width()) <= 0.1 * splitter.width()
+
+        search = left.findChild(QLineEdit)
+        select_all = next(button for button in left.findChildren(QPushButton)
+                          if button.text() == "Select all")
+        no_matches = next(label for label in left.findChildren(QLabel)
+                          if label.text() == "No presets match your search.")
+        empty = next(label for label in right.findChildren(QLabel)
+                     if label.text() == "No contributing decks.")
+        assert search.accessibleName() == "Search presets"
+        assert empty.isVisible() and not no_matches.isVisible()
+        search.setText("no matching preset")
+        assert no_matches.isVisible() and empty.isVisible()
+        assert not select_all.isEnabled()
+        search.clear()
+        assert not no_matches.isVisible() and select_all.isEnabled()
+
+        divider = splitter.handle(1)
+
+        def drag_divider(offset):
+            start = divider.rect().center()
+            destination = divider.mapToGlobal(start) + QPoint(offset, 0)
+            old_left, old_right = splitter.sizes()
+            QTest.mousePress(divider, Qt.MouseButton.LeftButton, pos=start)
+            QTest.mouseMove(divider, divider.mapFromGlobal(destination))
+            QTest.mouseRelease(divider, Qt.MouseButton.LeftButton,
+                               pos=divider.mapFromGlobal(destination))
+            QApplication.processEvents()
+            new_left, new_right = splitter.sizes()
+            assert (new_left - old_left) * offset > 0
+            assert (new_right - old_right) * offset < 0
+            assert search.isVisible() and search.width() >= search.minimumSizeHint().width()
+            assert select_all.isVisible()
+            assert all(view.isVisible() and view.viewport().width() > 0 for view in (presets, decks))
+
+        drag_divider(splitter.width())
+        drag_divider(-splitter.width())
+
+        picker.activateWindow()
+        search.setFocus()
+        QTest.keyClick(search, Qt.Key.Key_Tab)
+        assert select_all.hasFocus()
+        QTest.keyClick(select_all, Qt.Key.Key_Tab)
+        assert presets.hasFocus()
+        presets.setCurrentItem(presets.findItems("Courses", Qt.MatchFlag.MatchExactly)[0])
+        QTest.keyClick(presets, Qt.Key.Key_Space)
+        assert decks.count() == 41 and not empty.isVisible()
+
+        source_scroll = presets.verticalScrollBar()
+        deck_scroll = decks.verticalScrollBar()
+        wait_until(lambda: source_scroll.maximum() > 0 and deck_scroll.maximum() > 0,
+                   "both independently scrollable lists")
+        source_scroll.setValue(source_scroll.maximum())
+        assert deck_scroll.value() == 0
+        deck_scroll.setValue(deck_scroll.maximum())
+        source_scroll.setValue(0)
+        assert deck_scroll.value() == deck_scroll.maximum()
+
+        long_deck = decks.findItems(long_path, Qt.MatchFlag.MatchExactly)[0]
+        horizontal = decks.horizontalScrollBar()
+        assert decks.visualItemRect(long_deck).right() >= decks.viewport().width()
+        assert horizontal.isVisible() and horizontal.maximum() > 0
+        assert decks.textElideMode() == Qt.TextElideMode.ElideNone
+        horizontal.setValue(horizontal.maximum())
+        assert 0 < decks.visualItemRect(long_deck).right() < decks.viewport().width()
+
+        QTest.keyClick(presets, Qt.Key.Key_Space)
+        assert decks.count() == 0 and empty.isVisible()
+        picker.close()
+        self.switch_profile("Inventory Test")
+
     def source_picker(self):
         def rows(picker, name):
             return next(
@@ -1594,6 +1686,7 @@ class DesktopCheck:
 
         fit.click()
         wait_until(params.isVisible, "fit result to display")
+        assert params.mapTo(picker, QPoint()).y() > scope.mapTo(picker, scope.rect().bottomLeft()).y()
         weights_text = ", ".join(f"{weight:.9g}" for weight in expected)
         assert params.toPlainText() == weights_text
         assert visualize.isEnabled()
@@ -4642,7 +4735,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
             for name in checks or [
                 "native_tools_menu", "native_menu_eligibility", "native_tool_feedback", "native_preview_lifecycle",
                 "forecast_new_card_timeline", "new_card_timeline_window_controls", "new_cards_admitted",
-                "source_picker", "source_fit", "source_new_deck",
+                "source_picker_layout", "source_picker", "source_fit", "source_new_deck",
                 "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
                 "default_layout", "branch_move", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "optimize_current_preset", "rollover", "rollover_timer", "deck_layout",

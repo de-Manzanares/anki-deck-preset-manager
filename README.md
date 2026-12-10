@@ -99,13 +99,13 @@ Open **Preset Browser** from the development submenu. In `v0.1.0`, choose
 ## Create an aggregate preset
 
 Choose **Tools → Deck Preset Manager → Create Aggregate Preset** in Anki and
-check the presets you want to use. **Search** filters by preset name and
-ignores case. **Select all** checks the visible results. Searching keeps your
-existing checks, including those hidden by the filter.
+check the presets you want to use in the left pane. **Search** filters by
+preset name and ignores case. **Select all** checks the visible results.
+Searching keeps your existing checks, including those hidden by the filter.
 
-**Contributing decks** lists the full paths of the ordinary decks directly
-assigned to the checked presets. Filtered decks and decks assigned to other
-presets are excluded.
+**Contributing decks** on the right lists the full paths of the ordinary decks
+directly assigned to the checked presets. Filtered decks and decks assigned to
+other presets are excluded. Drag the divider to adjust the pane widths.
 
 Click **Fit FSRS** to have Anki fit its default FSRS settings using eligible
 reviews from the contributing decks. Review the resulting parameters alongside

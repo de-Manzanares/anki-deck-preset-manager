@@ -13,7 +13,7 @@ from aqt.operations import CollectionOp, QueryOp
 from aqt.qt import (
     QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QSignalBlocker,
-    Qt, QVBoxLayout, QWidget,
+    QSplitter, Qt, QVBoxLayout, QWidget,
 )
 from aqt.utils import openLink
 
@@ -95,9 +95,12 @@ class SourcePreview(QDialog):
         self._presets = QListWidget()
         self._contributing = QListWidget()
         self._contributing.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self._contributing.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self._contributing.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self._empty = QLabel("No contributing decks.")
         self._empty.setWordWrap(True)
         self._no_matches = QLabel("No presets match your search.")
+        self._no_matches.setWordWrap(True)
         self._search = QLineEdit()
         self._search.setAccessibleName("Search presets")
         self._search.setPlaceholderText("Preset name")
@@ -110,12 +113,29 @@ class SourcePreview(QDialog):
         search_row.addWidget(self._search, 1)
         search_row.addWidget(self._select_all)
 
+        source_pane = QWidget()
+        source_layout = QVBoxLayout(source_pane)
+        source_layout.setContentsMargins(0, 0, 0, 0)
+        source_layout.addWidget(self._list_label(self._presets, "Source presets"))
+        source_layout.addLayout(search_row)
+        source_layout.addWidget(self._presets, 1)
+        source_layout.addWidget(self._no_matches)
+
+        deck_pane = QWidget()
+        deck_layout = QVBoxLayout(deck_pane)
+        deck_layout.setContentsMargins(0, 0, 0, 0)
+        deck_layout.addWidget(self._list_label(self._contributing, "Contributing decks"))
+        deck_layout.addWidget(self._contributing, 1)
+        deck_layout.addWidget(self._empty)
+
+        panes = QSplitter(Qt.Orientation.Horizontal)
+        panes.setChildrenCollapsible(False)
+        panes.addWidget(source_pane)
+        panes.addWidget(deck_pane)
+        panes.setSizes([360, 360])
+
         layout = QVBoxLayout(self)
-        layout.addLayout(search_row)
-        self._add_list(layout, self._presets, "Source presets")
-        layout.addWidget(self._no_matches)
-        self._add_list(layout, self._contributing, "Contributing decks")
-        layout.addWidget(self._empty)
+        layout.addWidget(panes, 1)
 
         self._weights = QPlainTextEdit()
         self._weights.setReadOnly(True)
@@ -202,12 +222,11 @@ class SourcePreview(QDialog):
         self._update_contributions()
 
     @staticmethod
-    def _add_list(layout: QVBoxLayout, view: QListWidget, name: str) -> None:
+    def _list_label(view: QListWidget, name: str) -> QLabel:
         label = QLabel(name)
         label.setBuddy(view)
         view.setAccessibleName(name)
-        layout.addWidget(label)
-        layout.addWidget(view, 1)
+        return label
 
     def refresh(self) -> None:
         col = self._col
