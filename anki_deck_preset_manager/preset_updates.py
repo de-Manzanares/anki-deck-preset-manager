@@ -5,7 +5,7 @@ from datetime import datetime
 from math import isnan
 
 from anki.collection import Collection, OpChanges
-from anki.deck_config_pb2 import DeckConfig
+from anki.deck_config_pb2 import DeckConfig, DeckConfigsForUpdate
 from anki.decks import DeckConfigId, DeckId, UpdateDeckConfigs
 from anki.errors import InvalidInput
 
@@ -69,9 +69,16 @@ def save_presets(col: Collection, configs: Sequence[DeckConfig]) -> OpChanges:
                 f"Anki would update card scheduling for “{deck['name']}”. Check its Deck Options."
             )
 
-    # Target zero in normal mode selects no deck. Anki saves the whole batch in
-    # one undoable transaction and keeps the effective collection-wide options.
-    return col.decks.update_deck_configs(UpdateDeckConfigs(
+    return col.decks.update_deck_configs(preset_save_request(options, configs))
+
+
+def preset_save_request(
+    options: DeckConfigsForUpdate, configs: Sequence[DeckConfig],
+) -> UpdateDeckConfigs:
+    """Save presets in normal mode without changing deck assignments."""
+    # Target zero selects no deck. Pass the effective collection-wide
+    # options back so the same transaction keeps them in effect.
+    return UpdateDeckConfigs(
         target_deck_id=0,
         configs=configs,
         card_state_customizer=options.card_state_customizer,
@@ -79,7 +86,7 @@ def save_presets(col: Collection, configs: Sequence[DeckConfig]) -> OpChanges:
         apply_all_parent_limits=options.apply_all_parent_limits,
         fsrs=options.fsrs,
         fsrs_health_check=options.fsrs_health_check,
-    ))
+    )
 
 
 def save_preserving_collection_options(

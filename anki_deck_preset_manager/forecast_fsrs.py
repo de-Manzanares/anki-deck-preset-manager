@@ -13,7 +13,7 @@ from ._fsrs import Card, Rating, Scheduler, State
 from ._fsrs.scheduler import DEFAULT_PARAMETERS, LOWER_BOUNDS_PARAMETERS, UPPER_BOUNDS_PARAMETERS
 
 if TYPE_CHECKING:
-    from .forecast import StudyDayClock
+    from .forecast_snapshot import StudyDayClock
 
 
 SECONDS_PER_DAY = 86_400

@@ -9,9 +9,9 @@ from unicodedata import category, normalize
 from anki.collection import Collection, OpChanges
 from anki.deck_config_pb2 import DeckConfig, DeckConfigsForUpdate
 from anki.decks import DeckConfigId, DeckDict, DeckId, UpdateDeckConfigs
-from anki.errors import InvalidInput
 
 from .inventory import SourceDeck, source_decks_for
+from .preset_updates import discard_failed_undo_step
 
 
 DeckScope = tuple[tuple[DeckId, str], ...]
@@ -159,17 +159,6 @@ def _new_deck_path(col: Collection, name: str) -> str:
     return path
 
 
-def _discard_creation_undo(col: Collection, step: int) -> None:
-    try:
-        col.merge_undo_entries(step)
-    except InvalidInput:
-        # A failed native operation can clear the group itself.
-        return
-    col.undo()
-    # Clear Redo without introducing a change to the active deck.
-    col.set_config("curDeck", col.get_config("curDeck"), undoable=True)
-
-
 def _save_with_new_deck(
     col: Collection, path: str, existing_ids: set[int], request: UpdateDeckConfigs,
 ) -> OpChanges:
@@ -194,7 +183,7 @@ def _save_with_new_deck(
         try:
             # If the database already rolled back, don't undo writes to missing rows.
             if step is not None and (created is None or col.decks.get_legacy(created) is not None):
-                _discard_creation_undo(col, step)
+                discard_failed_undo_step(col, step)
         finally:
             backend.db_rollback()
         raise

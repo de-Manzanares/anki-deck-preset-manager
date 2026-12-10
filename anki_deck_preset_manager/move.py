@@ -9,11 +9,12 @@ from unicodedata import category, normalize
 
 from anki.collection import Collection, OpChanges
 from anki.deck_config_pb2 import DeckConfig, DeckConfigsForUpdate
-from anki.decks import DeckConfigId, DeckId, UpdateDeckConfigs
+from anki.decks import DeckConfigId, DeckId
 from anki.errors import NotFoundError
 
 from .preset_updates import (
-    discard_failed_undo_step, rollback_native_writes, save_preserving_collection_options,
+    discard_failed_undo_step, preset_save_request, rollback_native_writes,
+    save_preserving_collection_options,
 )
 
 
@@ -201,20 +202,6 @@ def _check_preset_save(col: Collection, options: DeckConfigsForUpdate) -> None:
             raise RuntimeError(f"Check the scheduling settings in Deck Options for “{deck['name']}” first.")
 
 
-def _save_clone(col: Collection, clone: DeckConfig, options: DeckConfigsForUpdate) -> OpChanges:
-    # Target zero leaves deck assignments alone. Applying Deck Options to
-    # child decks would also replace their limits and could update cards.
-    return col.decks.update_deck_configs(UpdateDeckConfigs(
-        target_deck_id=0,
-        configs=[clone],
-        card_state_customizer=options.card_state_customizer,
-        new_cards_ignore_review_limit=options.new_cards_ignore_review_limit,
-        apply_all_parent_limits=options.apply_all_parent_limits,
-        fsrs=options.fsrs,
-        fsrs_health_check=options.fsrs_health_check,
-    ))
-
-
 def move_to_top_level(col: Collection, snapshot: MovePreview, choice: MoveChoice) -> MoveResult:
     choice = snapshot.choice(choice)
     current = _validate_current(col, snapshot, choice)
@@ -287,7 +274,9 @@ def _apply_move(
     weights_changed: bool,
 ) -> MoveResult:
     root_id = preview.root.id
-    changes = save_preserving_collection_options(col, step, lambda: _save_clone(col, clone, options))
+    changes = save_preserving_collection_options(
+        col, step, lambda: col.decks.update_deck_configs(preset_save_request(options, [clone])),
+    )
     if changes.card or changes.deck:
         raise RuntimeError("Anki tried to change scheduling or assignments while creating the preset.")
     preset_id = next(
