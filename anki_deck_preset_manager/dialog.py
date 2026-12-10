@@ -11,19 +11,15 @@ from aqt import gui_hooks
 from aqt.deckoptions import DeckOptionsDialog
 from aqt.operations import CollectionOp, QueryOp
 from aqt.qt import (
-    QAbstractItemView,
-    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QFormLayout,
     QHBoxLayout,
     QHeaderView,
     QKeySequence,
     QLabel,
     QLineEdit,
     QListWidget,
-    QListWidgetItem,
     QMenu,
     QMenuBar,
     QPalette,
@@ -57,6 +53,7 @@ from .move import (
     move_to_top_level,
     read_move_preview,
 )
+from .move_dialog import MovePreviewDialog
 from .new_card_rates import (
     PAUSE_TITLE,
     RESUME_TITLE,
@@ -83,7 +80,7 @@ from .removal import (
     remove_unused_presets,
     unused_presets,
 )
-
+from .removal_dialog import REMOVE_TITLE, RemovalPreviewDialog
 from .rename import (
     RenameChoice,
     RenamePreview,
@@ -92,7 +89,9 @@ from .rename import (
     read_rename_preview,
     rename_presets,
 )
+from .rename_dialog import RENAME_TITLE, RenamePreviewDialog
 from .source_preview import SOURCE_PREVIEW_TITLE, SourcePreview
+from .table_widgets import summary_table
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -104,8 +103,6 @@ if TYPE_CHECKING:
 
 
 TITLE = "Deck Preset Manager"
-REMOVE_TITLE = "Remove Unused Presets"
-RENAME_TITLE = "Rename Presets from Deck Names"
 NO_UNUSED_PRESETS = "No unused presets to remove."
 NO_ELIGIBLE_RENAMES = "No presets are eligible to rename."
 DECK_LAYOUT = "deck_layout"
@@ -139,280 +136,6 @@ class _DeckTreeDelegate(QStyledItemDelegate):
         content_height = size.height() + int(self._flat_table.showGrid())
         size.setHeight(max(content_height, self._minimum_height))
         return size
-
-
-class _RemovalPreview(QDialog):
-    def __init__(
-        self,
-        parent: QWidget,
-        snapshot: RemovalPreview,
-        previous: dict[DeckConfigId, str] | None,
-    ) -> None:
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.setWindowTitle(REMOVE_TITLE)
-        self.resize(460, 360)
-        self.snapshot = snapshot
-
-        layout = QVBoxLayout(self)
-        scope = QLabel("Choose unused presets to remove from this profile.")
-        scope.setWordWrap(True)
-        layout.addWidget(scope)
-        if previous is not None:
-            changed = QLabel("Removal details changed. Review the updated preview before removing any presets.")
-            changed.setWordWrap(True)
-            layout.addWidget(changed)
-
-        self._items = QListWidget()
-        self._items.setAccessibleName("Unused presets in this profile")
-        for preset in snapshot.presets:
-            item = QListWidgetItem(preset.name, self._items)
-            item.setData(Qt.ItemDataRole.UserRole, preset.id)
-            checked = previous is None or previous.get(preset.id) == preset.name
-            item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
-        layout.addWidget(self._items, 1)
-
-        self._copy_notice = QLabel()
-        self._copy_notice.setTextFormat(Qt.TextFormat.PlainText)
-        self._copy_notice.setWordWrap(True)
-        layout.addWidget(self._copy_notice)
-
-        sync = QLabel(
-            "Removing presets requires a full sync the next time you sync this profile. "
-            "Before syncing, Undo restores the whole batch in one step."
-        )
-        sync.setWordWrap(True)
-        layout.addWidget(sync)
-
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
-        self._remove = buttons.addButton("", QDialogButtonBox.ButtonRole.DestructiveRole)
-        self._remove.setAutoDefault(False)
-        self._remove.clicked.connect(self.accept)
-        cancel = buttons.button(QDialogButtonBox.StandardButton.Cancel)
-        cancel.setDefault(True)
-        cancel.setFocus()
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-        self._items.itemChanged.connect(self._update_button)
-        self._update_button()
-
-    def checked_presets(self) -> dict[DeckConfigId, str]:
-        return {
-            item.data(Qt.ItemDataRole.UserRole): item.text()
-            for row in range(self._items.count())
-            if (item := self._items.item(row)).checkState() == Qt.CheckState.Checked
-        }
-
-    def _update_button(self) -> None:
-        checked = self.checked_presets()
-        copy = self.snapshot.weight_copy(checked)
-        self._copy_notice.setVisible(copy is not None)
-        if copy is not None:
-            self._copy_notice.setText(
-                f"Anki will copy the same weights from “{copy.name}” into its newer FSRS field. "
-                "Review scheduling stays the same. One Undo also reverses this format update."
-            )
-        count = len(checked)
-        noun = "Preset" if count == 1 else "Presets"
-        self._remove.setText(f"Remove {count} {noun}")
-        self._remove.setEnabled(count > 0)
-
-
-class _MovePreview(QDialog):
-    def __init__(
-        self,
-        parent: QWidget,
-        snapshot: MovePreview,
-        previous: MoveChoice | None,
-        notice: str,
-    ) -> None:
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.setWindowTitle(MOVE_TITLE)
-        self.resize(760, 390)
-        self.snapshot = snapshot
-        choice = previous or snapshot.default_choice
-        layout = QVBoxLayout(self)
-        intro = QLabel(
-            f"Anki will copy “{snapshot.source.name}”, fit FSRS using review history from "
-            "this branch’s unsuspended cards, and assign the new preset to all decks listed below."
-        )
-        if snapshot.source.config.param_search:
-            intro.setText(
-                intro.text() + " The new preset will use Anki’s default optimizer search. "
-                "The source preset keeps its custom search."
-            )
-        intro.setTextFormat(Qt.TextFormat.PlainText)
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-        if notice:
-            changed = QLabel(notice)
-            changed.setTextFormat(Qt.TextFormat.PlainText)
-            changed.setWordWrap(True)
-            layout.addWidget(changed)
-
-        self._deck_name = QLineEdit(choice.deck_name)
-        self._deck_name.setAccessibleName("New top-level deck name")
-        self._preset_name = QLineEdit(choice.preset_name)
-        self._preset_name.setAccessibleName("New preset name")
-        names = QFormLayout()
-        names.addRow("New top-level &deck name", self._deck_name)
-        names.addRow("New &preset name", self._preset_name)
-        layout.addLayout(names)
-
-        self._paths = _table("Decks in the branch", ("Current path", "Proposed path", "Preset change"))
-        header = self._paths.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self._paths.setRowCount(len(snapshot.decks))
-        for row, deck in enumerate(snapshot.decks):
-            old_path = QTableWidgetItem(deck.path)
-            old_path.setToolTip(deck.path)
-            self._paths.setItem(row, 0, old_path)
-            self._paths.setItem(row, 1, QTableWidgetItem())
-            change = f"Switches from {deck.preset_name}" if deck.preset_id != snapshot.source.id else ""
-            self._paths.setItem(row, 2, QTableWidgetItem(change))
-        layout.addWidget(self._paths, 1)
-
-        self._problem = QLabel()
-        self._problem.setTextFormat(Qt.TextFormat.PlainText)
-        self._problem.setWordWrap(True)
-        layout.addWidget(self._problem)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
-        self._submit = buttons.addButton(MOVE_TITLE, QDialogButtonBox.ButtonRole.AcceptRole)
-        self._submit.setAutoDefault(False)
-        self._submit.clicked.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setDefault(True)
-        layout.addWidget(buttons)
-        self._deck_name.textChanged.connect(self._update_paths)
-        self._preset_name.textChanged.connect(self._update_paths)
-        self._update_paths()
-
-    def choice(self) -> MoveChoice:
-        return MoveChoice(self._deck_name.text(), self._preset_name.text())
-
-    def _update_paths(self) -> None:
-        choice = self.choice()
-        for row, path in enumerate(self.snapshot.proposed_paths(choice)):
-            item = self._paths.item(row, 1)
-            item.setText(path)
-            item.setToolTip(path)
-        problem = ""
-        try:
-            self.snapshot.choice(choice)
-        except ValueError as error:
-            problem = str(error)
-        self._problem.setText(problem)
-        self._submit.setEnabled(not problem)
-
-
-class _RenamePreview(QDialog):
-    def __init__(
-        self,
-        parent: QWidget,
-        snapshot: RenamePreview,
-        previous: dict[DeckConfigId, RenameChoice] | None = None,
-        notice: str = "",
-    ) -> None:
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.setWindowTitle(RENAME_TITLE)
-        self.resize(900, 390)
-        self.snapshot = snapshot
-        self._rows: dict[DeckConfigId, tuple[QComboBox, QLineEdit, QCheckBox]] = {}
-
-        layout = QVBoxLayout(self)
-        help_text = QLabel(
-            "Choose a source deck, edit the proposed name if needed, and uncheck any presets to skip."
-        )
-        help_text.setWordWrap(True)
-        layout.addWidget(help_text)
-        if notice:
-            changed = QLabel(notice)
-            changed.setTextFormat(Qt.TextFormat.PlainText)
-            changed.setWordWrap(True)
-            layout.addWidget(changed)
-
-        table = _table("Preset rename preview", ("Current name", "Source deck", "Proposed name", "Rename"))
-        header = table.horizontalHeader()
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        table.setRowCount(len(snapshot.rows))
-        for index, row in enumerate(snapshot.rows):
-            table.setItem(index, 0, QTableWidgetItem(row.name))
-            source = QComboBox()
-            source.setAccessibleName(f"Source deck for {row.name}")
-            if len(row.sources) > 1:
-                source.addItem("Choose a deck…")
-            for deck in row.sources:
-                source.addItem(deck.path, deck.id)
-                source.setItemData(source.count() - 1, deck.path, Qt.ItemDataRole.ToolTipRole)
-            choice = previous.get(row.id) if previous is not None else None
-            if choice is not None:
-                source.setCurrentIndex(source.findData(choice.source_id))
-            proposed = QLineEdit(choice.name if choice else (source.currentText() if source.currentData() else ""))
-            proposed.setAccessibleName(f"Proposed name for {row.name}")
-            proposed.setEnabled(source.currentData() is not None)
-            checked = QCheckBox()
-            checked.setAccessibleName(f"Rename {row.name}")
-            checked.setChecked(previous is None or choice is not None)
-            source.setToolTip(source.currentText())
-            source.currentIndexChanged.connect(
-                lambda _index, combo=source, edit=proposed: self._source_changed(combo, edit)
-            )
-            proposed.textChanged.connect(self._update_button)
-            checked.toggled.connect(self._update_button)
-            table.setCellWidget(index, 1, source)
-            table.setCellWidget(index, 2, proposed)
-            table.setCellWidget(index, 3, checked)
-            self._rows[row.id] = (source, proposed, checked)
-        table.resizeRowsToContents()
-        layout.addWidget(table, 1)
-
-        self._validation = QLabel()
-        self._validation.setTextFormat(Qt.TextFormat.PlainText)
-        self._validation.setWordWrap(True)
-        layout.addWidget(self._validation)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
-        self._apply = buttons.addButton("", QDialogButtonBox.ButtonRole.ActionRole)
-        self._apply.setAutoDefault(False)
-        self._apply.clicked.connect(self.accept)
-        cancel = buttons.button(QDialogButtonBox.StandardButton.Cancel)
-        cancel.setDefault(True)
-        cancel.setFocus()
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-        self._update_button()
-
-    def choices(self) -> dict[DeckConfigId, RenameChoice]:
-        return {
-            preset_id: RenameChoice(source_id, proposed.text())
-            for preset_id, (source, proposed, checked) in self._rows.items()
-            if checked.isChecked() and (source_id := source.currentData()) is not None
-        }
-
-    def _source_changed(self, source: QComboBox, proposed: QLineEdit) -> None:
-        resolved = source.currentData() is not None
-        source.setToolTip(source.currentText())
-        proposed.setEnabled(resolved)
-        proposed.setText(source.currentText() if resolved else "")
-        self._update_button()
-
-    def _update_button(self) -> None:
-        message = ""
-        count = 0
-        try:
-            count = len(self.snapshot.proposed_names(self.choices()))
-        except ValueError as error:
-            message = str(error)
-        self._validation.setText(message)
-        self._validation.setVisible(bool(message))
-        noun = "Preset" if count == 1 else "Presets"
-        self._apply.setText(f"Rename {count} {noun}" if count else "Rename")
-        self._apply.setEnabled(count > 0)
 
 
 class PresetManager:
@@ -832,10 +555,10 @@ class _PresetSession:
         previous: dict[DeckConfigId, RenameChoice] | None = None,
         notice: str = "",
     ) -> None:
-        preview = _RenamePreview(self._mw, snapshot, previous, notice)
+        preview = RenamePreviewDialog(self._mw, snapshot, previous, notice)
         self._open_preview(preview, lambda result: self._finish_rename_preview(preview, result))
 
-    def _finish_rename_preview(self, preview: _RenamePreview, result: int) -> None:
+    def _finish_rename_preview(self, preview: RenamePreviewDialog, result: int) -> None:
         if result != QDialog.DialogCode.Accepted:
             return
         snapshot = preview.snapshot
@@ -880,10 +603,10 @@ class _PresetSession:
             self._remove_available = False
             self._report(NO_UNUSED_PRESETS)
             return
-        preview = _RemovalPreview(self._mw, snapshot, previous)
+        preview = RemovalPreviewDialog(self._mw, snapshot, previous)
         self._open_preview(preview, lambda result: self._finish_removal_preview(preview, result))
 
-    def _finish_removal_preview(self, preview: _RemovalPreview, result: int) -> None:
+    def _finish_removal_preview(self, preview: RemovalPreviewDialog, result: int) -> None:
         if result != QDialog.DialogCode.Accepted:
             return
         checked = preview.checked_presets()
@@ -946,7 +669,7 @@ class PresetDialog(QDialog):
         self._rate_editor: DeckRateEditor | None = None
         self._rate_item: QTableWidgetItem | QTreeWidgetItem | None = None
         self._saving_rate = False
-        self._move_preview: _MovePreview | None = None
+        self._move_preview: MovePreviewDialog | None = None
         self._moving = False
         self._select_after_move: DeckConfigId | None = None
         self._tool_feedback = ""
@@ -971,7 +694,7 @@ class PresetDialog(QDialog):
         search_row.addWidget(search_label)
         search_row.addWidget(self._search, 1)
 
-        self._preset_table = _table("Presets", ("Preset", "Decks"))
+        self._preset_table = summary_table("Presets", ("Preset", "Decks"))
         preset_header = self._preset_table.horizontalHeader()
         preset_header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         preset_header.setSectionsClickable(True)
@@ -982,7 +705,7 @@ class PresetDialog(QDialog):
         self._search.textChanged.connect(self._show_presets)
 
         deck_headers = ("Deck path", "New cards per day", "Maximum reviews per day")
-        self._deck_table = _table("Assigned decks", deck_headers)
+        self._deck_table = summary_table("Assigned decks", deck_headers)
         self._deck_table.itemSelectionChanged.connect(self.update_deck_controls)
         self._deck_table.cellDoubleClicked.connect(self._open_clicked_deck_options)
 
@@ -1274,13 +997,13 @@ class PresetDialog(QDialog):
     def _show_move_preview(
         self, snapshot: MovePreview, previous: MoveChoice | None = None, notice: str = "",
     ) -> None:
-        preview = _MovePreview(self, snapshot, previous, notice)
+        preview = MovePreviewDialog(self, snapshot, previous, notice)
         self._move_preview = preview
         self._update_controls()
         preview.finished.connect(lambda result: self._finish_move_preview(preview, result))
         preview.open()
 
-    def _finish_move_preview(self, preview: _MovePreview, result: int) -> None:
+    def _finish_move_preview(self, preview: MovePreviewDialog, result: int) -> None:
         self._move_preview = None
         col = self._col
         if col is None or self._mw.col is not col:
@@ -1636,18 +1359,6 @@ class PresetDialog(QDialog):
 
 def _matches_preset(preset: Preset, query: str) -> bool:
     return query in preset.name.casefold() or any(query in deck.path.casefold() for deck in preset.decks)
-
-
-def _table(name: str, headers: tuple[str, ...]) -> QTableWidget:
-    table = QTableWidget(0, len(headers))
-    table.setAccessibleName(name)
-    table.setHorizontalHeaderLabels(headers)
-    table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-    table.verticalHeader().setVisible(False)
-    table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-    table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-    return table
 
 
 def _deck_limits(deck: AssignedDeck) -> tuple[str, str]:
