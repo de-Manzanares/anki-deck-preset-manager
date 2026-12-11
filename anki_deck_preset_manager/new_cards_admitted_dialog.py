@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING
 from aqt import gui_hooks
 from aqt.operations import QueryOp
 from aqt.qt import (
-    QButtonGroup, QDialog, QDialogButtonBox, QEvent, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
-    QRadioButton, QSplitter, QTableWidget, QTableWidgetItem, QTimer, Qt, QVBoxLayout, QWidget,
+    QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QEvent, QGridLayout, QHBoxLayout, QHeaderView,
+    QLabel, QRadioButton, QSplitter, QTableWidget, QTableWidgetItem, QTimer, Qt, QVBoxLayout, QWidget,
 )
 
 from aqt.theme import theme_manager
@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 
 TITLE = "New Cards Admitted"
 PERIODS = (1, 3, 6, 9, 12)
+DECK_HEADING = "Current home deck"
 
 
 class NewCardsAdmittedDialog(QDialog):
@@ -42,6 +43,7 @@ class NewCardsAdmittedDialog(QDialog):
         self._closed = Event()
         self._loading = False
         self._refresh_pending = False
+        self._accepted_report: NewCardsAdmittedReport | None = None
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle(TITLE)
 
@@ -72,7 +74,7 @@ class NewCardsAdmittedDialog(QDialog):
 
         self._table = QTableWidget(0, 2)
         self._table.setAccessibleName(TITLE)
-        self._table.setHorizontalHeaderLabels(("Current home deck", "Cards admitted"))
+        self._table.setHorizontalHeaderLabels((DECK_HEADING, "Cards admitted"))
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._table.verticalHeader().hide()
         self._table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -85,11 +87,11 @@ class NewCardsAdmittedDialog(QDialog):
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         self._table.sortItems(1, Qt.SortOrder.DescendingOrder)
         self._table.setSortingEnabled(True)
-        deck_min = header.sectionSizeHint(0)
-        initial_deck_width = max(190, deck_min)
-        header.resizeSection(0, initial_deck_width)
+        name_min = header.sectionSizeHint(0)
+        initial_name_width = max(190, name_min)
+        header.resizeSection(0, initial_name_width)
         header.resizeSection(1, header.sectionSizeHint(1))
-        self._deck_column_share = header.sectionSize(0) / header.length()
+        self._name_column_share = header.sectionSize(0) / header.length()
         self._sizing_columns = False
         self._update_table_minimum()
         header.sortIndicatorChanged.connect(self._sort_column_changed)
@@ -104,6 +106,17 @@ class NewCardsAdmittedDialog(QDialog):
         table_pane = QWidget()
         table_layout = QVBoxLayout(table_pane)
         table_layout.setContentsMargins(0, 0, 0, 0)
+        self._group = QComboBox()
+        self._group.addItems(("Deck", "Preset"))
+        self._group.setAccessibleName("Group by")
+        self._group.currentIndexChanged.connect(self._group_changed)
+        group_label = QLabel("&Group by")
+        group_label.setBuddy(self._group)
+        group_layout = QHBoxLayout()
+        group_layout.addWidget(group_label)
+        group_layout.addWidget(self._group)
+        group_layout.addStretch()
+        table_layout.addLayout(group_layout)
         table_layout.addWidget(self._table)
 
         chart_area = QWidget()
@@ -134,7 +147,7 @@ class NewCardsAdmittedDialog(QDialog):
         layout.addWidget(panes, 1)
         layout.addWidget(buttons)
         # Start with enough space for both headings and a scrollbar.
-        table_width = self._table.minimumWidth() + (initial_deck_width - deck_min) + 20
+        table_width = self._table.minimumWidth() + (initial_name_width - name_min) + 20
         self.resize(960, 560)
         layout.activate()
         panes.setSizes([table_width, panes.width() - panes.handleWidth() - table_width])
@@ -173,18 +186,18 @@ class NewCardsAdmittedDialog(QDialog):
             return
         header = self._table.horizontalHeader()
         available = self._table.viewport().width()
-        deck_min, count_min = header.sectionSizeHint(0), header.sectionSizeHint(1)
-        if available < deck_min + count_min:
+        name_min, count_min = header.sectionSizeHint(0), header.sectionSizeHint(1)
+        if available < name_min + count_min:
             return  # Wait for the layout to apply the table's minimum width.
-        deck_width = round(available * self._deck_column_share) if requested is None else requested
-        deck_width = min(max(deck_width, deck_min), available - count_min)
+        name_width = round(available * self._name_column_share) if requested is None else requested
+        name_width = min(max(name_width, name_min), available - count_min)
         # A narrow viewport can clamp the displayed split without changing the saved share.
-        if requested is not None and deck_width != previous:
-            self._deck_column_share = deck_width / available
+        if requested is not None and name_width != previous:
+            self._name_column_share = name_width / available
         self._sizing_columns = True
         try:
-            header.resizeSection(0, deck_width)
-            header.resizeSection(1, available - deck_width)
+            header.resizeSection(0, name_width)
+            header.resizeSection(1, available - name_width)
         finally:
             self._sizing_columns = False
 
@@ -216,6 +229,7 @@ class NewCardsAdmittedDialog(QDialog):
 
     def _finish(self) -> None:
         self._closed.set()
+        self._accepted_report = None
         gui_hooks.theme_did_change.remove(self._style_period_controls)
         self._rollover.stop()
         self._chart.cleanup()
@@ -223,6 +237,13 @@ class NewCardsAdmittedDialog(QDialog):
     def _period_changed(self, _months: int, checked: bool) -> None:
         if checked:
             self.refresh()
+
+    def _group_changed(self, index: int) -> None:
+        self._table.horizontalHeaderItem(0).setText("Preset" if index == 1 else DECK_HEADING)
+        self._update_table_minimum()
+        self._fit_columns()
+        if self._accepted_report is not None:
+            self._show_table(self._accepted_report)
 
     def refresh(self) -> None:
         if not self._active():
@@ -262,6 +283,7 @@ class NewCardsAdmittedDialog(QDialog):
         ).run_in_background()
 
     def _show_status(self, text: str) -> None:
+        self._accepted_report = None
         self._summary.setText(text)
         self._chart.clear_report()
         self._chart_status.hide()
@@ -269,26 +291,31 @@ class NewCardsAdmittedDialog(QDialog):
         self._table.hide()
 
     def _show_report(self, report: NewCardsAdmittedReport) -> None:
+        self._accepted_report = report
         count = report.total
         noun = "card" if count == 1 else "cards"
         self._summary.setText(f"{report.start} to {report.end}\n{count:,} {noun} admitted")
+        self._show_table(report)
+
+        try:
+            self._chart.show_report(report)
+        except OSError:
+            self._chart_failed()
+
+    def _show_table(self, report: NewCardsAdmittedReport) -> None:
+        rows = report.preset_rows if self._group.currentIndex() == 1 else report.rows
         self._table.setSortingEnabled(False)
-        self._table.setRowCount(len(report.rows))
-        for index, (deck, admitted) in enumerate(report.rows):
-            name = QTableWidgetItem(deck)
-            name.setToolTip(deck)
+        self._table.setRowCount(len(rows))
+        for index, (label, admitted) in enumerate(rows):
+            name = QTableWidgetItem(label)
+            name.setToolTip(label)
             self._table.setItem(index, 0, name)
             count_item = QTableWidgetItem()
             count_item.setData(Qt.ItemDataRole.DisplayRole, admitted)
             count_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self._table.setItem(index, 1, count_item)
         self._table.setSortingEnabled(True)
-        self._table.setVisible(bool(report.rows))
-
-        try:
-            self._chart.show_report(report)
-        except OSError:
-            self._chart_failed()
+        self._table.setVisible(bool(rows))
 
     def _chart_failed(self) -> None:
         self._chart_status.show()

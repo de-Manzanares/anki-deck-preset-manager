@@ -16,6 +16,8 @@ if TYPE_CHECKING:
     from anki.collection import Collection
 
 
+MISSING_PRESET = "Missing preset"
+
 ADMISSIONS_SQL = f"""
 SELECT coalesce(nullif(c.odid, 0), c.did), start.id
 FROM revlog AS start
@@ -37,6 +39,7 @@ class NewCardsAdmittedReport:
     next_rollover: float
     rows: tuple[tuple[str, int], ...]
     daily: tuple[int, ...]
+    preset_rows: tuple[tuple[str, int], ...]
 
     @property
     def total(self) -> int:
@@ -75,4 +78,30 @@ def read_new_cards_admitted(
             daily[bisect_right(cutoffs, review_ms) - 1] += 1
     rows = tuple((name, deck_counts[deck_id]) for deck_id, name in deck_names.items()
                  if deck_counts[deck_id])
-    return NewCardsAdmittedReport(start, end, upper, rows, tuple(daily))
+    preset_rows = _preset_rows(col, deck_counts)
+    return NewCardsAdmittedReport(start, end, upper, rows, tuple(daily), preset_rows)
+
+
+def _preset_rows(col: Collection, deck_counts: Counter[int]) -> tuple[tuple[str, int], ...]:
+    if not deck_counts:
+        return ()
+    assignments = {int(deck["id"]): int(deck["conf"])
+                   for deck in col.decks.all() if not deck["dyn"]}
+    names = {int(config["id"]): config["name"] for config in col.decks.all_config()}
+    counts: Counter[int | None] = Counter()
+    for deck_id, count in deck_counts.items():
+        preset_id = assignments.get(deck_id)
+        counts[preset_id if preset_id in names else None] += count
+
+    active_names = Counter(names[preset_id] for preset_id in counts if preset_id is not None)
+    if None in counts:
+        active_names[MISSING_PRESET] += 1
+    rows = []
+    for preset_id, count in counts.items():
+        label = MISSING_PRESET if preset_id is None else names[preset_id]
+        if preset_id is not None and active_names[label] > 1:
+            # A user-provided name can have the same text as an ID-qualified label.
+            while label in active_names:
+                label += f" (ID {preset_id})"
+        rows.append((label, count))
+    return tuple(rows)

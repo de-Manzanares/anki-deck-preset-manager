@@ -9,6 +9,7 @@ from unittest.mock import patch
 from anki.collection import Collection
 
 from anki_deck_preset_manager.new_cards_admitted import read_new_cards_admitted
+from tests.fixtures import add_deck
 
 
 class NewCardsAdmittedTest(unittest.TestCase):
@@ -58,13 +59,17 @@ class NewCardsAdmittedTest(unittest.TestCase):
         rows = dict(report.rows)
         self.assertEqual(report.total, sum(rows.values()))
         self.assertEqual(report.total, sum(report.daily))
+        self.assertEqual(report.total, sum(count for _, count in report.preset_rows))
+        self.assertTrue(all(count > 0 for _, count in report.preset_rows))
         self.assertEqual(len(report.daily), (report.end - report.start).days + 1)
         return rows
 
     def test_counts_first_study_transitions_and_uses_current_direct_home_paths(self):
-        parent = self.deck("Parent")
-        child = self.deck("Parent::Same")
-        other = self.deck("Other::Same")
+        names = ("Parent preset", "Child preset", "Other preset")
+        parent, child, other = (
+            add_deck(self.col, path, self.col.decks.add_config_returning_id(name))
+            for path, name in zip(("Parent", "Parent::Same", "Other::Same"), names, strict=True)
+        )
         learning = self.card(parent)
         for ease in (1, 3, 4, 1, 3):
             self.answer(learning, ease)
@@ -82,6 +87,8 @@ class NewCardsAdmittedTest(unittest.TestCase):
         self.answer(filtered, 3)
         self.place_history(filtered, self.older)
         self.assertEqual(self.counts(), {"Parent": 1, "Other::Same": 1})
+        self.assertEqual(dict(read_new_cards_admitted(self.col, 1, now=self.now).preset_rows),
+                         {"Parent preset": 1, "Other preset": 1})
 
         rescheduling = self.filtered("Rescheduling", "Parent::Same", True)
         filtered.load()
@@ -92,6 +99,78 @@ class NewCardsAdmittedTest(unittest.TestCase):
             "UPDATE revlog SET id = ? WHERE id = ?", int(self.recent * 1000), recent_answer,
         )
         self.assertEqual(self.counts(), {"Parent": 1, "Parent::Same": 1, "Other::Same": 1})
+        self.assertEqual(dict(read_new_cards_admitted(self.col, 1, now=self.now).preset_rows),
+                         dict.fromkeys(names, 1))
+
+    def test_preset_rows_follow_current_direct_assignments_without_changing_admission_days(self):
+        col = self.col
+        shared = col.decks.add_config_returning_id("Shared")
+        child_config = col.decks.add_config("Child preset")
+        col.decks.add_config_returning_id("Unused")
+        parent = add_deck(col, "Parent", shared)
+        sibling = add_deck(col, "Other", shared)
+        child = add_deck(col, "Parent::Child", child_config["id"])
+        moved = self.card(parent)
+        self.answer(moved, 4)
+        self.place_history(moved, datetime(2024, 3, 10, 8).timestamp())
+        for deck, count in ((sibling, 2), (child, 3)):
+            for _ in range(count):
+                card = self.card(deck)
+                self.answer(card, 4)
+                self.place_history(card, self.recent)
+        expected_daily = {date(2024, 3, 10): 1, date(2024, 3, 30): 5}
+
+        def assert_report(decks, presets):
+            report = read_new_cards_admitted(col, 1, now=self.now)
+            self.assertEqual(dict(report.rows), decks)
+            self.assertEqual(dict(report.preset_rows), presets)
+            self.assertEqual(sum(count for _, count in report.preset_rows), report.total)
+            self.assertEqual(sum(report.daily), report.total)
+            self.assertEqual({
+                report.start + timedelta(days=index): count
+                for index, count in enumerate(report.daily) if count
+            }, expected_daily)
+
+        assert_report({"Parent": 1, "Other": 2, "Parent::Child": 3},
+                      {"Shared": 3, "Child preset": 3})
+        col.set_deck([moved.id], child)
+        decks = {"Other": 2, "Parent::Child": 4}
+        assert_report(decks, {"Shared": 2, "Child preset": 4})
+        col.decks.set_config_id_for_deck_dict(col.decks.get_legacy(sibling), child_config["id"])
+        assert_report(decks, {"Child preset": 6})
+        child_config["name"] = "Renamed child preset"
+        col.decks.update_config(child_config)
+        assert_report(decks, {"Renamed child preset": 6})
+
+    def test_separate_duplicate_and_missing_presets_have_distinct_labels(self):
+        col = self.col
+        first = col.decks.add_config_returning_id("Twin")
+        second = col.decks.add_config_returning_id("Twin")
+        generated_name = col.decks.add_config_returning_id(f"Twin (ID {first})")
+        reserved_name = col.decks.add_config_returning_id("Missing preset")
+        for index, (preset, count) in enumerate(
+            ((first, 1), (second, 2), (generated_name, 3),
+             (reserved_name, 4), (9998, 2), (9999, 3))
+        ):
+            deck = self.deck(f"Deck {index}")
+            for _ in range(count):
+                card = self.card(deck)
+                self.answer(card, 4)
+                self.place_history(card, self.recent)
+            col.decks.set_config_id_for_deck_dict(col.decks.get_legacy(deck), preset)
+            self.assertEqual(col.decks.get_legacy(deck)["conf"], preset)
+
+        report = read_new_cards_admitted(col, 1, now=self.now)
+        self.assertEqual(sorted(count for _, count in report.preset_rows), [1, 2, 3, 4, 5])
+        labels = {count: label for label, count in report.preset_rows}
+        self.assertEqual(len(set(labels.values())), 5)
+        self.assertTrue(labels[1].startswith("Twin"))
+        self.assertTrue(labels[2].startswith("Twin"))
+        self.assertEqual(labels[3], f"Twin (ID {first})")
+        self.assertTrue(labels[4].startswith("Missing preset"))
+        self.assertEqual(labels[5], "Missing preset")
+        self.assertEqual(sum(report.daily), report.total)
+        self.assertEqual(report.total, 15)
 
     def test_earlier_history_prevents_restart_and_manual_placement_is_not_study(self):
         reset = self.card()

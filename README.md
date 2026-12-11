@@ -349,10 +349,12 @@ the same day of the month that many calendar months earlier, or the last day
 of the month if needed. It runs through today's Anki study day. Study days
 start at the rollover time in Anki preferences.
 
-The deck table is on the left and the **New Cards Admitted Over Time** chart is
-on the right. Drag the divider between them to resize both panes. The columns
-fill the table and keep their proportions as the table resizes, within the
-minimum widths for their headings. Drag between the headings to change the split.
+Use **Group by** above the table to choose **Deck** (the default) or **Preset**.
+Both groupings share the selected period, summary total, and **New Cards
+Admitted Over Time** chart. Drag the divider between the table and chart to
+resize both panes. The columns fill the table and keep their proportions as
+the table resizes, within the minimum widths for their headings. Drag between
+the headings to change the split.
 
 The bars use the left axis and show admissions per study day, or per group of
 consecutive days for longer periods. The line uses the right axis and shows the
@@ -362,12 +364,15 @@ to see its exact date or date range and count.
 
 Use the window controls to minimize, maximize, or restore the report. Selecting
 **New Cards Admitted** from the menu again brings the open report back with its
-selected period.
+selected period and grouping.
 
-The total covers surviving cards. Each row counts cards directly in the named
-deck and shows its full path. A card studied in a filtered deck counts toward
-its home deck, and a moved card follows its current home deck. The table starts
-with the highest count first. Click either heading to sort by that column.
+The total covers surviving cards. **Deck** shows each current home deck's full
+path and counts its direct admissions. A card studied in a filtered deck
+counts toward its home deck, and a moved card follows its current home deck.
+**Preset** combines cards from decks that currently use the same preset
+directly and shows its current name. A deck whose assigned preset is
+unavailable contributes to **Missing preset**. The table starts with the
+highest count first. Click either heading to sort by that column.
 
 Missing review history or records from older schedulers can affect the counts.
 

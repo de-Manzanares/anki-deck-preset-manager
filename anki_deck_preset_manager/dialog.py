@@ -278,8 +278,8 @@ class _PresetSession:
             self.refresh_rate_actions()
         if changes.deck or changes.deck_config or changes.card or changes.config:
             self._refresh_study_estimates()
-        if self._admitted is not None and (changes.deck or changes.card or changes.config):
-            self._admitted.refresh()
+            if self._admitted is not None:
+                self._admitted.refresh()
 
     def open_browser(self) -> None:
         col = self._col

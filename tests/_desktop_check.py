@@ -1781,8 +1781,30 @@ class DesktopCheck:
         try:
             rollover_hour = col.get_preferences().scheduling.rollover
             today = (datetime.now() - timedelta(hours=rollover_hour)).date()
-            for name, count in (("Admitted A", 2), ("Admitted B", 11), ("Admitted C::Nested", 1)):
-                deck = add_deck(col, name, DEFAULT_DECK_CONF_ID)
+
+            def renamed_preset_request(deck, preset, name):
+                update = col.decks.get_deck_configs_for_update(deck)
+                config = next(entry.config for entry in update.all_config if entry.config.id == preset)
+                config.name = name
+                return UpdateDeckConfigs(
+                    target_deck_id=deck, configs=[config], limits=update.current_deck.limits,
+                    card_state_customizer=update.card_state_customizer,
+                    new_cards_ignore_review_limit=update.new_cards_ignore_review_limit,
+                    fsrs=update.fsrs, apply_all_parent_limits=update.apply_all_parent_limits,
+                    fsrs_health_check=update.fsrs_health_check,
+                )
+
+            for name, preset_name, count in (
+                ("Admitted A", "Preset A", 2),
+                ("Admitted B", "Preset B", 11),
+                ("Admitted C::Nested", "Preset C", 1),
+            ):
+                preset = col.decks.add_config_returning_id(preset_name)
+                deck = add_deck(col, name, preset)
+                if name == "Admitted A":
+                    # Initialize native Deck Options defaults so the rename only changes the preset.
+                    col.decks.update_deck_configs(renamed_preset_request(deck, preset, preset_name))
+                    rename_request = renamed_preset_request(deck, preset, "Renamed preset A")
                 for i in range(count):
                     note = col.new_note(model)
                     note["Front"] = f"{name} {i}"
@@ -1805,7 +1827,22 @@ class DesktopCheck:
             report = self.wait_for_window("New Cards Admitted")
             assert not self.visible_window("Deck Preset Manager")
             table = report.findChild(QTableWidget)
-            assert table.horizontalHeaderItem(0).text() == "Current home deck"
+            group = report.findChild(QComboBox)
+            assert group is not None, "a Group by selector is available"
+            assert [group.itemText(index) for index in range(group.count())] == ["Deck", "Preset"]
+            assert group.currentText() == "Deck"
+
+            def assert_headings(first):
+                assert [table.horizontalHeaderItem(index).text() for index in range(2)] == [
+                    first, "Cards admitted",
+                ]
+
+            def select_group(name):
+                group.setCurrentText(name)
+                assert group.currentText() == name
+                assert_headings("Preset" if name == "Preset" else "Current home deck")
+
+            assert_headings("Current home deck")
 
             def label_contains(message):
                 return any(label.isVisible() and message in label.text()
@@ -2014,6 +2051,49 @@ class DesktopCheck:
             last_label = last["start"] if last["start"] == last["end"] else f"{last['start']} to {last['end']}"
             assert hover(last["start"]) == f"{last_label}\n{last['count']} cards admitted"
 
+            self.eval_web(web, """
+                window.admittedGroupingProbe = document.querySelector("path.cumulative-overlay");
+            """)
+            deck_minimum = table.minimumWidth()
+            select_group("Preset")
+            assert_period(3)
+            assert label_contains("14 cards admitted")
+            assert text_rows(table) == ["Preset A", "Preset B", "Preset C"]
+            table.sortItems(1, Qt.SortOrder.AscendingOrder)
+            assert text_rows(table, 1) == ["1", "2", "11"]
+            assert table.minimumWidth() < deck_minimum
+            assert_columns_fill()
+            assert bins(three_months.start, today) == grouped
+            assert self.eval_web(web, """
+                Boolean(window.admittedGroupingProbe)
+                && window.admittedGroupingProbe === document.querySelector("path.cumulative-overlay")
+            """), "switching grouping leaves the chart mounted"
+
+            changes = []
+
+            def record_config_change(change, _initiator):
+                if change.deck_config:
+                    changes.append(change)
+
+            gui_hooks.operation_did_execute.append(record_config_change)
+            try:
+                update_deck_configs(parent=self.mw, input=rename_request).run_in_background()
+                wait_until(lambda: "Renamed preset A" in text_rows(table),
+                           "the renamed preset in the open admissions table")
+            finally:
+                gui_hooks.operation_did_execute.remove(record_config_change)
+            assert len(changes) == 1 and not (changes[0].deck or changes[0].card or changes[0].config)
+            assert_period(3)
+            assert group.currentText() == "Preset"
+            select_period(1)
+            wait_until(lambda: label_contains("13 cards admitted"), "the one-month preset total")
+            assert group.currentText() == "Preset"
+            assert text_rows(table) == ["Renamed preset A", "Preset B"]
+            select_period(3)
+            wait_until(lambda: label_contains("14 cards admitted"), "the restored three-month total")
+            table.sortItems(0, Qt.SortOrder.AscendingOrder)
+            select_group("Deck")
+
             def assert_layout(*, min_gap=0):
                 summary = next(label for label in report.findChildren(QLabel)
                                if label.isVisible() and "14 cards admitted" in label.text())
@@ -2033,8 +2113,9 @@ class DesktopCheck:
                         })()
                     ''')
                     if bounds and bounds["viewportHeight"] == web.height():
-                        table_origin = table.mapTo(report, table.rect().topLeft())
-                        table_bounds = table.rect().translated(table_origin)
+                        table_pane = splitter.widget(0)
+                        table_origin = table_pane.mapTo(report, table_pane.rect().topLeft())
+                        table_bounds = table_pane.rect().translated(table_origin)
                         origin = web.mapTo(report, web.rect().topLeft())
                         assert table_bounds.right() < origin.x()
                         radio_bounds = [button.rect().translated(button.mapTo(report, button.rect().topLeft()))
@@ -2106,11 +2187,13 @@ class DesktopCheck:
             original = read(col, 3)
             with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted",
                               return_value=replace(original, rows=(("Admitted A", 1),),
+                                                   preset_rows=(("Renamed preset A", 1),),
                                                    daily=(1,) + (0,) * (len(original.daily) - 1))):
                 select_period(3)
                 wait_until(lambda: label_contains("1 card admitted"), "a singular report total")
             with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted",
                               return_value=replace(original, rows=(("Admitted A", 1234),),
+                                                   preset_rows=(("Renamed preset A", 1234),),
                                                    daily=(1234,) + (0,) * (len(original.daily) - 1))):
                 select_period(6)
                 wait_until(lambda: label_contains("1,234 cards admitted"), "a formatted report total")
@@ -2122,8 +2205,12 @@ class DesktopCheck:
             retry = next(button for button in report.findChildren(QPushButton)
                          if button.text() == "Retry")
             assert retry.isVisible() and not web.isVisible() and table.rowCount() == 0
+            select_group("Preset")
+            assert not table.isVisible() and table.rowCount() == 0
             retry.click()
             wait_until(lambda: label_contains("14 cards admitted"), "the successful retry")
+            assert text_rows(table) == ["Preset B", "Preset C", "Renamed preset A"]
+            select_group("Deck")
 
             cutoff = read(col, 1).next_rollover
             rollover_reads = []
@@ -2146,7 +2233,13 @@ class DesktopCheck:
             bins(rollover_reads[1].start, rollover_reads[1].end)
 
             entered, release = Event(), Event()
+            latest_entered, release_latest = Event(), Event()
             called = []
+            shown_names = []
+
+            def record_table_name(item):
+                if item.column() == 0:
+                    shown_names.append(item.text())
 
             def controlled_read(active_col, months):
                 called.append(months)
@@ -2155,20 +2248,33 @@ class DesktopCheck:
                     entered.set()
                     if not release.wait(6):
                         raise AssertionError("test did not release the report query")
+                if months == 1:
+                    latest_entered.set()
+                    if not release_latest.wait(6):
+                        raise AssertionError("test did not release the latest report query")
                 return snapshot
 
             with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted", controlled_read):
                 select_period(9)
+                table.itemChanged.connect(record_table_name)
                 try:
                     wait_until(entered.is_set, "the pending nine-month query")
                     select_period(12)
                     select_period(1)
+                    select_group("Preset")
                     assert not table.isVisible()
-                finally:
                     release.set()
+                    wait_until(latest_entered.is_set, "the coalesced one-month query")
+                    assert not table.isVisible() and table.rowCount() == 0
+                    assert not shown_names
+                    assert label_contains("Loading new cards admitted")
+                finally:
+                    table.itemChanged.disconnect(record_table_name)
+                    release.set()
+                    release_latest.set()
                 wait_until(lambda: label_contains("13 cards admitted"), "the latest period only")
             assert called == [9, 1]
-            assert text_rows(table) == ["Admitted A", "Admitted B"]
+            assert text_rows(table) == ["Preset B", "Renamed preset A"]
 
             entered.clear()
             release.clear()
@@ -2195,6 +2301,7 @@ class DesktopCheck:
                                        for label in other.findChildren(QLabel)),
                            "an empty report for the other profile")
                 assert other.findChild(QTableWidget).rowCount() == 0
+                assert other.findChild(QComboBox).currentText() == "Deck"
                 assert [button.text() for button in other.findChildren(QRadioButton)
                         if button.isChecked()] == ["1 month"]
                 other_web = other.findChild(StatsWebView)
