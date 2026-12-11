@@ -395,13 +395,23 @@ On the `v2` development branch, choose
 **1 month**. Enable FSRS in Anki's Deck Options to use the chart.
 [Install the development version](#install-locally)
 
-The chart uses Anki’s Future Due bars to show projected study. Under
-**Presets**, check the presets whose decks you want to see. Use the arrow
-keys to move through the list and Space to toggle a preset. **All presets**
-shows the full collection, including ordinary decks whose preset is missing.
-A custom selection follows presets when they are renamed and leaves new
-presets unchecked. Use **All presets** or check every entry to include new
-presets automatically. An unused preset contributes zero cards.
+The chart uses Anki’s Future Due bars to show projected study. Drag the
+divider to resize the **Presets** pane. Search by preset name, use the arrow
+keys to move through the results, and press Space to toggle a preset.
+**Select all** and **Deselect all** change the matching rows and preserve
+hidden checks. **All presets** restores the full collection forecast, including
+new presets and ordinary decks whose preset is missing. Checking the last
+unchecked entry individually also restores the full forecast. An unused
+preset contributes zero cards.
+
+**Saved groups** loads a group from **Create Aggregate Preset** in the current
+profile. Loading clears the search and replaces the selection with the group’s
+available presets. The chart uses their current direct deck assignments.
+Renamed presets stay selected, and missing presets appear by their last saved
+names. A group selects only its saved presets, even when it covers every
+current preset. An empty group or one with no available presets clears the
+chart until you make another selection. You can adjust the selection and
+choose the group again to restore it.
 
 The chart counts each card once per study day even if you answer
 it several times. Each bar shows cards you’ve studied before the

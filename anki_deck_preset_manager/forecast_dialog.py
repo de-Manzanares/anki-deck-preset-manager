@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterator
 from concurrent.futures import CancelledError
 from datetime import datetime
 from math import ceil
+from pathlib import Path
 from threading import Event
 from time import time
 from typing import TYPE_CHECKING
@@ -13,8 +15,8 @@ from typing import TYPE_CHECKING
 from aqt.operations import QueryOp
 from aqt.qt import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
-    QKeyEvent, QLabel, QListWidget, QListWidgetItem, QPushButton, QRadioButton, QSignalBlocker,
-    QSpinBox, QTimer, Qt, QVBoxLayout, QWidget,
+    QKeyEvent, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QRadioButton,
+    QSignalBlocker, QSpinBox, QSplitter, QTimer, Qt, QVBoxLayout, QWidget,
     pyqtSignal,
 )
 
@@ -22,6 +24,7 @@ from .forecast import FSRS_REQUIRED
 from .forecast_chart import FORECAST_RANGES, TITLE, ForecastChart
 from .forecast_view import ForecastInputs, ForecastSeries, project_view, read_forecast_inputs, top_level_decks
 from .inventory import Inventory
+from .source_groups import GROUPS_FILENAME, missing_presets_message, read_groups
 
 if TYPE_CHECKING:
     from anki.collection import Collection
@@ -30,74 +33,207 @@ if TYPE_CHECKING:
 
 
 _SELECT_PRESET = "Select at least one preset to see predicted daily load."
+_PRESET_ID = Qt.ItemDataRole.UserRole
+_PRESET_NAME = Qt.ItemDataRole.UserRole + 1
+
+
+class _PresetSearch(QLineEdit):
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            # Search already updates as the user types. Keep Enter in the picker.
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class _PresetPicker(QWidget):
     changed = pyqtSignal()
+    group_requested = pyqtSignal()
 
-    def __init__(self) -> None:
+    def __init__(self, group_path: Path) -> None:
         super().__init__()
-        # None tracks the full collection, including future presets. A custom
-        # selection can contain all current IDs after an unselected preset is removed.
+        # None tracks the full collection, including future presets. An exact
+        # selection can contain every current ID, for example after loading a group.
         self.preset_ids: frozenset[DeckConfigId] | None = None
+        self._pending_group: int | None = None
+        self._active_group = -1
+        self._groups = QComboBox()
+        self._groups.setAccessibleName("Saved groups")
+        self._groups.setPlaceholderText("Choose a group")
+        self._groups.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self._groups.setMinimumContentsLength(12)
+        groups_label = QLabel("Saved &groups")
+        groups_label.setBuddy(self._groups)
+        groups_row = QHBoxLayout()
+        groups_row.addWidget(groups_label)
+        groups_row.addWidget(self._groups, 1)
+        self._group_error = QLabel()
+        self._group_error.setAccessibleName("Saved groups status")
+        self._missing = QLabel()
+        self._missing.setAccessibleName("Missing presets")
+        for label in (self._group_error, self._missing):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+            label.hide()
+        try:
+            self._saved_groups = read_groups(group_path)
+        except (OSError, ValueError) as error:
+            self._saved_groups = {}
+            self._group_error.setText("Unable to load saved groups.")
+            self._group_error.setToolTip(str(error))
+            self._group_error.show()
+        self._groups.addItems(sorted(self._saved_groups, key=str.casefold))
+        self._groups.setCurrentIndex(-1)
+        self._groups.setEnabled(bool(self._saved_groups))
         self._entries = QListWidget()
         self._entries.setAccessibleName("Presets")
-        self._entries.setMaximumHeight(4 * self._entries.fontMetrics().lineSpacing())
+        presets_label = QLabel("&Presets")
+        presets_label.setBuddy(self._entries)
+        self._search = _PresetSearch()
+        self._search.setAccessibleName("Search presets")
+        self._search.setPlaceholderText("Preset name")
+        search_label = QLabel("&Search")
+        search_label.setBuddy(self._search)
+        search_row = QHBoxLayout()
+        search_row.addWidget(search_label)
+        search_row.addWidget(self._search, 1)
+        self._select_visible = QPushButton("Select all")
+        self._deselect_visible = QPushButton("Deselect all")
+        bulk = QHBoxLayout()
+        for button, tooltip in (
+            (self._select_visible, "Check all presets matching the search."),
+            (self._deselect_visible, "Uncheck all presets matching the search."),
+        ):
+            button.setAccessibleName(button.text())
+            button.setToolTip(tooltip)
+            button.setAutoDefault(False)
+            bulk.addWidget(button)
+        self._no_matches = QLabel("No presets match your search.")
+        self._no_matches.setWordWrap(True)
+        self._no_matches.hide()
         self._summary = QLabel()
         self._summary.setAccessibleName("Preset selection summary")
+        self._summary.setWordWrap(True)
         self._all = QPushButton("All presets")
         self._all.setAccessibleName(self._all.text())
+        self._all.setToolTip("Forecast the entire collection, including decks with missing presets.")
         self._all.setAutoDefault(False)
-        actions = QVBoxLayout()
-        actions.addWidget(self._summary)
-        actions.addWidget(self._all)
-        actions.addStretch()
-        layout = QHBoxLayout(self)
+        layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(presets_label)
+        layout.addLayout(groups_row)
+        layout.addWidget(self._group_error)
+        layout.addWidget(self._missing)
+        layout.addLayout(search_row)
+        layout.addLayout(bulk)
         layout.addWidget(self._entries, 1)
-        layout.addLayout(actions)
+        layout.addWidget(self._no_matches)
+        layout.addWidget(self._summary)
+        layout.addWidget(self._all)
         self._entries.itemChanged.connect(self._checks_changed)
+        self._groups.activated.connect(self._request_group)
         self._all.clicked.connect(self._select_all)
+        self._search.textChanged.connect(self._filter)
+        self._select_visible.clicked.connect(lambda: self._set_visible_checks(Qt.CheckState.Checked))
+        self._deselect_visible.clicked.connect(lambda: self._set_visible_checks(Qt.CheckState.Unchecked))
         self._update_summary()
 
     def populate(self, inventory: Inventory) -> None:
         presets = sorted(inventory.presets, key=lambda preset: (preset.name.casefold(), preset.id))
         names = Counter(preset.name for preset in presets)
+        available = {preset.id for preset in presets}
+        if self._pending_group is not None:
+            # Resolve group membership against the same capture used for projection.
+            self._active_group = self._pending_group
+            self._pending_group = None
+            self.preset_ids = frozenset(self._saved_groups[self._groups.itemText(self._active_group)])
+            with QSignalBlocker(self._search):
+                self._search.clear()
         if self.preset_ids is not None:
-            self.preset_ids = self.preset_ids.intersection(preset.id for preset in presets)
+            self.preset_ids = self.preset_ids.intersection(available)
         current = self._entries.currentItem()
-        current_id = current.data(Qt.ItemDataRole.UserRole) if current is not None else None
+        current_id = current.data(_PRESET_ID) if current is not None else None
         with QSignalBlocker(self._entries):
             self._entries.clear()
             for preset in presets:
                 label = preset.name if names[preset.name] == 1 else f"{preset.name} (ID {preset.id})"
                 item = QListWidgetItem(label)
-                item.setData(Qt.ItemDataRole.UserRole, preset.id)
+                item.setData(_PRESET_ID, preset.id)
+                item.setData(_PRESET_NAME, preset.name)
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 checked = self.preset_ids is None or preset.id in self.preset_ids
                 item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
                 self._entries.addItem(item)
                 if preset.id == current_id:
                     self._entries.setCurrentItem(item)
+        self._filter()
         self._update_summary()
+        group = self._groups.itemText(self._active_group)
+        message = missing_presets_message(self._saved_groups.get(group, {}), available)
+        self._missing.setText(message)
+        self._missing.setVisible(bool(message))
+
+    def _request_group(self, index: int) -> None:
+        self._pending_group = index
+        self.setEnabled(False)
+        self.group_requested.emit()
+
+    def cancel_group_request(self) -> None:
+        if self._pending_group is not None:
+            self._pending_group = None
+            self._groups.setCurrentIndex(self._active_group)
+            self.setEnabled(True)
+
+    def _items(self) -> Iterator[QListWidgetItem]:
+        return (self._entries.item(row) for row in range(self._entries.count()))
+
+    def _filter(self) -> None:
+        query = self._search.text().strip().casefold()
+        matches = False
+        for item in self._items():
+            visible = query in item.data(_PRESET_NAME).casefold()
+            item.setHidden(not visible)
+            matches |= visible
+        self._no_matches.setVisible(not matches)
+        self._select_visible.setEnabled(matches)
+        self._deselect_visible.setEnabled(matches)
+        current = self._entries.currentItem()
+        if current is None or current.isHidden():
+            self._entries.setCurrentItem(next((item for item in self._items() if not item.isHidden()), None))
+
+    def _checked_ids(self) -> frozenset[DeckConfigId]:
+        return frozenset(item.data(_PRESET_ID) for item in self._items()
+                         if item.checkState() == Qt.CheckState.Checked)
 
     def _checks_changed(self) -> None:
-        items = (self._entries.item(row) for row in range(self._entries.count()))
-        selected = frozenset(item.data(Qt.ItemDataRole.UserRole)
-                             for item in items if item.checkState() == Qt.CheckState.Checked)
-        self.preset_ids = None if len(selected) == self._entries.count() else selected
+        checked = self._checked_ids()
+        self._set_selection(None if len(checked) == self._entries.count() else checked)
+
+    def _set_visible_checks(self, state: Qt.CheckState) -> None:
+        visible_changes = [item for item in self._items()
+                           if not item.isHidden() and item.checkState() != state]
+        if not visible_changes:
+            return
+        with QSignalBlocker(self._entries):
+            for item in visible_changes:
+                item.setCheckState(state)
+        self._set_selection(self._checked_ids())
+
+    def _set_selection(self, preset_ids: frozenset[DeckConfigId] | None) -> None:
+        if self.preset_ids == preset_ids:
+            return
+        self.preset_ids = preset_ids
+        self._active_group = -1
+        self._groups.setCurrentIndex(-1)
+        self._missing.hide()
         self._update_summary()
         self.changed.emit()
 
     def _select_all(self) -> None:
-        if self.preset_ids is None:
-            return
-        self.preset_ids = None
         with QSignalBlocker(self._entries):
-            for row in range(self._entries.count()):
-                self._entries.item(row).setCheckState(Qt.CheckState.Checked)
-        self._update_summary()
-        self.changed.emit()
+            for item in self._items():
+                item.setCheckState(Qt.CheckState.Checked)
+        self._set_selection(None)
 
     def _update_summary(self) -> None:
         if self.preset_ids is None:
@@ -153,10 +289,12 @@ class ForecastDialog(QDialog):
         self._rollover.setTimerType(Qt.TimerType.PreciseTimer)
         self._rollover.timeout.connect(self.refresh)
 
-        self._presets = _PresetPicker()
+        self._presets = _PresetPicker(Path(mw.pm.profileFolder()) / GROUPS_FILENAME)
         self._presets.setEnabled(False)
         self._source = QComboBox()
         self._source.setAccessibleName("Introduce new cards from")
+        self._source.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self._source.setMinimumContentsLength(12)
         self._source.addItem("None")
         self._all_top_level = QCheckBox("Include other decks at saved rates")
         self._all_top_level.setChecked(True)
@@ -195,7 +333,6 @@ class ForecastDialog(QDialog):
         self._chart.failed.connect(self._show_chart_error)
 
         controls = QFormLayout()
-        controls.addRow("Presets", self._presets)
         controls.addRow("Forecast length", length_options)
         controls.addRow("Introduce new cards from", source_options)
         controls.addRow("Introductions per day", self._rate)
@@ -204,12 +341,19 @@ class ForecastDialog(QDialog):
         footer = QHBoxLayout()
         footer.addWidget(self._status, 1)
         footer.addWidget(buttons)
+        panes = QSplitter(Qt.Orientation.Horizontal)
+        panes.setChildrenCollapsible(False)
+        panes.addWidget(self._presets)
+        panes.addWidget(self._chart)
+        panes.setStretchFactor(1, 1)
+        panes.setSizes([260, 620])
         layout = QVBoxLayout(self)
         layout.addLayout(controls)
-        layout.addWidget(self._chart, 1)
+        layout.addWidget(panes, 1)
         layout.addLayout(footer)
         self.finished.connect(self._finish)
         self._presets.changed.connect(self._queue_projection)
+        self._presets.group_requested.connect(self.refresh)
         self._source.currentIndexChanged.connect(self._queue_projection)
         self._all_top_level.toggled.connect(self._queue_projection)
         self._rate.lineEdit().textEdited.connect(self._rate_text_edited)
@@ -348,6 +492,7 @@ class ForecastDialog(QDialog):
                 self._work_timer.start(0)
                 return
             if inputs is None:
+                self._presets.cancel_group_request()
                 self._show_failure(f"Unable to load {TITLE}. {error}")
                 return
             self._inputs = inputs

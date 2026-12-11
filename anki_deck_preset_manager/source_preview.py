@@ -24,7 +24,7 @@ from .source_fit import (
     StaleTargetDeck, available_targets, fit_sources, new_deck_name_parts, preset_name_key,
     save_source_fit_with_name, source_scope,
 )
-from .source_groups import GROUPS_FILENAME, SavedGroups, read_groups, write_groups
+from .source_groups import GROUPS_FILENAME, SavedGroups, missing_presets_message, read_groups, write_groups
 
 if TYPE_CHECKING:
     from anki.collection import Collection
@@ -468,11 +468,9 @@ class SourcePreview(QDialog):
     def _show_missing_members(self) -> None:
         active = (self._saved_groups or {}).get(self._active_group or "", {})
         available = {item.data(SOURCE_ID) for item in self._preset_items()}
-        missing = sorted(
-            (name for key, name in active.items() if key not in available), key=str.casefold,
-        )
-        self._missing_members.setText("Missing presets: " + ", ".join(missing) if missing else "")
-        self._missing_members.setVisible(bool(missing))
+        message = missing_presets_message(active, available)
+        self._missing_members.setText(message)
+        self._missing_members.setVisible(bool(message))
 
     def _filter_presets(self) -> None:
         query = self._search.text().strip().casefold()

@@ -32,6 +32,11 @@ def read_groups(path: Path) -> SavedGroups:
     return groups
 
 
+def missing_presets_message(members: dict[DeckConfigId, str], available: set[DeckConfigId]) -> str:
+    missing = sorted((name for key, name in members.items() if key not in available), key=str.casefold)
+    return "Missing presets: " + ", ".join(missing) if missing else ""
+
+
 def write_groups(path: Path, groups: SavedGroups) -> None:
     data = (json.dumps(groups, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     file = QSaveFile(str(path))
