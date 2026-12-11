@@ -33,7 +33,7 @@ from aqt.webview import StatsWebView
 from aqt.qt import (
     QApplication, QCheckBox, QComboBox, QContextMenuEvent, QCoreApplication, QDialog,
     QDialogButtonBox, QEvent, QItemSelectionModel, QLabel, QLineEdit, QListWidget, QMenu, QMenuBar,
-    QPalette, QPoint, QPushButton, QRadioButton, QSpinBox, QSplitter, QStyle,
+    QPalette, QPlainTextEdit, QPoint, QPushButton, QRadioButton, QSpinBox, QSplitter, QStyle,
     QStyleOptionButton, QTableWidget, QTimer, QTreeWidget, Qt,
 )
 from PyQt6.QtTest import QTest
@@ -3730,6 +3730,9 @@ class DesktopCheck:
         start = splitter.sizes()
         splitter.moveSplitter(start[0] + 45, 1)
         assert splitter.sizes()[0] > start[0] and splitter.sizes()[1] < start[1]
+        splitter.moveSplitter(splitter.width(), 1)
+        assert web.width() >= 360
+        splitter.setSizes(start)
 
         entries = self.forecast_preset_entries(presets)
         search.setText("  aLpHa  ")
@@ -3769,7 +3772,8 @@ class DesktopCheck:
         col.set_config("fsrs", True)
         member = col.decks.add_config_returning_id("Original group member")
         elsewhere = col.decks.add_config_returning_id("Other preset")
-        missing = col.decks.add_config_returning_id("Missing name")
+        missing_name = ("AdvancedMedicalTerminology" * 5)[:128]
+        missing = col.decks.add_config_returning_id(missing_name)
         old_deck = add_deck(col, "Old group deck", member)
         current_deck = add_deck(col, "Current " + "very long deck name " * 8, elsewhere)
         orphan = add_deck(col, "Deck using a missing preset", 9_999_999)
@@ -3783,21 +3787,19 @@ class DesktopCheck:
                 DEFAULT_DECK_CONF_ID: "Default", elsewhere: "Other preset", member: "Original group member",
             },
             "Empty group": {},
-            "Missing group": {missing: "Missing name"},
-            "Study group": {member: "Original group member", missing: "Missing name"},
+            "Missing group": {missing: missing_name},
+            "Study group": {member: "Original group member", missing: missing_name},
         })
         saved = group_path.read_bytes()
         config = col.decks.get_config(member)
         col.decks.update_config(config | {"name": "Renamed group member"})
         col.decks.remove_config(missing)
-        col.decks.set_config_id_for_deck_dict(col.decks.get_legacy(old_deck), elsewhere)
-        col.decks.set_config_id_for_deck_dict(col.decks.get_legacy(current_deck), member)
 
         dialog = self.open_forecast(with_browser=False)
         presets, all_presets, summary = self.forecast_preset_controls(dialog)
         groups = self.forecast_control(dialog, QComboBox, "Saved groups")
         search = self.forecast_control(dialog, QLineEdit, "Search presets")
-        missing_notice = self.forecast_control(dialog, QLabel, "Missing presets")
+        missing_notice = self.forecast_control(dialog, QPlainTextEdit, "Missing presets")
         status = self.forecast_control(dialog, QLabel, "Predicted Daily Load status")
         source = self.forecast_control(dialog, QComboBox, "Introduce new cards from")
         rate = self.forecast_control(dialog, QSpinBox, "Introductions per day")
@@ -3817,11 +3819,14 @@ class DesktopCheck:
         assert source.currentIndex() == 0 and saved_rates.isChecked()
         search.setText("Other")
         self.forecast_control(dialog, QPushButton, "Deselect all").click()
+        col.decks.set_config_id_for_deck_dict(col.decks.get_legacy(old_deck), elsewhere)
+        col.decks.set_config_id_for_deck_dict(col.decks.get_legacy(current_deck), member)
         desktop_aggregate._apply_saved_group(groups, "Study group")
         assert search.text() == "" and checked() == {member}
         assert self.forecast_preset_entries(presets)[member].text() == "Renamed group member"
-        assert missing_notice.text() == "Missing presets: Missing name" and missing_notice.isVisible()
+        assert missing_notice.toPlainText() == f"Missing presets: {missing_name}" and missing_notice.isVisible()
         expect_count(5)
+        assert dialog.width() <= 900 and web.width() >= 525, (dialog.width(), web.width())
 
         self.toggle_forecast_preset(presets, self.forecast_preset_entries(presets)[elsewhere])
         expect_count(8)
@@ -3840,6 +3845,10 @@ class DesktopCheck:
         dialog.refresh()
         expect_count(8)
         assert added not in checked()
+        search.setText("Added after loading")
+        self.forecast_control(dialog, QPushButton, "Select all").click()
+        assert added in checked() and summary.text() != "All presets selected"
+        expect_count(9)
         all_presets.click()
         expect_count(11)
         assert added in checked()

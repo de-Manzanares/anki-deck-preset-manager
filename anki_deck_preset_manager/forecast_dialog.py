@@ -14,9 +14,9 @@ from typing import TYPE_CHECKING
 
 from aqt.operations import QueryOp
 from aqt.qt import (
-    QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
-    QKeyEvent, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QRadioButton,
-    QSignalBlocker, QSpinBox, QSplitter, QTimer, Qt, QVBoxLayout, QWidget,
+    QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout,
+    QKeyEvent, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QRadioButton,
+    QSignalBlocker, QSpinBox, QSplitter, QTextOption, QTimer, Qt, QVBoxLayout, QWidget,
     pyqtSignal,
 )
 
@@ -69,12 +69,17 @@ class _PresetPicker(QWidget):
         groups_row.addWidget(self._groups, 1)
         self._group_error = QLabel()
         self._group_error.setAccessibleName("Saved groups status")
-        self._missing = QLabel()
+        self._group_error.setTextFormat(Qt.TextFormat.PlainText)
+        self._group_error.setWordWrap(True)
+        self._group_error.hide()
+        self._missing = QPlainTextEdit()
         self._missing.setAccessibleName("Missing presets")
-        for label in (self._group_error, self._missing):
-            label.setTextFormat(Qt.TextFormat.PlainText)
-            label.setWordWrap(True)
-            label.hide()
+        self._missing.setReadOnly(True)
+        self._missing.setFrameShape(QFrame.Shape.NoFrame)
+        self._missing.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        margin = ceil(self._missing.document().documentMargin())
+        self._missing.setFixedHeight(3 * self._missing.fontMetrics().lineSpacing() + 2 * margin)
+        self._missing.hide()
         try:
             self._saved_groups = read_groups(group_path)
         except (OSError, ValueError) as error:
@@ -170,7 +175,7 @@ class _PresetPicker(QWidget):
         self._update_summary()
         group = self._groups.itemText(self._active_group)
         message = missing_presets_message(self._saved_groups.get(group, {}), available)
-        self._missing.setText(message)
+        self._missing.setPlainText(message)
         self._missing.setVisible(bool(message))
 
     def _request_group(self, index: int) -> None:
@@ -328,6 +333,7 @@ class ForecastDialog(QDialog):
         self._status.setWordWrap(True)
 
         self._chart = ForecastChart(self)
+        self._chart.setMinimumWidth(360)
         self._chart.close_requested.connect(self.reject)
         self._chart.ready.connect(self._chart_ready)
         self._chart.failed.connect(self._show_chart_error)
