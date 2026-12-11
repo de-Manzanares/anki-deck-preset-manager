@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import CancelledError
 from datetime import datetime
+from enum import IntEnum
 from math import ceil
 from pathlib import Path
 from threading import Event
@@ -32,9 +33,14 @@ if TYPE_CHECKING:
     from aqt.main import AnkiQt
 
 
-_SELECT_PRESET = "Select at least one preset to see predicted daily load."
 _PRESET_ID = Qt.ItemDataRole.UserRole
 _PRESET_NAME = Qt.ItemDataRole.UserRole + 1
+
+
+class _NewCardPolicy(IntEnum):
+    SAVED = 0
+    NONE = 1
+    CUSTOM = 2
 
 
 class _PresetSearch(QLineEdit):
@@ -121,7 +127,7 @@ class _PresetPicker(QWidget):
         self._summary.setWordWrap(True)
         self._all = QPushButton("All presets")
         self._all.setAccessibleName(self._all.text())
-        self._all.setToolTip("Forecast the entire collection, including decks with missing presets.")
+        self._all.setToolTip("Highlight the entire collection, including decks with missing presets.")
         self._all.setAutoDefault(False)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -296,21 +302,19 @@ class ForecastDialog(QDialog):
 
         self._presets = _PresetPicker(Path(mw.pm.profileFolder()) / GROUPS_FILENAME)
         self._presets.setEnabled(False)
+        self._policy = QComboBox()
+        self._policy.setAccessibleName("New-card policy")
+        self._policy.addItems([
+            "Saved rates across the collection", "No introductions anywhere", "Custom rate for a deck",
+        ])
         self._source = QComboBox()
-        self._source.setAccessibleName("Introduce new cards from")
+        self._source.setAccessibleName("Top-level deck")
         self._source.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self._source.setMinimumContentsLength(12)
-        self._source.addItem("None")
-        self._all_top_level = QCheckBox("Include other decks at saved rates")
-        self._all_top_level.setChecked(True)
-        self._all_top_level.setAccessibleName(self._all_top_level.text())
-        self._all_top_level.setToolTip(
-            "Use saved new-card limits in the other top-level decks and their subdecks. "
-            "With None selected, use saved limits in every top-level deck."
-        )
-        source_options = QHBoxLayout()
-        source_options.addWidget(self._source, 1)
-        source_options.addWidget(self._all_top_level)
+        self._outside_saved = QCheckBox("Use saved rates outside this deck tree")
+        self._outside_saved.setChecked(True)
+        self._outside_saved.setAccessibleName(self._outside_saved.text())
+        self._outside_saved.setToolTip("Use saved new-card limits in the other top-level decks and their subdecks.")
         self._rate = _RateSpinBox()
         self._rate.setAccessibleName("Introductions per day")
         self._rate.setToolTip(
@@ -338,10 +342,16 @@ class ForecastDialog(QDialog):
         self._chart.ready.connect(self._chart_ready)
         self._chart.failed.connect(self._show_chart_error)
 
-        controls = QFormLayout()
-        controls.addRow("Forecast length", length_options)
-        controls.addRow("Introduce new cards from", source_options)
-        controls.addRow("Introductions per day", self._rate)
+        self._controls = QFormLayout()
+        self._controls.addRow("Forecast length", length_options)
+        self._controls.addRow("New-card policy", self._policy)
+        self._controls.addRow("Top-level deck", self._source)
+        self._custom_rate = QHBoxLayout()
+        self._custom_rate.addWidget(self._rate)
+        self._custom_rate.addWidget(self._outside_saved)
+        self._custom_rate.addStretch()
+        self._controls.addRow("Introductions per day", self._custom_rate)
+        self._apply_policy_visibility()
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
         footer = QHBoxLayout()
@@ -354,14 +364,15 @@ class ForecastDialog(QDialog):
         panes.setStretchFactor(1, 1)
         panes.setSizes([260, 620])
         layout = QVBoxLayout(self)
-        layout.addLayout(controls)
+        layout.addLayout(self._controls)
         layout.addWidget(panes, 1)
         layout.addLayout(footer)
         self.finished.connect(self._finish)
         self._presets.changed.connect(self._queue_projection)
         self._presets.group_requested.connect(self.refresh)
         self._source.currentIndexChanged.connect(self._queue_projection)
-        self._all_top_level.toggled.connect(self._queue_projection)
+        self._outside_saved.toggled.connect(self._queue_projection)
+        self._policy.currentIndexChanged.connect(self._policy_changed)
         self._rate.lineEdit().textEdited.connect(self._rate_text_edited)
         self._rate.editingFinished.connect(self._rate_editing_finished)
         self._rate.commit_requested.connect(self._apply_typed_rate)
@@ -382,10 +393,21 @@ class ForecastDialog(QDialog):
             self._projecting.set()
 
     def show_saved_rates(self) -> None:
-        with QSignalBlocker(self._source), QSignalBlocker(self._all_top_level):
-            self._source.setCurrentIndex(0)
-            self._all_top_level.setChecked(True)
+        with QSignalBlocker(self._policy), QSignalBlocker(self._source), QSignalBlocker(self._outside_saved):
+            self._policy.setCurrentIndex(_NewCardPolicy.SAVED)
+            self._source.setCurrentIndex(-1)
+            self._outside_saved.setChecked(True)
+        self._apply_policy_visibility()
         self.refresh()
+
+    def _apply_policy_visibility(self) -> None:
+        custom = self._policy.currentIndex() == _NewCardPolicy.CUSTOM
+        self._controls.setRowVisible(self._source, custom)
+        self._controls.setRowVisible(self._custom_rate, custom)
+
+    def _policy_changed(self) -> None:
+        self._apply_policy_visibility()
+        self._queue_projection()
 
     def refresh(self) -> None:
         if not self._active():
@@ -393,7 +415,9 @@ class ForecastDialog(QDialog):
         self._capture_version += 1
         self._inputs = None
         self._source.setEnabled(False)
-        self._all_top_level.setEnabled(False)
+        self._policy.setEnabled(False)
+        self._outside_saved.setEnabled(False)
+        self._rate.setEnabled(False)
         self._queue_projection()
 
     def _queue_projection(self, *, keep_previous: bool = False) -> None:
@@ -409,18 +433,12 @@ class ForecastDialog(QDialog):
         self._request += 1
         if self._projecting is not None:
             self._projecting.set()
-        self._chart.defer(keep_previous=keep_previous and not self._empty_selection())
+        self._chart.defer(keep_previous=keep_previous)
         self._set_waiting_status()
-
-    def _empty_selection(self) -> bool:
-        selected = self._presets.preset_ids
-        return self._presets.isEnabled() and selected is not None and not selected
 
     def _set_waiting_status(self, message: str = f"Loading {TITLE}…") -> None:
         if self._inputs is not None and not self._inputs.snapshot.fsrs_enabled:
             message = FSRS_REQUIRED
-        elif self._empty_selection():
-            message = _SELECT_PRESET
         self._status.setText(message)
 
     def _rate_changed(self, _rate: int) -> None:
@@ -477,7 +495,7 @@ class ForecastDialog(QDialog):
             return
         if self._inputs is None:
             self._capture()
-        elif self._inputs.snapshot.fsrs_enabled and not self._empty_selection():
+        elif self._inputs.snapshot.fsrs_enabled:
             self._project(self._inputs)
 
     def _capture(self) -> None:
@@ -505,14 +523,13 @@ class ForecastDialog(QDialog):
             enabled = inputs.snapshot.fsrs_enabled
             self._presets.populate(inputs.inventory)
             self._presets.setEnabled(enabled)
-            self._all_top_level.setEnabled(enabled)
+            self._policy.setEnabled(enabled)
+            self._outside_saved.setEnabled(enabled)
             self._rate.setEnabled(enabled)
             for button in self._length.buttons():
                 button.setEnabled(enabled)
             if enabled:
                 self._populate_sources(inputs)
-                if self._empty_selection():
-                    self._status.setText(_SELECT_PRESET)
             else:
                 self._status.setText(FSRS_REQUIRED)
             self._rollover.start(max(100, ceil((inputs.inventory.day_cutoff - time()) * 1000)))
@@ -526,17 +543,26 @@ class ForecastDialog(QDialog):
         selected = self._source.currentData()
         with QSignalBlocker(self._source):
             self._source.clear()
-            self._source.addItem("None")
             for deck in top_level_decks(inputs.inventory):
                 self._source.addItem(deck.path, deck.id)
-            self._source.setCurrentIndex(max(0, self._source.findData(selected)))
-        self._source.setEnabled(True)
+            index = self._source.findData(selected) if selected is not None else -1
+            self._source.setCurrentIndex(max(0, index))
+        has_sources = self._source.count() > 0
+        self._policy.model().item(_NewCardPolicy.CUSTOM).setEnabled(has_sources)
+        source_removed = selected is not None and index == -1
+        if self._policy.currentIndex() == _NewCardPolicy.CUSTOM and (not has_sources or source_removed):
+            with QSignalBlocker(self._policy):
+                self._policy.setCurrentIndex(_NewCardPolicy.SAVED)
+            self._apply_policy_visibility()
+        self._source.setEnabled(has_sources)
 
     def _project(self, inputs: ForecastInputs) -> None:
         request = self._request
-        source = self._source.currentData()
-        all_top_level = self._all_top_level.isChecked()
-        rate = self._rate.value()
+        policy = self._policy.currentIndex()
+        custom = policy == _NewCardPolicy.CUSTOM
+        source = self._source.currentData() if custom else None
+        all_top_level = policy == _NewCardPolicy.SAVED or (custom and self._outside_saved.isChecked())
+        rate = self._rate.value() if custom else 0
         horizon = self._length.checkedId()
         preset_ids = self._presets.preset_ids
         cancelled = self._projecting = Event()

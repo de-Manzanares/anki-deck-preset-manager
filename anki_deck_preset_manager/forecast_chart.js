@@ -7,7 +7,7 @@
 (() => {
     if (location.pathname !== "/graphs") return;
 
-    let { days, zeroNew, firstDate, generation, graphs, trends: fits, bucketWidth, scaleAnchor } = histogramPayload;
+    let { days, highlighted, zeroNew, firstDate, generation, graphs, trends: fits, bucketWidth, scaleAnchor } = histogramPayload;
     const { preferences, nativeTitle, title, renderTimeoutMs } = histogramPayload;
     installHistogramRequests(() => graphs, preferences);
 
@@ -20,6 +20,7 @@
     const svgNamespace = "http://www.w3.org/2000/svg";
     const introductionColor = "#398dce";
     const followUpColor = "#d98c39";
+    const mutedOpacity = 0.38;
 
     function makeGradient(defs, id) {
         const gradient = document.createElementNS(svgNamespace, "linearGradient");
@@ -28,23 +29,32 @@
         gradient.setAttribute("x2", "0");
         gradient.setAttribute("y1", "1");
         gradient.setAttribute("y2", "0");
-        for (let index = 0; index < 6; index += 1) {
-            gradient.append(document.createElementNS(svgNamespace, "stop"));
-        }
         defs.append(gradient);
         return gradient;
     }
 
-    function setStops(gradient, baseline, introductions, followUps, nativeColor) {
-        const total = baseline + introductions + followUps;
-        const first = baseline / total;
-        const second = (baseline + introductions) / total;
-        const offsets = [0, first, first, second, second, 1];
-        const colors = [nativeColor, nativeColor, introductionColor, introductionColor, followUpColor, followUpColor];
-        for (let i = 0; i < offsets.length; i += 1) {
-            gradient.children[i].setAttribute("offset", offsets[i]);
-            gradient.children[i].setAttribute("stop-color", colors[i]);
+    function setStops(gradient, bucket, nativeColor) {
+        let offset = 0;
+        const colors = [nativeColor, introductionColor, followUpColor];
+        const stops = [];
+        function segment(count, color, opacity) {
+            if (!count) return;
+            const end = offset + count;
+            for (const edge of [offset, end]) {
+                const stop = document.createElementNS(svgNamespace, "stop");
+                stop.setAttribute("offset", edge / bucket.total);
+                stop.setAttribute("stop-color", color);
+                stop.setAttribute("stop-opacity", opacity);
+                stops.push(stop);
+            }
+            offset = end;
         }
+        for (const [index, count] of bucket.counts.entries()) {
+            const selected = bucket.selected[index];
+            segment(selected, colors[index], 1);
+            segment(count - selected, colors[index], mutedOpacity);
+        }
+        gradient.replaceChildren(...stops);
     }
 
     function onlyShowFutureDue(card, container) {
@@ -104,6 +114,14 @@
                 flex: 0 0 auto;
                 margin-block: 4px;
             }
+            .forecast-swatch {
+                display: inline-flex;
+                width: 1em;
+                height: 0.75em;
+                margin-inline-end: 0.35em;
+            }
+            .forecast-swatch span { flex: 1; background: currentColor; }
+            .forecast-swatch span:last-child { opacity: ${mutedOpacity}; }
             .forecast-trends { pointer-events: none; }
             .forecast-trends line { stroke: CanvasText; stroke-width: 2.5; }
             [data-forecast-trend="baseline"] { stroke-dasharray: 5 4; }
@@ -134,11 +152,15 @@
             const entry = document.createElement("span");
             const swatch = document.createElement("span");
             swatch.style.color = color;
-            swatch.textContent = "■ ";
+            swatch.className = "forecast-swatch";
+            swatch.append(document.createElement("span"), document.createElement("span"));
             swatch.setAttribute("aria-hidden", "true");
             entry.append(swatch, label);
             legend.append(entry);
         }
+        const shadingKey = document.createElement("span");
+        shadingKey.textContent = "Stronger: selected · Muted: other decks";
+        legend.append(shadingKey);
         function trendKey(name) {
             const entry = document.createElement("span");
             entry.className = `forecast-trend-${name}`;
@@ -188,14 +210,16 @@
             let runningTotal = 0;
             for (let start = 0; start < days.length; start += bucketWidth) {
                 const counts = [0, 0, 0];
-                for (const day of days.slice(start, start + bucketWidth)) {
-                    day.forEach((count, index) => counts[index] += count);
+                const selected = [0, 0, 0];
+                for (let day = start; day < start + bucketWidth; day += 1) {
+                    days[day].forEach((count, index) => counts[index] += count);
+                    (highlighted?.[day] ?? days[day]).forEach((count, index) => selected[index] += count);
                 }
                 const total = counts.reduce((sum, count) => sum + count, 0);
                 runningTotal += total;
                 const withoutNew = zeroNew.slice(start, start + bucketWidth)
                     .reduce((sum, count) => sum + count, 0);
-                result.push({ counts, total, runningTotal, withoutNew });
+                result.push({ counts, selected, total, runningTotal, withoutNew });
             }
             return result;
         }
@@ -207,7 +231,7 @@
                 const sign = intercept < 0 ? "-" : "+";
                 return `${coefficientFormat.format(slope)}x ${sign} ${coefficientFormat.format(Math.abs(intercept))}`;
             }
-            const baselineLabel = coincide ? "No-new and total trend · N(x) = T(x)" : "No-new trend · N(x)";
+            const baselineLabel = coincide ? "No introductions anywhere and scenario total · N(x) = T(x)" : "No introductions anywhere · N(x)";
             baselineTrend.lastChild.textContent = `${baselineLabel} = ${equation(baseline)}`;
             totalTrend.lastChild.textContent = `Scenario total trend · T(x) = ${equation(total)}`;
             baselineTrend.classList.toggle("forecast-trend-combined", coincide);
@@ -288,11 +312,10 @@
                 bucket.bar = bar;
                 mapped += 1;
                 if (start === 0) legend.style.setProperty("--forecast-native-fill", nativeColor);
-                const [existing, introductions, followUps] = bucket.counts;
-                if (!introductions && !followUps) continue;
+                if (!bucket.total || bucket.selected[0] === bucket.total) continue;
                 const id = `forecast-tip-${start}`;
                 const gradient = document.getElementById(id) ?? makeGradient(defs, id);
-                setStops(gradient, existing, introductions, followUps, nativeColor);
+                setStops(gradient, bucket, nativeColor);
                 bar.style.fill = `url(#${id})`;
                 bar.dataset.forecastGradient = id;
             }
@@ -360,10 +383,15 @@
             const label = bucketWidth === 1 ? dateFormat.format(from)
                 : dateFormat.formatRange(from, dateAt(start + bucketWidth - 1));
             const average = count => numberFormat.format(count / bucketWidth);
-            const [existing, introductions, followUps] = bucket.counts.map(average);
             const unit = bucketWidth === 1 ? "" : " per study day";
+            function breakdown(counts) {
+                const [existing, introductions, followUps] = counts.map(average);
+                const total = counts.reduce((sum, count) => sum + count, 0);
+                return `${existing} previously studied · ${introductions} introductions · ${followUps} follow-ups · ${average(total)} total${unit}`;
+            }
             detail.textContent = `${index === 0 ? "Today · " : ""}${label}\n`
-                + `${existing} previously studied · ${introductions} introductions · ${followUps} follow-ups · ${average(bucket.total)} total${unit}\n`
+                + `Collection: ${breakdown(bucket.counts)}\n`
+                + `Selected: ${breakdown(bucket.selected)}\n`
                 + `Without new cards: ${average(bucket.withoutNew)}${unit} · Running total: ${bucket.runningTotal}`;
             detail.hidden = false;
             pointedDay = index;
@@ -444,7 +472,7 @@
         };
         window.updateForecast = payload => {
             previousAnchor = hoverColumns.lastElementChild?.__data__?.[0];
-            ({ days, zeroNew, firstDate, generation, graphs, trends: fits, bucketWidth, scaleAnchor } = payload);
+            ({ days, highlighted, zeroNew, firstDate, generation, graphs, trends: fits, bucketWidth, scaleAnchor } = payload);
             buckets = makeBuckets();
             updateLegend();
             ready = false;

@@ -720,10 +720,11 @@ class DesktopCheck:
         assert col.decks.get_legacy(did)["newLimit"] == 2
 
         chart = self.open_forecast()
-        saved = self.forecast_control(chart, QCheckBox, "Include other decks at saved rates")
-        sources = self.forecast_control(chart, QComboBox, "Introduce new cards from")
+        policy = self.forecast_control(chart, QComboBox, "New-card policy")
+        saved = self.forecast_control(chart, QCheckBox, "Use saved rates outside this deck tree")
+        sources = self.forecast_control(chart, QComboBox, "Top-level deck")
         wait_until(sources.isEnabled, "the saved-rate source choices")
-        assert saved.isChecked() and sources.currentText() == "None"
+        assert policy.currentText() == "Saved rates across the collection" and not sources.isVisible()
         status = self.forecast_control(chart, QLabel, "Predicted Daily Load status")
         web = chart.findChild(StatsWebView)
 
@@ -733,6 +734,7 @@ class DesktopCheck:
 
         wait_for_introductions(2)
         self.forecast_ranges(chart)["3 months"].click()
+        policy.setCurrentText("Custom rate for a deck")
         sources.setCurrentText("Languages")
         saved.setChecked(False)
         rate = self.forecast_control(chart, QSpinBox, "Introductions per day")
@@ -768,7 +770,7 @@ class DesktopCheck:
         apply(wait_until(editor, "the inline Nested editor"), "")
         wait_until(
             lambda: col.decks.get_legacy(did)["newLimit"] is None and not editor()
-            and saved.isChecked() and sources.currentText() == "None" and sources.isEnabled(),
+            and policy.currentText() == "Saved rates across the collection" and policy.isEnabled(),
             "the cleared override and refreshed saved rates",
         )
         assert self.forecast_ranges(chart)["3 months"].isChecked()
@@ -810,15 +812,17 @@ class DesktopCheck:
             if "Zero Rate Deck" in text_rows(timeline_table):
                 return timeline_table.item(text_rows(timeline_table).index("Zero Rate Deck"), 2).text()
 
-        saved = self.forecast_control(chart, QCheckBox, "Include other decks at saved rates")
-        sources = self.forecast_control(chart, QComboBox, "Introduce new cards from")
+        policy = self.forecast_control(chart, QComboBox, "New-card policy")
+        saved = self.forecast_control(chart, QCheckBox, "Use saved rates outside this deck tree")
+        sources = self.forecast_control(chart, QComboBox, "Top-level deck")
         status = self.forecast_control(chart, QLabel, "Predicted Daily Load status")
         rate = self.forecast_control(chart, QSpinBox, "Introductions per day")
         web = chart.findChild(StatsWebView)
         wait_until(sources.isEnabled, "the zero-rate forecast fixture")
         wait_until(lambda: not status.text() and self.forecast_presented(web), "the saved-rate chart")
-        assert saved.isChecked() and sources.currentText() == "None"
+        assert policy.currentText() == "Saved rates across the collection" and not sources.isVisible()
         assert self.first_day_introductions(web) == 1
+        policy.setCurrentText("Custom rate for a deck")
         saved.setChecked(False)
         self.forecast_ranges(chart)["3 months"].click()
         sources.setCurrentText("Zero Rate Deck")
@@ -860,7 +864,7 @@ class DesktopCheck:
         QTest.keyClick(shown, Qt.Key.Key_Escape)
         wait_until(lambda: not preview() and action.isEnabled(), "canceling the zero-rate preview")
         assert col.undo_status() == before
-        assert not resume_action.isEnabled() and not saved.isChecked()
+        assert not resume_action.isEnabled() and policy.currentText() == "Custom rate for a deck" and not saved.isChecked()
         assert sources.currentText() == "Zero Rate Deck" and rate.value() == 2
         assert col.decks.get_legacy(did)["newLimit"] == 2
 
@@ -872,7 +876,7 @@ class DesktopCheck:
         confirm(shown)
         fresh = wait_until(lambda: (window := preview()) and window is not shown and window,
                            "the updated preview after refusing a stale confirmation")
-        assert not saved.isChecked()
+        assert policy.currentText() == "Custom rate for a deck" and not saved.isChecked()
         assert preset_rate(fresh, unused["name"]) == "33"
         assert col.undo_status() == before
         assert col.decks.get_legacy(did)["newLimit"] == 2
@@ -881,10 +885,11 @@ class DesktopCheck:
         wait_until(lambda: self.new_limit("Zero Rate Deck") == "0 · Preset", "the refreshed inventory")
         assert title in self.mw.form.actionUndo.text()
         wait_until(lambda: not status.text() and self.forecast_presented(web), "the zero-rate chart")
-        assert saved.isChecked() and sources.currentText() == "None"
+        assert policy.currentText() == "Saved rates across the collection" and not sources.isVisible()
         assert self.forecast_ranges(chart)["3 months"].isChecked()
         assert self.first_day_introductions(web) == 0
         assert self.eval_web(web, "Boolean(document.querySelector('[data-forecast-trend]'))")
+        policy.setCurrentText("Custom rate for a deck")
         saved.setChecked(False)
         sources.setCurrentText("Zero Rate Deck")
         rate.setValue(3)
@@ -914,11 +919,11 @@ class DesktopCheck:
         assert not removal.isEnabled() and not resume_action.isEnabled()
         assert resume_value(shown, "Zero Rate Deck", "This deck") == ("—", "2", "")
         assert resume_value(shown, "Zero Rate Deck", "Today only") == ("—", "1", "")
-        assert not saved.isChecked()
+        assert policy.currentText() == "Custom rate for a deck" and not saved.isChecked()
         assert sources.currentText() == "Zero Rate Deck" and rate.value() == 3
         QTest.keyClick(shown, Qt.Key.Key_Escape)
         wait_until(lambda: resume_action.isEnabled() and removal.isEnabled(), "canceling the Resume preview")
-        assert not saved.isChecked()
+        assert policy.currentText() == "Custom rate for a deck" and not saved.isChecked()
         assert sources.currentText() == "Zero Rate Deck" and rate.value() == 3
 
         resume_action.trigger()
@@ -932,7 +937,7 @@ class DesktopCheck:
         assert resume_value(fresh, "Zero Rate Deck", "This deck") == ("11", "2", "")
         assert any("confirm again" in label.text() for label in fresh.findChildren(QLabel))
         assert col.undo_status() == before
-        assert not saved.isChecked()
+        assert policy.currentText() == "Custom rate for a deck" and not saved.isChecked()
         assert sources.currentText() == "Zero Rate Deck" and rate.value() == 3
         confirm(fresh)
         wait_until(action.isEnabled, "Pause availability after Resume")
@@ -940,14 +945,14 @@ class DesktopCheck:
         assert col.decks.get_legacy(did)["newLimit"] == 2
         wait_until(lambda: timeline_rate() == "2", "the resumed timeline")
         wait_until(lambda: not status.text() and self.forecast_presented(web), "the resumed forecast")
-        assert saved.isChecked() and sources.currentText() == "None"
+        assert policy.currentText() == "Saved rates across the collection" and not sources.isVisible()
         assert self.forecast_ranges(chart)["3 months"].isChecked()
         assert self.first_day_introductions(web) == 1
         chart.close()
         reopened_chart = self.open_forecast()
         assert self.forecast_control(
-            reopened_chart, QCheckBox, "Include other decks at saved rates",
-        ).isChecked()
+            reopened_chart, QComboBox, "New-card policy",
+        ).currentText() == "Saved rates across the collection"
 
         undo(parent=self.mw)
         wait_until(resume_action.isEnabled, "Resume availability after undoing Resume")
@@ -1889,13 +1894,13 @@ class DesktopCheck:
     def forecast_presented(self, web):
         return self.eval_web(web, 'document.documentElement.hasAttribute("data-forecast-presented")')
 
-    def first_day_introductions(self, web):
+    def first_day_introductions(self, web, *, selected=False):
         self.eval_web(web, """(() => {
             const first = document.querySelector("[data-forecast-chart] g.hover-columns rect");
             first.dispatchEvent(new PointerEvent("pointerleave", {bubbles: true}));
             first.dispatchEvent(new PointerEvent("pointermove", {bubbles: true}));
         })()""")
-        return int(self.forecast_detail(web).splitlines()[1].split(" · ")[1].split()[0])
+        return int(self.forecast_detail(web).splitlines()[2 if selected else 1].split(" · ")[1].split()[0])
 
     def forecast_detail(self, web):
         return self.eval_web(web, """(() => {
@@ -2526,8 +2531,9 @@ class DesktopCheck:
             assert all(button.text().removesuffix("…") != "New Card Timeline"
                        for button in chart.findChildren(QPushButton))
             web = chart.findChild(StatsWebView)
-            sources = self.forecast_control(chart, QComboBox, "Introduce new cards from")
+            sources = self.forecast_control(chart, QComboBox, "Top-level deck")
             wait_until(sources.isEnabled, "chart and timeline open independently")
+            self.forecast_control(chart, QComboBox, "New-card policy").setCurrentText("Custom rate for a deck")
             sources.setCurrentText(alpha)
             self.forecast_control(chart, QSpinBox, "Introductions per day").setValue(8)
             self.forecast_ranges(chart)["3 months"].click()
@@ -2711,8 +2717,12 @@ class DesktopCheck:
         assert ranges["1 month"].isChecked() and not ranges["3 months"].isChecked()
         assert not any(widget.accessibleName() == "Forecast study day"
                        for widget in dialog.findChildren(QSpinBox))
-        sources = self.forecast_control(dialog, QComboBox, "Introduce new cards from")
-        all_top_level = self.forecast_control(dialog, QCheckBox, "Include other decks at saved rates")
+        policy = self.forecast_control(dialog, QComboBox, "New-card policy")
+        assert [policy.itemText(i) for i in range(policy.count())] == [
+            "Saved rates across the collection", "No introductions anywhere", "Custom rate for a deck",
+        ]
+        sources = self.forecast_control(dialog, QComboBox, "Top-level deck")
+        all_top_level = self.forecast_control(dialog, QCheckBox, "Use saved rates outside this deck tree")
         rate = self.forecast_control(dialog, QSpinBox, "Introductions per day")
         status = self.forecast_control(dialog, QLabel, "Predicted Daily Load status")
 
@@ -2727,7 +2737,7 @@ class DesktopCheck:
                 }}));
             }})()""")
             detail = self.forecast_detail(web)
-            assert detail and (expected is None or detail.splitlines()[1] == expected), (day, detail)
+            assert detail and (expected is None or detail.splitlines()[1] == f"Collection: {expected}"), (day, detail)
             return detail
 
         def graph():
@@ -2763,6 +2773,7 @@ class DesktopCheck:
                         === bar.__data__.x1).getAttribute('x'),
                     trends: [...svg.querySelectorAll('line[data-forecast-trend]')].map(line => [
                         Number(line.getAttribute('x1')), Number(line.getAttribute('x2')),
+                        Number(line.getAttribute('y1')), Number(line.getAttribute('y2')),
                     ]),
                     bars: [...svg.querySelectorAll('g.bars rect[data-forecast-day]')].map(bar => {
                         const binding = bar.__data__;
@@ -2779,6 +2790,7 @@ class DesktopCheck:
                             stops: gradient ? [...gradient.children].map(stop => [
                                 Number(stop.getAttribute('offset')),
                                 stop.getAttribute('stop-color'),
+                                Number(stop.getAttribute('stop-opacity')),
                             ]) : [],
                         };
                     }),
@@ -2815,14 +2827,16 @@ class DesktopCheck:
             left, right = data["bars"][0]["x"], float(data["anchor"])
             half_bucket = (right - left) * bucket_width / (2 * length)
             assert all(abs(x1 - left - half_bucket) < .01 and abs(x2 - right + half_bucket) < .01
-                       for x1, x2 in data["trends"]), data["trends"]
+                       for x1, x2, _, _ in data["trends"]), data["trends"]
             return data
 
         presets, all_presets, summary = self.forecast_preset_controls(dialog)
         initial = native_days(31)
         hover(1, "3 previously studied · 4 introductions · 0 follow-ups · 7 total")
-        assert (sources.currentText(), rate.value()) == ("None", 0)
-        assert all_top_level.isEnabled() and all_top_level.isChecked()
+        saved_policy, no_introductions, custom_policy = [policy.itemText(i) for i in range(policy.count())]
+        assert policy.currentText() == saved_policy and rate.value() == 0
+        assert all(not control.isVisible() for control in (sources, rate, all_top_level))
+        assert all_top_level.isChecked()
         choices = [sources.itemText(i) for i in range(sources.count())]
         assert french in choices and unrelated in choices and empty in choices
         assert "Filtered forecast source" not in choices
@@ -2849,59 +2863,91 @@ class DesktopCheck:
         scenario = simulate_forecast(inputs.snapshot, 180, {}, saved_rates=True)
         zero_new = simulate_forecast(inputs.snapshot, 180, {})
 
-        def card_counts(result, day, category):
-            return sum(getattr(result.by_deck[did][day], category).cards for did in own_decks)
-
         categories = ("existing", "introductions", "follow_ups")
-        daily = [tuple(card_counts(scenario, day, category) for category in categories)
-                 for day in range(180)]
-        baseline_daily = [card_counts(zero_new, day, "existing") for day in range(180)]
-        filtered = native_days(31, lambda bars: bars[0]["total"] == sum(daily[0]))
-        assert [bar["total"] for bar in filtered["bars"]] == list(map(sum, daily[:31]))
+
+        def daily_counts(result, day, deck_ids):
+            return tuple(sum(getattr(result.by_deck[did][day], category).cards for did in deck_ids)
+                         for category in categories)
+
+        highlighted = [daily_counts(scenario, day, own_decks) for day in range(180)]
+        collection = [daily_counts(scenario, day, scenario.by_deck) for day in range(180)]
+        baseline_daily = [daily_counts(zero_new, day, zero_new.by_deck)[0] for day in range(180)]
+        subset = native_days(31)
+        assert [bar["total"] for bar in subset["bars"]] == list(map(sum, collection[:31]))
+        assert subset["ticks"] == initial["ticks"] and subset["trends"] == initial["trends"]
+        assert [bar["height"] for bar in subset["bars"]] == [bar["height"] for bar in initial["bars"]]
+        assert "Stronger: selected · Muted: other decks" in subset["legend"]
+        first_stops = subset["bars"][0]["stops"]
+        assert [(offset, opacity) for offset, _, opacity in first_stops] == [
+            (0, 1), (2 / 7, 1), (2 / 7, .38), (3 / 7, .38),
+            (3 / 7, 1), (6 / 7, 1), (6 / 7, .38), (1, .38),
+        ]
+        assert first_stops[0][1] == first_stops[2][1] == subset["bars"][0]["native"]
+        assert first_stops[4][1] == first_stops[6][1] != first_stops[0][1]
+
         labels = ("previously studied", "introductions", "follow-ups", "total")
 
-        def check_filtered_hover(counts, zero, running, unit=""):
-            values = (*counts, sum(counts))
-            detail = hover(1, " · ".join(f"{value:g} {label}"
-                                        for value, label in zip(values, labels)) + unit)
-            assert detail.splitlines()[-1] == f"Without new cards: {zero:g}{unit} · Running total: {running}"
+        def breakdown(counts):
+            return " · ".join(f"{value:g} {label}" for value, label in zip((*counts, sum(counts)), labels))
 
-        check_filtered_hover(daily[0], baseline_daily[0], sum(daily[0]))
+        def check_highlighted_hover(all_counts, selected_counts, zero, running, unit=""):
+            detail = hover(1, breakdown(all_counts) + unit)
+            assert detail.splitlines()[2] == f"Selected: {breakdown(selected_counts)}{unit}"
+            assert detail.splitlines()[-1] == f"Without new cards: {zero:g}{unit} · Running total: {running}"
+            return detail
+
+        check_highlighted_hover(collection[0], highlighted[0], baseline_daily[0], sum(collection[0]))
         ranges["6 months"].click()
-        filtered = native_days(180, bucket_width=2)
-        assert [bar["total"] for bar in filtered["bars"]] == [
-            sum(daily[day]) + sum(daily[day + 1]) for day in range(0, 180, 2)
+        subset = native_days(180, bucket_width=2)
+        assert [bar["total"] for bar in subset["bars"]] == [
+            sum(collection[day]) + sum(collection[day + 1]) for day in range(0, 180, 2)
         ]
-        first_group = tuple((first + next_day) / 2 for first, next_day in zip(*daily[:2]))
-        check_filtered_hover(first_group, sum(baseline_daily[:2]) / 2,
-                             sum(map(sum, daily[:2])), " per study day")
-        for label, series in (("No-new trend · N(x)", baseline_daily),
-                              ("Scenario total trend · T(x)", list(map(sum, daily)))):
+        first_group = tuple((first + next_day) / 2 for first, next_day in zip(*collection[:2]))
+        selected_group = tuple((first + next_day) / 2 for first, next_day in zip(*highlighted[:2]))
+        grouped_detail = check_highlighted_hover(first_group, selected_group, sum(baseline_daily[:2]) / 2,
+                                                 sum(map(sum, collection[:2])), " per study day")
+        assert self.eval_web(web, """(() => {
+            const svg = document.querySelector("[data-forecast-chart] svg");
+            svg.dispatchEvent(new PointerEvent("pointerleave"));
+            svg.focus();
+            svg.dispatchEvent(new KeyboardEvent("keydown", {key: "Home", bubbles: true}));
+            return document.activeElement === svg;
+        })()""")
+        assert self.forecast_detail(web) == grouped_detail
+        for label, series in (("No introductions anywhere · N(x)", baseline_daily),
+                              ("Scenario total trend · T(x)", list(map(sum, collection)))):
             averages = [(series[d] + series[d + 1]) / 2 for d in range(0, 180, 2)]
             slope, intercept = linear_regression(range(1, 180, 2), averages)
             sign = "-" if intercept < 0 else "+"
-            assert f"{label} = {slope:.3g}x {sign} {abs(intercept):.3g}" in filtered["legend"]
+            assert f"{label} = {slope:.3g}x {sign} {abs(intercept):.3g}" in subset["legend"]
 
+        for preset_id in selected_ids:
+            self.toggle_forecast_preset(presets, entries[preset_id])
+        muted = native_days(180, bucket_width=2)
+        assert muted["ticks"] == subset["ticks"] and muted["trends"] == subset["trends"]
+        assert [bar["height"] for bar in muted["bars"]] == [bar["height"] for bar in subset["bars"]]
+        assert muted["bars"][0]["stops"] and all(stop[2] == .38 for stop in muted["bars"][0]["stops"])
+        check_highlighted_hover(first_group, (0, 0, 0), sum(baseline_daily[:2]) / 2,
+                               sum(map(sum, collection[:2])), " per study day")
+        policy.setCurrentText(custom_policy)
+        assert all(control.isVisible() for control in (sources, rate, all_top_level))
+        assert [sources.itemText(i) for i in range(sources.count())] == choices
         sources.setCurrentText(empty)
         rate.setValue(2)
         all_top_level.click()
-        for preset_id in selected_ids:
-            self.toggle_forecast_preset(presets, entries[preset_id])
-        wait_until(lambda: status.text() == "Select at least one preset to see predicted daily load."
-                   and not self.forecast_presented(web), "the empty preset filter")
-        assert not self.forecast_detail(web)
         all_presets.setFocus()
         QTest.keyClick(all_presets, Qt.Key.Key_Space)
         native_days(180, bucket_width=2, expected=lambda bars: bars[0]["total"] == 6)
         assert ranges["6 months"].isChecked() and sources.currentText() == empty
         assert not all_top_level.isChecked() and rate.value() == 2
         assert summary.text() == "All presets selected"
-        sources.setCurrentText("None")
+        policy.setCurrentText(saved_policy)
         rate.setValue(0)
-        all_top_level.click()
+        all_top_level.setChecked(True)
         ranges["1 month"].click()
         native_days(31, lambda bars: bars[0]["total"] == 7)
 
+        policy.setCurrentText(custom_policy)
         sources.setCurrentText(empty)
         native_days(31, lambda bars: bars[0]["total"] == 6)
         hover(1, "3 previously studied · 3 introductions · 0 follow-ups · 6 total")
@@ -2921,12 +2967,14 @@ class DesktopCheck:
         assert (sources.currentText(), rate.value()) == (empty, 2)
         assert ranges["1 month"].isChecked()
 
-        sources.setCurrentText("None")
+        policy.setCurrentText(no_introductions)
+        assert all(not control.isVisible() for control in (sources, rate, all_top_level))
         baseline = native_days(31, lambda bars: bars[0]["total"] == 3)
         assert baseline["bars"][30]["total"] == 3 and not any(bar["stops"] for bar in baseline["bars"])
         today = hover(1, "3 previously studied · 0 introductions · 0 follow-ups · 3 total")
         assert today.startswith("Today · ") and "\n" in today
 
+        policy.setCurrentText(custom_policy)
         sources.setCurrentText(french)
         projected = native_days(31, lambda bars: bars[0]["total"] == 5)
         hover(1, "3 previously studied · 2 introductions · 0 follow-ups · 5 total")
@@ -2936,6 +2984,7 @@ class DesktopCheck:
         assert last["total"] == 6 and abs(peak["height"] / last["height"] - 5 / 6) < 0.015
         assert len(peak["stops"]) == 6 and peak["native"] == peak["stops"][0][1]
         assert [stop[0] for stop in peak["stops"]] == [0, .4, .4, .6, .6, 1]
+        assert all(stop[2] == 1 for stop in peak["stops"])
         assert len({stop[1] for stop in peak["stops"]}) == 3
         mixed = hover(2, "2 previously studied · 1 introductions · 2 follow-ups · 5 total")
         assert mixed.splitlines()[-1] == "Without new cards: 2 · Running total: 10"
@@ -3113,17 +3162,14 @@ class DesktopCheck:
         all_top_level.click()
         col.decks.remove([decks[empty]])
         dialog.refresh()
-        wait_until(lambda: all_top_level.isEnabled() and sources.currentText() == "None",
-                   "a refreshed all-deck forecast after deleting its remembered source")
-        assert all_top_level.isChecked() and sources.isEnabled()
-        all_top_level.click()
-        assert sources.isEnabled() and sources.currentText() == "None"
-        rate.setValue(7)
+        wait_until(lambda: policy.isEnabled() and policy.currentText() == saved_policy,
+                   "saved policy after deleting the custom deck")
+        assert not sources.isVisible()
         dialog.close()
         reopened = self.open_forecast(with_browser=False)
         assert self.forecast_control(reopened, QSpinBox, "Introductions per day").value() == 0
-        assert self.forecast_control(reopened, QComboBox, "Introduce new cards from").currentText() == "None"
-        assert self.forecast_control(reopened, QCheckBox, "Include other decks at saved rates").isChecked()
+        assert self.forecast_control(reopened, QComboBox, "New-card policy").currentText() == saved_policy
+        assert not self.forecast_control(reopened, QComboBox, "Top-level deck").isVisible()
         assert self.forecast_ranges(reopened)["1 month"].isChecked()
         web = reopened.findChild(StatsWebView)
         native_days(31)
@@ -3141,10 +3187,10 @@ class DesktopCheck:
                        for window in self.mw.app.topLevelWidgets())
         self.mw.col.set_config("fsrs", True)
         other = self.open_forecast()
-        other_sources = self.forecast_control(other, QComboBox, "Introduce new cards from")
+        other_sources = self.forecast_control(other, QComboBox, "Top-level deck")
         wait_until(other_sources.isEnabled, "the other profile's forecast")
         assert [other_sources.itemText(i) for i in range(other_sources.count())] == [
-            "None", "Other Profile Deck",
+            "Other Profile Deck",
         ]
         other_presets, _, other_summary = self.forecast_preset_controls(other)
         other_entries = self.forecast_preset_entries(other_presets)
@@ -3234,8 +3280,8 @@ class DesktopCheck:
                     };
                 })(""" + str(bucket_width) + ")")
 
-            combined = "No-new and total trend · N(x) = T(x)"
-            no_new = "No-new trend · N(x)"
+            combined = "No introductions anywhere and scenario total · N(x) = T(x)"
+            no_new = "No introductions anywhere · N(x)"
             total = "Scenario total trend · T(x)"
 
             def coefficient_tolerance(value):
@@ -3310,6 +3356,7 @@ class DesktopCheck:
             assert state["hidden"] and len(state["fits"]) == 1
             check_fit(state, combined, state["fits"][0], [0] * 31)
             assert not any(re.match(r"[xy] is|[xy] *=", entry, re.IGNORECASE) for entry in state["legend"])
+            self.forecast_control(dialog, QComboBox, "New-card policy").setCurrentText("Custom rate for a deck")
             rate.setValue(1)
             state = trends()
             fits = {fit["name"]: fit for fit in state["fits"]}
@@ -3482,7 +3529,7 @@ class DesktopCheck:
                 deliver_command(chart, ack)
                 wait_until(present, "a current native render")
 
-                rate.setValue(2)  # No source, so the acknowledged chart already matches.
+                dialog.refresh()  # The new snapshot produces the same chart.
                 loading()
                 wait_until(present, "identical results")
                 assert not acks
@@ -3506,7 +3553,7 @@ class DesktopCheck:
                 self.toggle_forecast_preset(presets, entries[second])
                 self.toggle_forecast_preset(presets, entries[first])
                 self.toggle_forecast_preset(presets, entries[second])
-                assert status.text() == "Select at least one preset to see predicted daily load."
+                assert status.text().startswith("Loading")
                 wait_until(lambda: not self.forecast_presented(web), "cleared chart during the held projection")
                 release_project.set()
                 all_presets.click()
@@ -3514,12 +3561,13 @@ class DesktopCheck:
                 for item in entries.values():
                     self.toggle_forecast_preset(presets, item)
                 deliver_command(chart, stale_selection_ack)
-                assert status.text() == "Select at least one preset to see predicted daily load."
+                assert status.text().startswith("Loading")
                 assert not self.forecast_presented(web) and not self.forecast_detail(web)
                 all_presets.click()
                 wait_until(present, "the latest all-preset result after a superseded render")
                 assert selections[-1] is None
 
+                self.forecast_control(dialog, QComboBox, "New-card policy").setCurrentText("Custom rate for a deck")
                 rate.setValue(3)
                 chart, ack = wait_until(lambda: acks and acks.pop(0), "the initial rate fixture")
                 deliver_command(chart, ack)
@@ -3718,7 +3766,7 @@ class DesktopCheck:
 
         def expect_count(count):
             wait_until(lambda: not status.text() and self.forecast_presented(web), "the filtered forecast")
-            assert self.first_day_introductions(web) == count
+            assert self.first_day_introductions(web, selected=True) == count
 
         expect_count(7)
         search = self.forecast_control(dialog, QLineEdit, "Search presets")
@@ -3801,14 +3849,14 @@ class DesktopCheck:
         search = self.forecast_control(dialog, QLineEdit, "Search presets")
         missing_notice = self.forecast_control(dialog, QPlainTextEdit, "Missing presets")
         status = self.forecast_control(dialog, QLabel, "Predicted Daily Load status")
-        source = self.forecast_control(dialog, QComboBox, "Introduce new cards from")
+        source = self.forecast_control(dialog, QComboBox, "Top-level deck")
         rate = self.forecast_control(dialog, QSpinBox, "Introductions per day")
-        saved_rates = self.forecast_control(dialog, QCheckBox, "Include other decks at saved rates")
+        saved_rates = self.forecast_control(dialog, QCheckBox, "Use saved rates outside this deck tree")
         web = dialog.findChild(StatsWebView)
 
         def expect_count(count):
             wait_until(lambda: not status.text() and self.forecast_presented(web), "the saved-group forecast")
-            assert self.first_day_introductions(web) == count
+            assert self.first_day_introductions(web, selected=True) == count
 
         def checked():
             return {key for key, item in self.forecast_preset_entries(presets).items()
@@ -3816,7 +3864,8 @@ class DesktopCheck:
 
         expect_count(10)
         assert dialog.width() <= 900 and web.width() >= 525, (dialog.width(), web.width())
-        assert source.currentIndex() == 0 and saved_rates.isChecked()
+        policy = self.forecast_control(dialog, QComboBox, "New-card policy")
+        assert policy.currentText() == "Saved rates across the collection" and not source.isVisible()
         search.setText("Other")
         self.forecast_control(dialog, QPushButton, "Deselect all").click()
         col.decks.set_config_id_for_deck_dict(col.decks.get_legacy(old_deck), elsewhere)
@@ -3853,6 +3902,7 @@ class DesktopCheck:
         expect_count(11)
         assert added in checked()
 
+        policy.setCurrentText("Custom rate for a deck")
         source.setCurrentIndex(source.findData(current_deck))
         rate.setValue(2)
         saved_rates.setChecked(False)
@@ -3864,8 +3914,8 @@ class DesktopCheck:
 
         for name in ("Empty group", "Missing group"):
             desktop_aggregate._apply_saved_group(groups, name)
-            wait_until(lambda: status.text() == "Select at least one preset to see predicted daily load."
-                       and not self.forecast_presented(web), "the empty saved-group forecast")
+            expect_count(0)
+            assert self.first_day_introductions(web) == 2
             assert not checked() and missing_notice.isVisible() == (name == "Missing group")
 
         closed = []
@@ -3931,7 +3981,7 @@ class DesktopCheck:
             assert all(action.text() != "Edit New-Card Rates…" for action in tools.actions())
             wait_until(lambda: not status.text() and self.forecast_presented(web), "the first forecast")
             assert len(reads) == 1
-            saved_rates = self.forecast_control(dialog, QCheckBox, "Include other decks at saved rates")
+            saved_rates = self.forecast_control(dialog, QCheckBox, "Use saved rates outside this deck tree")
             assert saved_rates.isChecked()
 
             def first_day_introductions():
@@ -4021,8 +4071,9 @@ class DesktopCheck:
             entries_after_refresh()
             col.decks.remove_config(added)
             dialog.refresh()
-            wait_until(lambda: status.text() == "Select at least one preset to see predicted daily load."
-                       and not self.forecast_presented(web), "the last selected preset was removed")
+            entries_after_refresh()
+            assert self.first_day_introductions(web, selected=True) == 0
+            assert self.first_day_introductions(web) > 0
             assert added not in self.forecast_preset_entries(presets)
             self.dialog.close()
             assert dialog.isVisible()
@@ -4050,9 +4101,10 @@ class DesktopCheck:
         web = dialog.findChild(StatsWebView)
         status = self.forecast_control(dialog, QLabel, "Predicted Daily Load status")
         rate = self.forecast_control(dialog, QSpinBox, "Introductions per day")
-        sources = self.forecast_control(dialog, QComboBox, "Introduce new cards from")
+        sources = self.forecast_control(dialog, QComboBox, "Top-level deck")
         wait_until(sources.isEnabled, "the keyboard fixture's introduction sources")
-        self.forecast_control(dialog, QCheckBox, "Include other decks at saved rates").setChecked(False)
+        self.forecast_control(dialog, QComboBox, "New-card policy").setCurrentText("Custom rate for a deck")
+        self.forecast_control(dialog, QCheckBox, "Use saved rates outside this deck tree").setChecked(False)
         sources.setCurrentText("Forecast Keyboard")
         wait_until(lambda: not status.text() and self.forecast_presented(web), "the zero-rate result")
         finished = []
@@ -4164,8 +4216,9 @@ class DesktopCheck:
                 wait_until(lambda: status.text() == message, "the FSRS-disabled forecast explanation")
                 QTest.qWait(1100)  # Let the typed-rate debounce expire.
                 assert status.text() == message
-                assert not self.forecast_control(chart, QComboBox, "Introduce new cards from").isEnabled()
-                assert not self.forecast_control(chart, QCheckBox, "Include other decks at saved rates").isEnabled()
+                assert not self.forecast_control(chart, QComboBox, "New-card policy").isEnabled()
+                assert not self.forecast_control(chart, QComboBox, "Top-level deck").isEnabled()
+                assert not self.forecast_control(chart, QCheckBox, "Use saved rates outside this deck tree").isEnabled()
                 assert not rate.isEnabled()
                 presets, all_presets, _ = self.forecast_preset_controls(chart)
                 assert not presets.isEnabled() and not all_presets.isEnabled()
@@ -4307,7 +4360,7 @@ class DesktopCheck:
         timeline = self.open_new_card_timeline()
         timeline_table = timeline.findChild(QTableWidget)
         chart = self.open_forecast()
-        sources = self.forecast_control(chart, QComboBox, "Introduce new cards from")
+        sources = self.forecast_control(chart, QComboBox, "Top-level deck")
 
         renamed_child = f"{right_path}::Renamed child"
         moved_child = "Moved Branch::Renamed child"

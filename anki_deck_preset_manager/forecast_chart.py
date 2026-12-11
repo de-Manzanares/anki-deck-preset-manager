@@ -132,6 +132,7 @@ class ForecastChart(StatsWebView):
         payload = {
             "generation": self._generation,
             "days": data.series.days,
+            "highlighted": data.series.highlighted,
             "zeroNew": data.series.zero_new,
             "firstDate": data.first_date.isoformat(),
             "graphs": graph_response(map(sum, data.series.days), scale_anchor),

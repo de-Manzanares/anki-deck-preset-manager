@@ -252,9 +252,9 @@ class ForecastViewTest(TestCase):
         inputs = read_forecast_inputs(self.col)
         self.assertEqual(project_view(inputs, 1, None, 20, all_top_level=True).days, ((0, 6, 0),))
 
-    def test_preset_filter_sums_selected_workload_after_full_simulations(self):
+    def test_preset_selection_shades_owning_deck_workload_after_full_simulations(self):
         from anki_deck_preset_manager.forecast import simulate_forecast
-        from anki_deck_preset_manager.forecast_view import ForecastSeries, project_view, read_forecast_inputs
+        from anki_deck_preset_manager.forecast_view import project_view, read_forecast_inputs
 
         unused = self.col.decks.add_config_returning_id("Unused")
         orphan = add_deck(self.col, "Missing preset", 9_999_999)
@@ -282,37 +282,42 @@ class ForecastViewTest(TestCase):
                          for kind in ("existing", "introductions", "follow_ups"))
 
         for source, rate, saved in ((None, 0, True), (self.parent, 2, True),
-                                    (self.parent, 2, False), (self.parent, 0, False)):
+                                    (self.parent, 2, False), (self.parent, 0, True), (None, 0, False)):
             with self.subTest(source=source, rate=rate, saved=saved):
                 rates = {} if source is None else {source: rate}
                 scenario = simulate_forecast(inputs.snapshot, horizon, rates, saved_rates=saved)
                 full = project_view(inputs, horizon, source, rate, all_top_level=saved)
                 self.assertEqual(full.days, tuple(totals(scenario, scenario.by_deck, day)
                                                   for day in range(horizon)))
+                self.assertEqual(full.zero_new, tuple(totals(baseline, baseline.by_deck, day)[0]
+                                                      for day in range(horizon)))
                 self.assertEqual(full.zero_new[0] - sum(
                     baseline.by_deck[did][0].existing.cards
                     for did in baseline.by_deck if did != orphan
                 ), 1)
-                filtered = project_view(inputs, horizon, source, rate, all_top_level=saved,
-                                        preset_ids=selected)
-                self.assertEqual(filtered.days, tuple(totals(scenario, selected_decks, day)
-                                                       for day in range(horizon)))
-                self.assertEqual(filtered.zero_new, tuple(totals(baseline, selected_decks, day)[0]
+                subset = project_view(inputs, horizon, source, rate, all_top_level=saved,
+                                      preset_ids=selected)
+                self.assertEqual(subset.days, full.days)
+                self.assertEqual(subset.zero_new, full.zero_new)
+                self.assertEqual(subset.highlighted, tuple(totals(scenario, selected_decks, day)
                                                            for day in range(horizon)))
-                self.assertGreater(sum(day[0] for day in filtered.days), 0)
-                self.assertGreater(sum(filtered.zero_new), 0)
+                self.assertIsNone(full.highlighted)
+                self.assertGreater(sum(day[0] for day in subset.highlighted), 0)
                 if saved or rate:
-                    self.assertGreater(sum(day[1] for day in filtered.days), 0)
-                    self.assertGreater(sum(day[2] for day in filtered.days), 0)
+                    self.assertGreater(sum(day[1] for day in subset.highlighted), 0)
+                    self.assertGreater(sum(day[2] for day in subset.highlighted), 0)
 
-        self.assertEqual(
-            project_view(inputs, horizon, None, 0, all_top_level=True, preset_ids=frozenset((unused,))),
-            ForecastSeries(((0, 0, 0),) * horizon, (0,) * horizon),
-        )
+        saved_projection = project_view(inputs, horizon, None, 0, all_top_level=True)
+        for selected in (frozenset(), frozenset((unused,)), frozenset((9_999_999,))):
+            with self.subTest(selected=selected):
+                subset = project_view(inputs, horizon, None, 0, all_top_level=True, preset_ids=selected)
+                self.assertEqual(subset.days, saved_projection.days)
+                self.assertEqual(subset.zero_new, saved_projection.zero_new)
+                self.assertEqual(subset.highlighted, ((0, 0, 0),) * horizon)
 
     def test_unselected_parent_review_still_uses_shared_review_capacity(self):
         from anki_deck_preset_manager.forecast import simulate_forecast
-        from anki_deck_preset_manager.forecast_view import ForecastSeries, project_view, read_forecast_inputs
+        from anki_deck_preset_manager.forecast_view import project_view, read_forecast_inputs
 
         root = self.col.decks.get_legacy(self.parent)
         root["reviewLimit"] = 1
@@ -335,7 +340,7 @@ class ForecastViewTest(TestCase):
         full = simulate_forecast(inputs.snapshot, 1, {}).by_deck[self.child][0]
         changed = simulate_forecast(without_competitor, 1, {}).by_deck[self.child][0]
         self.assertEqual((full.existing.cards, changed.existing.cards), (0, 1))
-        self.assertEqual(
-            project_view(inputs, 1, None, 0, preset_ids=frozenset((DEFAULT_DECK_CONF_ID,))),
-            ForecastSeries(((0, 0, 0),), (0,)),
-        )
+        subset = project_view(inputs, 1, None, 0, preset_ids=frozenset((DEFAULT_DECK_CONF_ID,)))
+        self.assertEqual(subset.days, ((1, 0, 0),))
+        self.assertEqual(subset.zero_new, (1,))
+        self.assertEqual(subset.highlighted, ((0, 0, 0),))

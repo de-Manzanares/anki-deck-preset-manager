@@ -24,8 +24,9 @@ Gather UI inputs and update Qt on the main thread. Use `QueryOp` for long-runnin
 
 Predicted Daily Load hosts the bundled Stats page in its own Anki Stats webview. A
 page-scoped script supplies a synthetic Future Due protobuf response, isolates
-the native chart, and colors the upper portions of native bars based on the
-projected counts. It keeps one page mounted while the controls change.
+the native chart, and shades each workload category within the native bars
+using the projected counts for the selected presets and the rest of the
+collection. It keeps one page mounted while the controls change.
 The adapter does not edit installed resources or persist
 graph preferences. Verify the response fields, native daily bin binding,
 interactions, the visible chart heading, and ordinary Stats isolation on the pinned

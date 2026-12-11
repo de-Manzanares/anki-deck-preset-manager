@@ -399,29 +399,32 @@ The chart uses Anki’s Future Due bars to show projected study. Drag the
 divider to resize the **Presets** pane. Search by preset name, use the arrow
 keys to move through the results, and press Space to toggle a preset.
 **Select all** and **Deselect all** change the matching rows and preserve
-hidden checks. **All presets** restores the full collection forecast, including
-new presets and ordinary decks whose preset is missing. Checking the last
-unchecked entry individually also restores the full forecast. An unused
-preset contributes zero cards.
+hidden checks. **All presets** highlights the whole collection, including new
+presets and ordinary decks whose preset is missing. Checking the last
+unchecked entry individually also highlights the whole collection. An unused
+preset contributes zero highlighted cards.
 
 **Saved groups** loads a group from **Create Aggregate Preset** in the current
 profile. Loading clears the search and replaces the selection with the group’s
 available presets. The chart uses their current direct deck assignments.
 Renamed presets stay selected, and missing presets appear by their last saved
 names. A group selects only its saved presets, even when it covers every
-current preset. An empty group or one with no available presets clears the
-chart until you make another selection. You can adjust the selection and
-choose the group again to restore it.
+current preset. An empty selection or a group with no available presets leaves
+the collection forecast visible with all bars muted. You can adjust the
+selection and choose the group again to restore it.
 
 The chart counts each card once per study day even if you answer
 it several times. Each bar shows cards you’ve studied before the
 forecast starts, those first introduced that day, and follow-ups
-on cards introduced earlier in the forecast. Bars represent one study day
-at 1 and 3 months, two at 6 months, and five at 9 and 12 months. Grouped
-bars show daily averages. Hover over a bar for dates and counts, or focus
-the chart and use the arrow keys.
+on cards introduced earlier in the forecast. Within each category, the
+stronger shade shows cards in the selected presets and the muted shade shows
+the rest of the collection. Bar heights, the vertical scale, and both trend
+lines always reflect the entire collection. Bars represent one study day
+at 1 and 3 months, two at 6 months, and five at 9 and 12 months. Grouped bars
+show daily averages. Hover over a bar, or focus the chart and use the arrow
+keys, to see dates and the collection and selected counts for each category.
 
-The **No-new trend** fits the workload without new cards shown in the
+The **No introductions anywhere** trend fits the workload without new cards shown in the
 tooltips. The **Scenario total trend** fits the total projected workload
 shown by the bars. Both use the value at each bar’s center, including zeros
 and the daily averages shown for grouped bars. The legend shows equations
@@ -431,28 +434,27 @@ study day. When both fits coincide, the chart shows one line and equation.
 The no-new projection can differ from the previously studied segment when
 introductions and their follow-ups change which cards fit in the scenario.
 
-Choose a top-level deck under **Introduce new cards from** and set
-**Introductions per day** to give that deck and its ordinary subdecks a
-shared maximum. This rate replaces recurring preset and deck-specific
-new-card limits throughout the selected deck tree. Today’s study and
-active **Today only** limits can reduce introductions. Review capacity and
-sibling burying also apply. Each new forecast window opens with **None**
-selected and **Include other decks at saved rates** checked, so the chart
-uses saved new-card rates for all ordinary decks. When you select a deck,
-the other decks still use their saved rates. The what-if rate starts at
-zero in each new window. Clear the checkbox to exclude introductions
-outside the selected deck tree. With **None** selected and the box off,
-the chart shows scheduled study without introductions.
+**New-card policy** controls introductions across the collection.
+**Saved rates across the collection** uses current new-card limits and is
+the default for each new window. **No introductions anywhere** shows the
+workload from cards you have already studied. **Custom rate for a deck**
+shows the top-level deck, **Introductions per day**, and **Use saved rates
+outside this deck tree** controls. Choose any eligible top-level deck and
+set a shared maximum for it and its ordinary subdecks. This rate replaces
+recurring preset and deck-specific new-card limits throughout the chosen
+tree. Today’s study and active **Today only** limits can reduce
+introductions. Review capacity and sibling burying also apply. The custom
+rate starts at zero, and the other decks use their saved rates by default.
+Clear **Use saved rates outside this deck tree** to stop introductions outside
+the chosen tree.
 
-Introduction settings apply to the full collection simulation. The preset
-selection filters the bars, hover counts, and both trend lines after the
-simulation. Decks outside the selection can still affect shared limits and
-sibling burying.
-
-The checkbox choice stays in effect while the window is open, including
-when the chart refreshes. After a successful inline rate edit, Pause, or
-Resume, the manager switches the open chart back to **None** with saved
-rates checked and keeps the current horizon and preset selection. A valid typed
+Preset selections change the shading independently of the new-card policy.
+Decks outside the selection still participate in shared limits and sibling
+burying. Your new-card policy and custom settings stay in effect while
+the window is open, including when the chart refreshes. After a successful
+inline rate edit, Pause, or Resume, the manager switches the open chart to
+**Saved rates across the collection** and keeps the current horizon and
+preset selection. A valid typed
 rate applies one second after the last edit, or immediately when you
 press Enter. During a rate-only update, the previous complete chart
 stays visible with a loading message until the new chart is ready. The

@@ -63,6 +63,8 @@ def new_card_timeline(snapshot: ForecastSnapshot) -> tuple[NewCardTimelineRow, .
 class ForecastSeries:
     days: tuple[tuple[int, int, int], ...]
     zero_new: tuple[int, ...]
+    # None means the entire collection is highlighted.
+    highlighted: tuple[tuple[int, int, int], ...] | None = None
 
 
 def project_view(
@@ -83,20 +85,25 @@ def project_view(
         scenario = simulate_forecast(
             inputs.snapshot, horizon, rates, saved_rates=all_top_level, cancelled=cancelled,
         )
-    days = [[0, 0, 0] for _ in range(horizon)]
+    def count_days(deck_ids: tuple[DeckId, ...]) -> tuple[tuple[int, int, int], ...]:
+        days = [[0, 0, 0] for _ in range(horizon)]
+        for deck_id in deck_ids:
+            for totals, workload in zip(days, scenario.by_deck[deck_id], strict=True):
+                totals[0] += workload.existing.cards
+                totals[1] += workload.introductions.cards
+                totals[2] += workload.follow_ups.cards
+        return tuple((existing, introduced, follow_ups) for existing, introduced, follow_ups in days)
+
     zero_new = [0] * horizon
-    # Filter the displayed workload after both projections account for shared
-    # limits and sibling burying across decks.
-    for deck_id, deck in inputs.snapshot.decks.items():
-        if preset_ids is not None and (not deck.has_preset or deck.preset_id not in preset_ids):
-            continue
-        for totals, workload in zip(days, scenario.by_deck[deck_id], strict=True):
-            totals[0] += workload.existing.cards
-            totals[1] += workload.introductions.cards
-            totals[2] += workload.follow_ups.cards
-        for day, workload in enumerate(baseline.by_deck[deck_id]):
+    for workloads in baseline.by_deck.values():
+        for day, workload in enumerate(workloads):
             zero_new[day] += workload.existing.cards
-    return ForecastSeries(
-        tuple((existing, introduced, follow_ups) for existing, introduced, follow_ups in days),
-        tuple(zero_new),
-    )
+    # Apply highlighting after both projections account for collection-wide
+    # shared limits and sibling burying.
+    highlighted = None
+    if preset_ids is not None:
+        highlighted = count_days(tuple(
+            deck_id for deck_id, deck in inputs.snapshot.decks.items()
+            if deck.has_preset and deck.preset_id in preset_ids
+        ))
+    return ForecastSeries(count_days(tuple(scenario.by_deck)), tuple(zero_new), highlighted)

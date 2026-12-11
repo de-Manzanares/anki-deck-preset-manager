@@ -99,7 +99,8 @@ The full Desktop run covers these workflows.
   branch moves, and study-day refresh through both change notification and
   its fallback timer. Inline rate edits and Pause and Resume checks exercise
   the inventory, forecast, timeline, and profile isolation.
-- **Forecast and timeline.** The forecast checks cover charts and trends,
+- **Forecast and timeline.** The forecast checks cover collection-wide
+  chart heights and trends, preset shading and saved groups, new-card policies,
   loading and superseded renders, typed rate input, saved-rate and study-cutoff
   refreshes, and the FSRS-disabled state. The standalone timeline checks
   cover FSRS availability, sorting, refresh, and its window controls.
