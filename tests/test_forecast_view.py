@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 from time import time
 from tempfile import TemporaryDirectory
@@ -250,3 +251,91 @@ class ForecastViewTest(TestCase):
             self.col.add_note(note, deck)
         inputs = read_forecast_inputs(self.col)
         self.assertEqual(project_view(inputs, 1, None, 20, all_top_level=True).days, ((0, 6, 0),))
+
+    def test_preset_filter_sums_selected_workload_after_full_simulations(self):
+        from anki_deck_preset_manager.forecast import simulate_forecast
+        from anki_deck_preset_manager.forecast_view import ForecastSeries, project_view, read_forecast_inputs
+
+        unused = self.col.decks.add_config_returning_id("Unused")
+        orphan = add_deck(self.col, "Missing preset", 9_999_999)
+        selected_decks = (self.parent, self.sibling, self.child)
+        self._initial_interval(self.shared, 1)
+        self._initial_interval(DEFAULT_DECK_CONF_ID, 1)
+        for deck in (*selected_decks, self.deep, orphan):
+            note = self.col.new_note(self.col.models.by_name("Basic"))
+            note["Front"] = f"Review in {deck}"
+            self.col.add_note(note, deck)
+            card = note.cards()[0]
+            card.queue = QUEUE_TYPE_REV
+            card.type = CARD_TYPE_REV
+            card.due = self.col.sched.today
+            self.col.update_card(card)
+
+        horizon = 5
+        inputs = read_forecast_inputs(self.col)
+        selected = frozenset((self.shared, DEFAULT_DECK_CONF_ID))
+        baseline = simulate_forecast(inputs.snapshot, horizon, {})
+
+        def totals(result, deck_ids, day):
+            workloads = [result.by_deck[deck_id][day] for deck_id in deck_ids]
+            return tuple(sum(getattr(workload, kind).cards for workload in workloads)
+                         for kind in ("existing", "introductions", "follow_ups"))
+
+        for source, rate, saved in ((None, 0, True), (self.parent, 2, True),
+                                    (self.parent, 2, False), (self.parent, 0, False)):
+            with self.subTest(source=source, rate=rate, saved=saved):
+                rates = {} if source is None else {source: rate}
+                scenario = simulate_forecast(inputs.snapshot, horizon, rates, saved_rates=saved)
+                full = project_view(inputs, horizon, source, rate, all_top_level=saved)
+                self.assertEqual(full.days, tuple(totals(scenario, scenario.by_deck, day)
+                                                  for day in range(horizon)))
+                self.assertEqual(full.zero_new[0] - sum(
+                    baseline.by_deck[did][0].existing.cards
+                    for did in baseline.by_deck if did != orphan
+                ), 1)
+                filtered = project_view(inputs, horizon, source, rate, all_top_level=saved,
+                                        preset_ids=selected)
+                self.assertEqual(filtered.days, tuple(totals(scenario, selected_decks, day)
+                                                       for day in range(horizon)))
+                self.assertEqual(filtered.zero_new, tuple(totals(baseline, selected_decks, day)[0]
+                                                           for day in range(horizon)))
+                self.assertGreater(sum(day[0] for day in filtered.days), 0)
+                self.assertGreater(sum(filtered.zero_new), 0)
+                if saved or rate:
+                    self.assertGreater(sum(day[1] for day in filtered.days), 0)
+                    self.assertGreater(sum(day[2] for day in filtered.days), 0)
+
+        self.assertEqual(
+            project_view(inputs, horizon, None, 0, all_top_level=True, preset_ids=frozenset((unused,))),
+            ForecastSeries(((0, 0, 0),) * horizon, (0,) * horizon),
+        )
+
+    def test_unselected_parent_review_still_uses_shared_review_capacity(self):
+        from anki_deck_preset_manager.forecast import simulate_forecast
+        from anki_deck_preset_manager.forecast_view import ForecastSeries, project_view, read_forecast_inputs
+
+        root = self.col.decks.get_legacy(self.parent)
+        root["reviewLimit"] = 1
+        self.col.decks.update(root)
+        for deck in (self.parent, self.child):
+            note = self.col.new_note(self.col.models.by_name("Basic"))
+            note["Front"] = f"Competing review in {deck}"
+            self.col.add_note(note, deck)
+            card = note.cards()[0]
+            card.queue = QUEUE_TYPE_REV
+            card.type = CARD_TYPE_REV
+            card.due = self.col.sched.today - int(deck == self.parent)
+            self.col.update_card(card)
+
+        inputs = read_forecast_inputs(self.col)
+        decks = inputs.snapshot.decks
+        without_competitor = replace(inputs.snapshot, decks={
+            **decks, self.parent: replace(decks[self.parent], scheduled_cards=()),
+        })
+        full = simulate_forecast(inputs.snapshot, 1, {}).by_deck[self.child][0]
+        changed = simulate_forecast(without_competitor, 1, {}).by_deck[self.child][0]
+        self.assertEqual((full.existing.cards, changed.existing.cards), (0, 1))
+        self.assertEqual(
+            project_view(inputs, 1, None, 0, preset_ids=frozenset((DEFAULT_DECK_CONF_ID,))),
+            ForecastSeries(((0, 0, 0),), (0,)),
+        )

@@ -1738,6 +1738,24 @@ class DesktopCheck:
         return next(widget for widget in dialog.findChildren(cls)
                     if widget.accessibleName() == name)
 
+    def forecast_preset_controls(self, dialog):
+        return (
+            self.forecast_control(dialog, QListWidget, "Presets"),
+            self.forecast_control(dialog, QPushButton, "All presets"),
+            self.forecast_control(dialog, QLabel, "Preset selection summary"),
+        )
+
+    @staticmethod
+    def forecast_preset_entries(presets):
+        return {presets.item(row).data(Qt.ItemDataRole.UserRole): presets.item(row)
+                for row in range(presets.count())}
+
+    @staticmethod
+    def toggle_forecast_preset(presets, item):
+        presets.setCurrentItem(item)
+        presets.setFocus()
+        QTest.keyClick(presets, Qt.Key.Key_Space)
+
     def open_forecast(self, *, with_browser=True):
         if with_browser:
             self.open_inventory(count=len(self.mw.col.decks.all_config()))
@@ -2499,7 +2517,8 @@ class DesktopCheck:
                 browser.close()
 
     def forecast_chart(self):
-        from anki_deck_preset_manager.forecast import read_study_day_clock
+        from anki_deck_preset_manager.forecast import read_study_day_clock, simulate_forecast
+        from anki_deck_preset_manager.forecast_view import read_forecast_inputs
         from anki.cards_pb2 import FsrsMemoryState
         from anki.consts import CARD_TYPE_REV
 
@@ -2513,6 +2532,7 @@ class DesktopCheck:
         shared["lapse"]["delays"] = []
         shared["rev"]["maxIvl"] = 1
         col.decks.update_config(shared)
+        outside = col.decks.add_config_returning_id("Outside the forecast selection")
         french = "Forecast French"
         vocabulary = "Forecast French::Vocabulary"
         advanced = "Forecast French::Vocabulary::Advanced"
@@ -2526,7 +2546,7 @@ class DesktopCheck:
             ),
             vocabulary: add_deck(col, vocabulary, shared["id"]),
             advanced: add_deck(col, advanced, shared["id"]),
-            unrelated: add_deck(col, unrelated, DEFAULT_DECK_CONF_ID),
+            unrelated: add_deck(col, unrelated, outside),
             empty: add_deck(col, empty, DEFAULT_DECK_CONF_ID),
             leaf: add_deck(col, leaf, DEFAULT_DECK_CONF_ID),
         }
@@ -2678,6 +2698,7 @@ class DesktopCheck:
                        for x1, x2 in data["trends"]), data["trends"]
             return data
 
+        presets, all_presets, summary = self.forecast_preset_controls(dialog)
         initial = native_days(31)
         hover(1, "3 previously studied · 4 introductions · 0 follow-ups · 7 total")
         assert (sources.currentText(), rate.value()) == ("None", 0)
@@ -2686,6 +2707,80 @@ class DesktopCheck:
         assert french in choices and unrelated in choices and empty in choices
         assert "Filtered forecast source" not in choices
         assert all("::" not in choice for choice in choices)
+
+        checked = Qt.CheckState.Checked
+        selected_ids = {shared["id"], DEFAULT_DECK_CONF_ID}
+        entries = self.forecast_preset_entries(presets)
+        assert set(entries) == set(before_configs)
+        assert all(item.checkState() == checked for item in entries.values())
+        assert summary.text() == "All presets selected"
+        presets.setFocus()
+        QTest.keyClick(presets, Qt.Key.Key_Home)
+        QTest.keyClick(presets, Qt.Key.Key_Down)
+        assert presets.currentRow() == 1
+        for preset_id, item in entries.items():
+            if preset_id not in selected_ids:
+                self.toggle_forecast_preset(presets, item)
+        assert {pid for pid, item in entries.items() if item.checkState() == checked} == selected_ids
+        assert summary.text() == "2 of {} presets selected".format(len(entries))
+
+        inputs = read_forecast_inputs(col)
+        own_decks = [did for did, deck in inputs.snapshot.decks.items() if deck.preset_id in selected_ids]
+        scenario = simulate_forecast(inputs.snapshot, 180, {}, saved_rates=True)
+        zero_new = simulate_forecast(inputs.snapshot, 180, {})
+
+        def card_counts(result, day, category):
+            return sum(getattr(result.by_deck[did][day], category).cards for did in own_decks)
+
+        categories = ("existing", "introductions", "follow_ups")
+        daily = [tuple(card_counts(scenario, day, category) for category in categories)
+                 for day in range(180)]
+        baseline_daily = [card_counts(zero_new, day, "existing") for day in range(180)]
+        filtered = native_days(31, lambda bars: bars[0]["total"] == sum(daily[0]))
+        assert [bar["total"] for bar in filtered["bars"]] == list(map(sum, daily[:31]))
+        labels = ("previously studied", "introductions", "follow-ups", "total")
+
+        def check_filtered_hover(counts, zero, running, unit=""):
+            values = (*counts, sum(counts))
+            detail = hover(1, " · ".join(f"{value:g} {label}"
+                                        for value, label in zip(values, labels)) + unit)
+            assert detail.splitlines()[-1] == f"Without new cards: {zero:g}{unit} · Running total: {running}"
+
+        check_filtered_hover(daily[0], baseline_daily[0], sum(daily[0]))
+        ranges["6 months"].click()
+        filtered = native_days(180, bucket_width=2)
+        assert [bar["total"] for bar in filtered["bars"]] == [
+            sum(daily[day]) + sum(daily[day + 1]) for day in range(0, 180, 2)
+        ]
+        first_group = tuple((first + next_day) / 2 for first, next_day in zip(*daily[:2]))
+        check_filtered_hover(first_group, sum(baseline_daily[:2]) / 2,
+                             sum(map(sum, daily[:2])), " per study day")
+        for label, series in (("No-new trend · N(x)", baseline_daily),
+                              ("Scenario total trend · T(x)", list(map(sum, daily)))):
+            averages = [(series[d] + series[d + 1]) / 2 for d in range(0, 180, 2)]
+            slope, intercept = linear_regression(range(1, 180, 2), averages)
+            sign = "-" if intercept < 0 else "+"
+            assert f"{label} = {slope:.3g}x {sign} {abs(intercept):.3g}" in filtered["legend"]
+
+        sources.setCurrentText(empty)
+        rate.setValue(2)
+        all_top_level.click()
+        for preset_id in selected_ids:
+            self.toggle_forecast_preset(presets, entries[preset_id])
+        wait_until(lambda: status.text() == "Select at least one preset to see predicted daily load."
+                   and not self.forecast_presented(web), "the empty preset filter")
+        assert not self.forecast_detail(web)
+        all_presets.setFocus()
+        QTest.keyClick(all_presets, Qt.Key.Key_Space)
+        native_days(180, bucket_width=2, expected=lambda bars: bars[0]["total"] == 6)
+        assert ranges["6 months"].isChecked() and sources.currentText() == empty
+        assert not all_top_level.isChecked() and rate.value() == 2
+        assert summary.text() == "All presets selected"
+        sources.setCurrentText("None")
+        rate.setValue(0)
+        all_top_level.click()
+        ranges["1 month"].click()
+        native_days(31, lambda bars: bars[0]["total"] == 7)
 
         sources.setCurrentText(empty)
         native_days(31, lambda bars: bars[0]["total"] == 6)
@@ -2914,6 +3009,12 @@ class DesktopCheck:
         native_days(31)
         hover(1, "3 previously studied · 3 introductions · 0 follow-ups · 6 total")
 
+        reopened_presets, _, reopened_summary = self.forecast_preset_controls(reopened)
+        assert reopened_summary.text() == "All presets selected"
+        original_entries = self.forecast_preset_entries(reopened_presets)
+        for pid, item in original_entries.items():
+            if pid != shared["id"]:
+                self.toggle_forecast_preset(reopened_presets, item)
         original = self.mw.pm.name
         self.switch_profile("Other Profile")
         assert not any(window.isVisible() and window.windowTitle() == "Predicted Daily Load"
@@ -2925,9 +3026,16 @@ class DesktopCheck:
         assert [other_sources.itemText(i) for i in range(other_sources.count())] == [
             "None", "Other Profile Deck",
         ]
+        other_presets, _, other_summary = self.forecast_preset_controls(other)
+        other_entries = self.forecast_preset_entries(other_presets)
+        assert shared["id"] not in other_entries
+        assert set(other_entries) == {config["id"] for config in self.mw.col.decks.all_config()}
+        assert all(item.checkState() == checked for item in other_entries.values())
+        assert other_summary.text() == "All presets selected"
         self.dialog.close()
         self.switch_profile(original)
         check_ordinary_stats()
+        self.mw.col.decks.remove_config(outside)
 
     def forecast_trends(self):
         from anki_deck_preset_manager import forecast_dialog
@@ -3140,6 +3248,14 @@ class DesktopCheck:
         self.mw.col.set_config("fsrs", True)
         from anki_deck_preset_manager.forecast_chart import ForecastChart
 
+        col = self.mw.col
+        first = col.decks.add_config_returning_id("Pending preset A")
+        second = col.decks.add_config_returning_id("Pending preset B")
+        selections = []
+        note = col.new_note(col.models.by_name("Basic"))
+        note["Front"] = "A card outside the two pending presets"
+        col.add_note(note, DEFAULT_DECK_ID)
+
         read_started, release_read = Event(), Event()
         project_started, release_project = Event(), Event()
         read_inputs = forecast_dialog.read_forecast_inputs
@@ -3160,6 +3276,7 @@ class DesktopCheck:
 
         def hold_projection(*args, **kwargs):
             should_fail = failure.is_set()
+            selections.append(kwargs.get("preset_ids"))
             project_started.set()
             assert release_project.wait(8), "release the projection"
             if should_fail:
@@ -3249,6 +3366,39 @@ class DesktopCheck:
                 loading()
                 wait_until(present, "identical results")
                 assert not acks
+
+                presets, all_presets, _ = self.forecast_preset_controls(dialog)
+                entries = self.forecast_preset_entries(presets)
+                for pid, item in entries.items():
+                    if pid not in (first, second):
+                        self.toggle_forecast_preset(presets, item)
+                def unused_presented():
+                    if acks:
+                        deliver_command(*acks.pop(0))
+                    return present()
+
+                wait_until(unused_presented, "the unused presets' zero-load series")
+                project_started.clear()
+                release_project.clear()
+                self.toggle_forecast_preset(presets, entries[second])
+                wait_until(project_started.is_set, "the held single-preset projection")
+                assert selections[-1] == frozenset((first,))
+                self.toggle_forecast_preset(presets, entries[second])
+                self.toggle_forecast_preset(presets, entries[first])
+                self.toggle_forecast_preset(presets, entries[second])
+                assert status.text() == "Select at least one preset to see predicted daily load."
+                wait_until(lambda: not self.forecast_presented(web), "cleared chart during the held projection")
+                release_project.set()
+                all_presets.click()
+                chart, stale_selection_ack = wait_until(lambda: acks and acks.pop(0), "the all-preset native ACK")
+                for item in entries.values():
+                    self.toggle_forecast_preset(presets, item)
+                deliver_command(chart, stale_selection_ack)
+                assert status.text() == "Select at least one preset to see predicted daily load."
+                assert not self.forecast_presented(web) and not self.forecast_detail(web)
+                all_presets.click()
+                wait_until(present, "the latest all-preset result after a superseded render")
+                assert selections[-1] is None
 
                 rate.setValue(3)
                 chart, ack = wait_until(lambda: acks and acks.pop(0), "the initial rate fixture")
@@ -3423,6 +3573,9 @@ class DesktopCheck:
         finally:
             release_read.set()
             release_project.set()
+        col.remove_notes([note.id])
+        col.decks.remove_config(first)
+        col.decks.remove_config(second)
 
     def forecast_refresh(self):
         from anki_deck_preset_manager import forecast_dialog
@@ -3484,6 +3637,56 @@ class DesktopCheck:
             wait_until(lambda: len(reads) > 1 and not status.text() and self.forecast_presented(web),
                        "the forecast after a native new-card rate edit")
             assert saved_rates.isChecked() and first_day_introductions() == old_introductions + 2
+            presets, _, summary = self.forecast_preset_controls(dialog)
+            excluded = col.decks.add_config_returning_id("Excluded by the forecast filter")
+            dialog.refresh()
+
+            def entries_after_refresh():
+                wait_until(lambda: not status.text() and self.forecast_presented(web), "the refreshed preset list")
+                return self.forecast_preset_entries(presets)
+
+            entries = entries_after_refresh()
+            self.toggle_forecast_preset(presets, entries[excluded])
+            entries_after_refresh()
+
+            renamed = "Renamed forecast preset"
+            request.configs[0].name = renamed
+            update_deck_configs(parent=self.mw, input=request).run_in_background()
+            wait_until(lambda: self.forecast_preset_entries(presets)[preset["id"]].text() == renamed
+                       and not status.text(), "the selected preset renamed by a native operation")
+            entries = self.forecast_preset_entries(presets)
+            assert entries[preset["id"]].checkState() == Qt.CheckState.Checked
+
+            # Legacy/imported collections can contain equally named presets.
+            duplicate = col.decks.get_config(excluded)
+            duplicate["name"] = renamed
+            col.decks.update_config(duplicate)
+            dialog.refresh()
+            entries = entries_after_refresh()
+            assert all(entries[pid].text().startswith(renamed) for pid in (excluded, preset["id"]))
+            assert entries[excluded].text() != entries[preset["id"]].text()
+            assert entries[excluded].checkState() == Qt.CheckState.Unchecked
+            assert entries[preset["id"]].checkState() == Qt.CheckState.Checked
+
+            col.decks.remove_config(excluded)
+            dialog.refresh()
+            entries = entries_after_refresh()
+            assert excluded not in entries
+            assert all(item.checkState() == Qt.CheckState.Checked for item in entries.values())
+            assert summary.text() != "All presets selected"
+
+            added = col.decks.add_config_returning_id("New preset while selection is custom")
+            dialog.refresh()
+            entries = entries_after_refresh()
+            assert entries[added].checkState() == Qt.CheckState.Unchecked
+            self.toggle_forecast_preset(presets, entries[added])
+            entries_after_refresh()
+            assert summary.text() == "All presets selected"
+
+            later = col.decks.add_config_returning_id("New preset while selection is full")
+            dialog.refresh()
+            entries = entries_after_refresh()
+            assert entries[later].checkState() == Qt.CheckState.Checked
 
             previous_reads = len(reads)
             prefs.scheduling.rollover = (original_rollover + 1) % 24
@@ -3491,6 +3694,16 @@ class DesktopCheck:
             wait_until(lambda: len(reads) > previous_reads and not status.text() and self.forecast_presented(web),
                        "the forecast after the study cutoff changes")
             assert reads[-1] != reads[0] and reads[-1] == col.sched.day_cutoff, reads
+            entries = self.forecast_preset_entries(presets)
+            for pid, item in entries.items():
+                if pid != added:
+                    self.toggle_forecast_preset(presets, item)
+            entries_after_refresh()
+            col.decks.remove_config(added)
+            dialog.refresh()
+            wait_until(lambda: status.text() == "Select at least one preset to see predicted daily load."
+                       and not self.forecast_presented(web), "the last selected preset was removed")
+            assert added not in self.forecast_preset_entries(presets)
             self.dialog.close()
             assert dialog.isVisible()
             dialog.close()
@@ -3499,6 +3712,7 @@ class DesktopCheck:
         restored = []
         set_preferences(parent=self.mw, preferences=prefs).success(restored.append).run_in_background()
         wait_until(lambda: restored, "restored study-day preferences")
+        col.decks.remove_config(later)
 
     def forecast_rate_input(self):
         from anki_deck_preset_manager import forecast_dialog
@@ -3604,20 +3818,42 @@ class DesktopCheck:
         self.dialog.close()
 
     def forecast_fsrs_disabled(self):
+        from anki_deck_preset_manager import forecast_dialog
+
         col = self.mw.col
         col.set_config("fsrs", False)
+        read_started, release_read = Event(), Event()
+        read_inputs = forecast_dialog.read_forecast_inputs
+
+        def hold_read(collection):
+            read_started.set()
+            assert release_read.wait(8), "release the FSRS-disabled collection read"
+            return read_inputs(collection)
+
         try:
-            chart = self.open_forecast()
-            status = self.forecast_control(chart, QLabel, "Predicted Daily Load status")
-            wait_until(lambda: "Enable FSRS in Anki’s Deck Options" in status.text(),
-                       "FSRS-disabled forecast explanation")
-            assert not self.forecast_control(chart, QComboBox, "Introduce new cards from").isEnabled()
-            assert not self.forecast_control(chart, QCheckBox, "Include other decks at saved rates").isEnabled()
-            assert not self.forecast_control(chart, QSpinBox, "Introductions per day").isEnabled()
-            assert not self.forecast_presented(chart.findChild(StatsWebView))
-            chart.close()
-            self.dialog.close()
+            with patch.object(forecast_dialog, "read_forecast_inputs", hold_read):
+                chart = self.open_forecast()
+                wait_until(read_started.is_set, "the held FSRS-disabled inventory capture")
+                rate = self.forecast_control(chart, QSpinBox, "Introductions per day")
+                rate.setFocus()
+                rate.lineEdit().selectAll()
+                QTest.keyClicks(rate.lineEdit(), "17")
+                release_read.set()
+                status = self.forecast_control(chart, QLabel, "Predicted Daily Load status")
+                message = "Enable FSRS in Anki’s Deck Options to see Predicted Daily Load."
+                wait_until(lambda: status.text() == message, "the FSRS-disabled forecast explanation")
+                QTest.qWait(1100)  # Let the typed-rate debounce expire.
+                assert status.text() == message
+                assert not self.forecast_control(chart, QComboBox, "Introduce new cards from").isEnabled()
+                assert not self.forecast_control(chart, QCheckBox, "Include other decks at saved rates").isEnabled()
+                assert not rate.isEnabled()
+                presets, all_presets, _ = self.forecast_preset_controls(chart)
+                assert not presets.isEnabled() and not all_presets.isEnabled()
+                assert not self.forecast_presented(chart.findChild(StatsWebView))
+                chart.close()
+                self.dialog.close()
         finally:
+            release_read.set()
             col.set_config("fsrs", True)
 
     def branch_move(self):

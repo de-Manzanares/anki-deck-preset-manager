@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from concurrent.futures import CancelledError
 from datetime import datetime
 from math import ceil
@@ -12,17 +13,97 @@ from typing import TYPE_CHECKING
 from aqt.operations import QueryOp
 from aqt.qt import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
-    QKeyEvent, QLabel, QRadioButton, QSignalBlocker, QSpinBox, QTimer, Qt, QVBoxLayout, QWidget,
+    QKeyEvent, QLabel, QListWidget, QListWidgetItem, QPushButton, QRadioButton, QSignalBlocker,
+    QSpinBox, QTimer, Qt, QVBoxLayout, QWidget,
     pyqtSignal,
 )
 
 from .forecast import FSRS_REQUIRED
 from .forecast_chart import FORECAST_RANGES, TITLE, ForecastChart
 from .forecast_view import ForecastInputs, ForecastSeries, project_view, read_forecast_inputs, top_level_decks
+from .inventory import Inventory
 
 if TYPE_CHECKING:
     from anki.collection import Collection
+    from anki.decks import DeckConfigId
     from aqt.main import AnkiQt
+
+
+_SELECT_PRESET = "Select at least one preset to see predicted daily load."
+
+
+class _PresetPicker(QWidget):
+    changed = pyqtSignal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        # None tracks the full collection, including future presets. A custom
+        # selection can contain all current IDs after an unselected preset is removed.
+        self.preset_ids: frozenset[DeckConfigId] | None = None
+        self._entries = QListWidget()
+        self._entries.setAccessibleName("Presets")
+        self._entries.setMaximumHeight(4 * self._entries.fontMetrics().lineSpacing())
+        self._summary = QLabel()
+        self._summary.setAccessibleName("Preset selection summary")
+        self._all = QPushButton("All presets")
+        self._all.setAccessibleName(self._all.text())
+        self._all.setAutoDefault(False)
+        actions = QVBoxLayout()
+        actions.addWidget(self._summary)
+        actions.addWidget(self._all)
+        actions.addStretch()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self._entries, 1)
+        layout.addLayout(actions)
+        self._entries.itemChanged.connect(self._checks_changed)
+        self._all.clicked.connect(self._select_all)
+        self._update_summary()
+
+    def populate(self, inventory: Inventory) -> None:
+        presets = sorted(inventory.presets, key=lambda preset: (preset.name.casefold(), preset.id))
+        names = Counter(preset.name for preset in presets)
+        if self.preset_ids is not None:
+            self.preset_ids = self.preset_ids.intersection(preset.id for preset in presets)
+        current = self._entries.currentItem()
+        current_id = current.data(Qt.ItemDataRole.UserRole) if current is not None else None
+        with QSignalBlocker(self._entries):
+            self._entries.clear()
+            for preset in presets:
+                label = preset.name if names[preset.name] == 1 else f"{preset.name} (ID {preset.id})"
+                item = QListWidgetItem(label)
+                item.setData(Qt.ItemDataRole.UserRole, preset.id)
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                checked = self.preset_ids is None or preset.id in self.preset_ids
+                item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+                self._entries.addItem(item)
+                if preset.id == current_id:
+                    self._entries.setCurrentItem(item)
+        self._update_summary()
+
+    def _checks_changed(self) -> None:
+        items = (self._entries.item(row) for row in range(self._entries.count()))
+        selected = frozenset(item.data(Qt.ItemDataRole.UserRole)
+                             for item in items if item.checkState() == Qt.CheckState.Checked)
+        self.preset_ids = None if len(selected) == self._entries.count() else selected
+        self._update_summary()
+        self.changed.emit()
+
+    def _select_all(self) -> None:
+        if self.preset_ids is None:
+            return
+        self.preset_ids = None
+        with QSignalBlocker(self._entries):
+            for row in range(self._entries.count()):
+                self._entries.item(row).setCheckState(Qt.CheckState.Checked)
+        self._update_summary()
+        self.changed.emit()
+
+    def _update_summary(self) -> None:
+        if self.preset_ids is None:
+            self._summary.setText("All presets selected")
+        else:
+            self._summary.setText(f"{len(self.preset_ids)} of {self._entries.count()} presets selected")
 
 
 class _RateSpinBox(QSpinBox):
@@ -46,7 +127,7 @@ class ForecastDialog(QDialog):
         super().__init__(parent, Qt.WindowType.Window)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle(TITLE)
-        self.resize(900, 545)
+        self.resize(900, 605)
         self._mw = mw
         self._col = col
         self._closed = Event()
@@ -72,6 +153,8 @@ class ForecastDialog(QDialog):
         self._rollover.setTimerType(Qt.TimerType.PreciseTimer)
         self._rollover.timeout.connect(self.refresh)
 
+        self._presets = _PresetPicker()
+        self._presets.setEnabled(False)
         self._source = QComboBox()
         self._source.setAccessibleName("Introduce new cards from")
         self._source.addItem("None")
@@ -112,6 +195,7 @@ class ForecastDialog(QDialog):
         self._chart.failed.connect(self._show_chart_error)
 
         controls = QFormLayout()
+        controls.addRow("Presets", self._presets)
         controls.addRow("Forecast length", length_options)
         controls.addRow("Introduce new cards from", source_options)
         controls.addRow("Introductions per day", self._rate)
@@ -125,6 +209,7 @@ class ForecastDialog(QDialog):
         layout.addWidget(self._chart, 1)
         layout.addLayout(footer)
         self.finished.connect(self._finish)
+        self._presets.changed.connect(self._queue_projection)
         self._source.currentIndexChanged.connect(self._queue_projection)
         self._all_top_level.toggled.connect(self._queue_projection)
         self._rate.lineEdit().textEdited.connect(self._rate_text_edited)
@@ -174,8 +259,19 @@ class ForecastDialog(QDialog):
         self._request += 1
         if self._projecting is not None:
             self._projecting.set()
-        self._chart.defer(keep_previous=keep_previous)
-        self._status.setText(f"Loading {TITLE}…")
+        self._chart.defer(keep_previous=keep_previous and not self._empty_selection())
+        self._set_waiting_status()
+
+    def _empty_selection(self) -> bool:
+        selected = self._presets.preset_ids
+        return self._presets.isEnabled() and selected is not None and not selected
+
+    def _set_waiting_status(self, message: str = f"Loading {TITLE}…") -> None:
+        if self._inputs is not None and not self._inputs.snapshot.fsrs_enabled:
+            message = FSRS_REQUIRED
+        elif self._empty_selection():
+            message = _SELECT_PRESET
+        self._status.setText(message)
 
     def _rate_changed(self, _rate: int) -> None:
         if not self._rate_pending:
@@ -192,10 +288,10 @@ class ForecastDialog(QDialog):
             self._defer_projection(keep_previous=True)
         self._rate_text_valid = self._rate.hasAcceptableInput()
         if self._rate_text_valid:
-            self._status.setText(f"Loading {TITLE}…")
+            self._set_waiting_status()
             self._rate_timer.start(1000)
         else:
-            self._status.setText("Enter a valid number of introductions.")
+            self._set_waiting_status("Enter a valid number of introductions.")
             self._rate_timer.stop()
 
     def _rate_editing_finished(self) -> None:
@@ -219,7 +315,7 @@ class ForecastDialog(QDialog):
                     self._status.clear()
                     return
             self._failure = None
-            self._status.setText(f"Loading {TITLE}…")
+            self._set_waiting_status()
             self._work_timer.start(0)
 
     def _length_changed(self, _days: int, checked: bool) -> None:
@@ -231,10 +327,8 @@ class ForecastDialog(QDialog):
             return
         if self._inputs is None:
             self._capture()
-        elif self._inputs.snapshot.fsrs_enabled:
+        elif self._inputs.snapshot.fsrs_enabled and not self._empty_selection():
             self._project(self._inputs)
-        else:
-            self._status.setText(FSRS_REQUIRED)
 
     def _capture(self) -> None:
         self._capturing = True
@@ -258,12 +352,18 @@ class ForecastDialog(QDialog):
                 return
             self._inputs = inputs
             enabled = inputs.snapshot.fsrs_enabled
+            self._presets.populate(inputs.inventory)
+            self._presets.setEnabled(enabled)
             self._all_top_level.setEnabled(enabled)
             self._rate.setEnabled(enabled)
             for button in self._length.buttons():
                 button.setEnabled(enabled)
             if enabled:
                 self._populate_sources(inputs)
+                if self._empty_selection():
+                    self._status.setText(_SELECT_PRESET)
+            else:
+                self._status.setText(FSRS_REQUIRED)
             self._rollover.start(max(100, ceil((inputs.inventory.day_cutoff - time()) * 1000)))
             self._work_timer.start(0)
 
@@ -287,11 +387,13 @@ class ForecastDialog(QDialog):
         all_top_level = self._all_top_level.isChecked()
         rate = self._rate.value()
         horizon = self._length.checkedId()
+        preset_ids = self._presets.preset_ids
         cancelled = self._projecting = Event()
 
         def calculate(_col: Collection | None) -> ForecastSeries:
             return project_view(
-                inputs, horizon, source, rate, all_top_level=all_top_level, cancelled=cancelled.is_set,
+                inputs, horizon, source, rate, all_top_level=all_top_level,
+                preset_ids=preset_ids, cancelled=cancelled.is_set,
             )
 
         def finished(days: ForecastSeries | None, error: Exception | None = None) -> None:

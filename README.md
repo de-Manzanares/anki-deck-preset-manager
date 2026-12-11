@@ -387,8 +387,15 @@ On the `v2` development branch, choose
 **1 month**. Enable FSRS in Anki's Deck Options to use the chart.
 [Install the development version](#install-locally)
 
-The chart uses Anki’s Future Due bars to show projected study across
-ordinary decks. It counts each card once per study day even if you answer
+The chart uses Anki’s Future Due bars to show projected study. Under
+**Presets**, check the presets whose decks you want to see. Use the arrow
+keys to move through the list and Space to toggle a preset. **All presets**
+shows the full collection, including ordinary decks whose preset is missing.
+A custom selection follows presets when they are renamed and leaves new
+presets unchecked. Use **All presets** or check every entry to include new
+presets automatically. An unused preset contributes zero cards.
+
+The chart counts each card once per study day even if you answer
 it several times. Each bar shows cards you’ve studied before the
 forecast starts, those first introduced that day, and follow-ups
 on cards introduced earlier in the forecast. Bars represent one study day
@@ -417,13 +424,17 @@ uses saved new-card rates for all ordinary decks. When you select a deck,
 the other decks still use their saved rates. The what-if rate starts at
 zero in each new window. Clear the checkbox to exclude introductions
 outside the selected deck tree. With **None** selected and the box off,
-the chart shows scheduled study across all ordinary decks without
-introductions.
+the chart shows scheduled study without introductions.
+
+Introduction settings apply to the full collection simulation. The preset
+selection filters the bars, hover counts, and both trend lines after the
+simulation. Decks outside the selection can still affect shared limits and
+sibling burying.
 
 The checkbox choice stays in effect while the window is open, including
 when the chart refreshes. After a successful inline rate edit, Pause, or
 Resume, the manager switches the open chart back to **None** with saved
-rates checked and keeps the current horizon. A valid typed
+rates checked and keeps the current horizon and preset selection. A valid typed
 rate applies one second after the last edit, or immediately when you
 press Enter. During a rate-only update, the previous complete chart
 stays visible with a loading message until the new chart is ready. The
