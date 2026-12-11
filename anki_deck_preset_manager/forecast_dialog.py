@@ -551,8 +551,9 @@ class ForecastDialog(QDialog):
         self._policy.model().item(_NewCardPolicy.CUSTOM).setEnabled(has_sources)
         source_removed = selected is not None and index == -1
         if self._policy.currentIndex() == _NewCardPolicy.CUSTOM and (not has_sources or source_removed):
+            fallback = _NewCardPolicy.SAVED if self._outside_saved.isChecked() else _NewCardPolicy.NONE
             with QSignalBlocker(self._policy):
-                self._policy.setCurrentIndex(_NewCardPolicy.SAVED)
+                self._policy.setCurrentIndex(fallback)
             self._apply_policy_visibility()
         self._source.setEnabled(has_sources)
 

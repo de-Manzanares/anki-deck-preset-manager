@@ -451,12 +451,13 @@ the chosen tree.
 Preset selections change the shading independently of the new-card policy.
 Decks outside the selection still participate in shared limits and sibling
 burying. Your new-card policy and custom settings stay in effect while
-the window is open, including when the chart refreshes. After a successful
-inline rate edit, Pause, or Resume, the manager switches the open chart to
-**Saved rates across the collection** and keeps the current horizon and
-preset selection. A valid typed
-rate applies one second after the last edit, or immediately when you
-press Enter. During a rate-only update, the previous complete chart
+the window is open, including when the chart refreshes. If the custom deck
+becomes unavailable, the policy switches to **Saved rates across the
+collection** when outside saved rates are on, or **No introductions anywhere**
+when they are off. After a successful inline rate edit, Pause, or Resume,
+the manager switches the open chart to **Saved rates across the collection**
+and keeps the current horizon and preset selection. A valid typed rate applies
+one second after the last edit, or immediately when you press Enter. During a rate-only update, the previous complete chart
 stays visible with a loading message until the new chart is ready. The
 forecast also refreshes when Anki reports edits from Deck Options and
 when the study day rolls over.

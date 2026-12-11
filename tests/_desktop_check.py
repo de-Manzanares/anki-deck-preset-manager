@@ -3158,8 +3158,23 @@ class DesktopCheck:
         assert {cfg["id"]: cfg for cfg in col.decks.all_config()} == before_configs
         assert col.decks.get_legacy(decks[french]) == before_limits
         assert col.undo_status() == before_undo
+        removed_name = "Temporary forecast source"
+        removed_source = add_deck(col, removed_name, DEFAULT_DECK_CONF_ID)
+        dialog.refresh()
+        wait_until(lambda: policy.isEnabled() and sources.findData(removed_source) >= 0,
+                   "the new choice for a custom deck")
+        sources.setCurrentText(removed_name)
+        all_top_level.setChecked(False)
+        col.decks.remove([removed_source])
+        dialog.refresh()
+        wait_until(lambda: policy.isEnabled() and policy.currentText() == no_introductions,
+                   "no introductions after deleting the custom deck with outside rates off")
+        native_days(180, lambda bars: bars[0]["total"] == 5, bucket_width=2)
+        assert all(not control.isVisible() for control in (sources, rate, all_top_level))
+
+        policy.setCurrentText(custom_policy)
         sources.setCurrentText(empty)
-        all_top_level.click()
+        all_top_level.setChecked(True)
         col.decks.remove([decks[empty]])
         dialog.refresh()
         wait_until(lambda: policy.isEnabled() and policy.currentText() == saved_policy,
