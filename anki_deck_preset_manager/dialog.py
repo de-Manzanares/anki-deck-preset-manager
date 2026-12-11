@@ -43,7 +43,7 @@ from aqt.utils import closeTooltip, tooltip
 
 from . import inventory
 from .forecast_dialog import TITLE as FORECAST_TITLE, ForecastDialog
-from .inventory import AssignedDeck, Inventory, Limit, Preset, read_inventory
+from .inventory import AssignedDeck, BrowserSnapshot, Limit, Preset, read_browser_snapshot
 from .move import (
     MOVE_TITLE,
     MoveChoice,
@@ -268,15 +268,16 @@ class _PresetSession:
             self._admitted.refresh()
 
     def operation_executed(self, changes: OpChanges, initiator: object | None) -> None:
-        if changes.deck or changes.deck_config:
+        assignments_changed = changes.deck or changes.deck_config
+        if assignments_changed:
             self._refresh_eligibility()
-            if self._dialog is not None:
-                self._dialog.collection_changed(initiator)
-            if self._source_preview is not None:
-                self._source_preview.refresh()
+        if self._dialog is not None and (assignments_changed or changes.card):
+            self._dialog.collection_changed(initiator)
+        if assignments_changed and self._source_preview is not None:
+            self._source_preview.refresh()
         if changes.config:
             self.refresh_rate_actions()
-        if changes.deck or changes.deck_config or changes.card or changes.config:
+        if assignments_changed or changes.card or changes.config:
             self._refresh_study_estimates()
             if self._admitted is not None:
                 self._admitted.refresh()
@@ -657,8 +658,7 @@ class PresetDialog(QDialog):
         self._refresh_timer = QTimer(self)
         self._refresh_timer.setSingleShot(True)
         self._refresh_timer.timeout.connect(self.refresh)
-        self._presets: tuple[Preset, ...] = ()
-        self._study_day = 0
+        self._snapshot: BrowserSnapshot | None = None
         self._visible_presets: list[Preset] = []
         self._visible_decks: tuple[AssignedDeck, ...] = ()
         config = mw.addonManager.getConfig(__name__) or {}
@@ -694,9 +694,10 @@ class PresetDialog(QDialog):
         search_row.addWidget(search_label)
         search_row.addWidget(self._search, 1)
 
-        self._preset_table = summary_table("Presets", ("Preset", "Decks"))
+        self._preset_table = summary_table("Presets", ("Preset", "Decks", "Cards"))
         preset_header = self._preset_table.horizontalHeader()
-        preset_header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        for column in (1, 2):
+            preset_header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         preset_header.setSectionsClickable(True)
         preset_header.setSortIndicatorShown(True)
         preset_header.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
@@ -832,7 +833,7 @@ class PresetDialog(QDialog):
         self._refresh_timer.stop()
         self._refresh_pending = False
         self._rollover.stop()
-        self._presets = ()
+        self._snapshot = None
         self._visible_presets.clear()
         self._visible_decks = ()
         if self._move_preview is not None:
@@ -867,32 +868,31 @@ class PresetDialog(QDialog):
         self._status.setToolTip("")
         self._update_controls()
 
-        def load(active_col: Collection | None) -> Inventory | None:
+        def load(active_col: Collection | None) -> BrowserSnapshot | None:
             if not self._closed and active_col is col and col.db is not None:
-                return read_inventory(col)
+                return read_browser_snapshot(col)
             return None
 
-        QueryOp(parent=self, op=load, success=self._show_inventory).failure(
+        QueryOp(parent=self, op=load, success=self._show_snapshot).failure(
             self._show_error
         ).run_in_background()
 
     def _show_error(self, error: Exception) -> None:
         if not self._accept_refresh_result():
             return
-        self._presets = ()
+        self._snapshot = None
         self._show_presets()
         self._update_controls()
         self._status.setText("Unable to load deck presets.")
         self._status.setToolTip(str(error))
 
-    def _show_inventory(self, inventory: Inventory | None) -> None:
-        if inventory is None:
+    def _show_snapshot(self, snapshot: BrowserSnapshot | None) -> None:
+        if snapshot is None:
             self._show_error(RuntimeError("The collection is unavailable."))
             return
         if not self._accept_refresh_result():
             return
-        self._presets = inventory.presets
-        self._study_day = inventory.study_day
+        self._snapshot = snapshot
         preferred = self._select_after_move
         self._select_after_move = None
         if preferred is not None:
@@ -904,7 +904,7 @@ class PresetDialog(QDialog):
         self._show_presets(preferred=preferred)
         self._update_controls()
         # The inventory can stay open outside the main window's day-change path.
-        delay_ms = max(100, ceil((inventory.day_cutoff - time()) * 1000))
+        delay_ms = max(100, ceil((snapshot.inventory.day_cutoff - time()) * 1000))
         self._rollover.start(delay_ms)
 
     def _accept_refresh_result(self) -> bool:
@@ -918,6 +918,10 @@ class PresetDialog(QDialog):
             self.request_refresh()
             return False
         return True
+
+    @property
+    def _presets(self) -> tuple[Preset, ...]:
+        return self._snapshot.inventory.presets if self._snapshot is not None else ()
 
     def _sort(self, column: int) -> None:
         self._ascending = not self._ascending if column == self._sort_column else True
@@ -933,6 +937,7 @@ class PresetDialog(QDialog):
         selected_id = preferred if preferred is not None else (selected.id if selected else None)
         query = self._search.text().strip().casefold()
         visible = [preset for preset in self._presets if _matches_preset(preset, query)]
+        card_counts = self._snapshot.card_counts if self._snapshot is not None else {}
         # Stable sorts preserve ascending IDs across equal names in either direction.
         visible.sort(key=lambda preset: preset.id)
         visible.sort(
@@ -941,6 +946,8 @@ class PresetDialog(QDialog):
         )
         if self._sort_column == 1:
             visible.sort(key=lambda preset: len(preset.decks), reverse=not self._ascending)
+        elif self._sort_column == 2:
+            visible.sort(key=lambda preset: card_counts[preset.id], reverse=not self._ascending)
 
         self._visible_presets = visible
         table = self._preset_table
@@ -948,9 +955,10 @@ class PresetDialog(QDialog):
             table.setRowCount(len(visible))
             for row, preset in enumerate(visible):
                 table.setItem(row, 0, QTableWidgetItem(preset.name))
-                count = QTableWidgetItem(str(len(preset.decks)))
-                count.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                table.setItem(row, 1, count)
+                for column, value in enumerate((len(preset.decks), card_counts[preset.id]), start=1):
+                    count = QTableWidgetItem(str(value))
+                    count.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                    table.setItem(row, column, count)
             if visible:
                 row = next(
                     (row for row, preset in enumerate(visible) if preset.id == selected_id),
@@ -1221,8 +1229,10 @@ class PresetDialog(QDialog):
         self, item: QTableWidgetItem | QTreeWidgetItem, deck: AssignedDeck | None,
     ) -> None:
         preset = self._selected_preset()
+        snapshot = self._snapshot
         if (
-            preset is None or deck is None or self._loading or self._native_options is not None
+            snapshot is None or preset is None or deck is None
+            or self._loading or self._native_options is not None
             or self._moving or self._move_preview is not None
             or self._rate_editor is not None or self._saving_rate or self._session.busy
         ):
@@ -1239,7 +1249,7 @@ class PresetDialog(QDialog):
         width = max(header.sectionSize(NEW_RATE_COLUMN), editor.minimumSizeHint().width())
         header.setSectionResizeMode(NEW_RATE_COLUMN, QHeaderView.ResizeMode.Interactive)
         header.resizeSection(NEW_RATE_COLUMN, width)
-        study_day = self._study_day
+        study_day = snapshot.inventory.study_day
         self._rate_affected.addItems([row.path for row in preset.decks])
 
         def show_scope(message: str = "") -> None:

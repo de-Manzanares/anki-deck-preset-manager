@@ -86,13 +86,19 @@ Open **Preset Browser** from the development submenu. In `v0.1.0`, choose
   full path, such as `Languages::French`. Search ignores case and leading or
   trailing spaces. A match shows the full assignment list and total.
 - Clear **Search** to see all saved presets. The inventory opens in name
-  order. Click the **Preset** or **Decks** header to sort by name or deck count,
-  and click the same header again to reverse the order. Sort by **Decks** in
-  ascending order to bring unused presets to the top.
+  order. Click **Preset**, **Decks**, or **Cards** to sort by name, deck count,
+  or card count. Click the same header again to reverse the order. Counts sort
+  numerically, with ties in ascending preset name order (ignoring case), then
+  by preset ID. Sort by **Decks** in ascending order to bring unused presets
+  to the top.
 - Select a preset to see every deck directly assigned to it. The **Decks**
   count includes empty ordinary decks and excludes filtered decks. Each deck
   counts toward its own preset, so a parent deck and its subdeck can count
   toward different presets. Unused presets show a count of zero.
+- **Cards** counts each card under the preset currently assigned to its home
+  deck, including siblings, suspended and buried cards, and cards temporarily in a
+  filtered deck. Cards with a missing or filtered home deck, or a home deck whose
+  preset is unavailable, are excluded. Presets with no cards show zero.
 
 <a id="preview-preset-sources"></a>
 

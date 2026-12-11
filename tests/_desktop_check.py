@@ -23,8 +23,10 @@ from anki.utils import point_version
 import aqt
 from aqt import gui_hooks
 from aqt.deckoptions import DeckOptionsDialog
+from aqt.operations.card import set_card_deck
 from aqt.operations.collection import redo, set_preferences, undo
 from aqt.operations.deck import rename_deck, update_deck_configs
+from aqt.operations.note import add_note, remove_notes
 from aqt.profiles import ProfileManager
 from aqt.utils import closeTooltip, tr
 from aqt.webview import StatsWebView
@@ -49,6 +51,12 @@ ADDON = "anki_deck_preset_manager"
 
 def text_rows(table, column=0):
     return [table.item(row, column).text() for row in range(table.rowCount())]
+
+
+def basic_note(col, front):
+    note = col.new_note(col.models.by_name("Basic"))
+    note["Front"] = front
+    return note
 
 
 class DesktopCheck:
@@ -346,6 +354,9 @@ class DesktopCheck:
     def choose_preset(self, name):
         self.presets.selectRow(text_rows(self.presets).index(name))
 
+    def preset_card_counts(self):
+        return dict(zip(text_rows(self.presets), map(int, text_rows(self.presets, 2))))
+
     def new_limit(self, path):
         return dict(zip(text_rows(self.details), text_rows(self.details, 1))).get(path)
 
@@ -416,16 +427,33 @@ class DesktopCheck:
         self.dialog.close()
 
     def list(self):
-        configs = self.mw.col.decks
+        col = self.mw.col
+        configs = col.decks
         many = configs.add_config_returning_id("Bulk")
         # Add names that compare equal, with IDs in the opposite order of case-sensitive names.
         first_case = configs.add_config_returning_id("paired.+")
         second_case = configs.add_config_returning_id("Paired.+")
         assert first_case < second_case
+        note_ids = []
         for index in range(10):
-            add_deck(self.mw.col, f"Bulk {index}", many)
+            did = add_deck(col, f"Bulk {index}", many)
+            note = basic_note(col, f"Bulk count {index}")
+            col.add_note(note, did)
+            note_ids.append(note.id)
+        for path in ("Languages::French", "Languages::French::Vocabulary", "Trips", "Trips::Phrases"):
+            note = basic_note(col, f"Preset count for {path}")
+            col.add_note(note, configs.id_for_name(path))
+            note_ids.append(note.id)
 
         self.open_inventory(count=7, layout="flat")
+        assert [
+            self.presets.horizontalHeaderItem(column).text()
+            for column in range(self.presets.columnCount())
+        ] == ["Preset", "Decks", "Cards"]
+        assert all(
+            self.presets.item(row, 2).textAlignment() & Qt.AlignmentFlag.AlignRight
+            for row in range(self.presets.rowCount())
+        )
         assert text_rows(self.presets) == [
             "Bulk", "Default", "Language Review", "paired.+", "Paired.+", "Travel Review", "Unassigned",
         ]
@@ -447,9 +475,31 @@ class DesktopCheck:
         assert text_rows(self.presets)[1:3] == ["Language Review", "Travel Review"]
         assert text_rows(self.presets)[self.presets.currentRow()] == "Travel Review"
 
-        search.setText("  FRENCH::VOCAB  ")
+        click_header(2)
+        assert header.sortIndicatorSection() == 2
+        assert header.sortIndicatorOrder() == Qt.SortOrder.AscendingOrder
+        assert text_rows(self.presets, 2) == ["0", "0", "0", "0", "2", "2", "10"]
+        assert text_rows(self.presets) == [
+            "Default", "paired.+", "Paired.+", "Unassigned", "Language Review", "Travel Review", "Bulk",
+        ]
+        assert text_rows(self.presets)[self.presets.currentRow()] == "Travel Review"
+
+        click_header(2)
+        assert header.sortIndicatorOrder() == Qt.SortOrder.DescendingOrder
+        assert text_rows(self.presets, 2) == ["10", "2", "2", "0", "0", "0", "0"]
+        assert text_rows(self.presets) == [
+            "Bulk", "Language Review", "Travel Review", "Default", "paired.+", "Paired.+", "Unassigned",
+        ]
+        assert text_rows(self.presets)[self.presets.currentRow()] == "Travel Review"
+
+        search_query = "  FRENCH::VOCAB  "
+        search.setText(search_query)
+        click_header(2)
+        assert header.sortIndicatorOrder() == Qt.SortOrder.AscendingOrder
+        assert search.text() == search_query
         assert text_rows(self.presets) == ["Language Review"]
         assert text_rows(self.presets, 1) == ["2"]
+        assert text_rows(self.presets, 2) == ["2"]
         assert self.presets.currentRow() == 0
         assert text_rows(self.details) == ["Languages::French", "Languages::French::Vocabulary"]
         search.setText("no matching preset")
@@ -472,6 +522,7 @@ class DesktopCheck:
             "Unassigned", "Travel Review", "paired.+", "Paired.+", "Language Review", "Default", "Bulk",
         ]
         self.dialog.close()
+        col.remove_notes(note_ids)
 
     def options_button(self):
         return next(
@@ -982,7 +1033,7 @@ class DesktopCheck:
     def native(self):
         from anki_deck_preset_manager import dialog
 
-        with patch.object(dialog, "read_inventory", wraps=dialog.read_inventory) as reads:
+        with patch.object(dialog, "read_browser_snapshot", wraps=dialog.read_browser_snapshot) as reads:
             self._check_native_options(reads)
 
     def optimize_current_preset(self):
@@ -1024,11 +1075,15 @@ class DesktopCheck:
         self.switch_profile("Inventory Test")
 
     def _check_native_options(self, reads):
-        self.open_inventory(count=len(self.mw.col.decks.all_config()), layout="flat")
-        self.choose_preset("Language Review")
+        col = self.mw.col
         path = "Languages::French::Vocabulary"
-        did = self.mw.col.decks.id_for_name(path)
-        before = {deck["id"]: deck for deck in self.mw.col.decks.all()}
+        did = col.decks.id_for_name(path)
+        note = basic_note(col, "Native reassignment count")
+        col.add_note(note, did)
+        self.open_inventory(count=len(col.decks.all_config()), layout="flat")
+        self.choose_preset("Language Review")
+        counts_before = self.preset_card_counts()
+        before = {deck["id"]: deck for deck in col.decks.all()}
         reads.reset_mock()
         native = self.open_options(path, move_focus=True)
         assert self.web_eval(native, "location.pathname").endswith(f"/{did}")
@@ -1069,6 +1124,10 @@ class DesktopCheck:
         QTest.qWait(100)
         assert reads.call_count == 1
         assert text_rows(self.details) == ["Languages::French"]
+        assert self.preset_card_counts() == counts_before | {
+            "Language Review": counts_before["Language Review"] - 1,
+            "Travel Review": counts_before["Travel Review"] + 1,
+        }
         self.choose_preset("Travel Review")
         assert text_rows(self.presets, 1)[self.presets.currentRow()] == "3"
         assert text_rows(self.details) == [path, "Trips", "Trips::Phrases"]
@@ -1081,6 +1140,7 @@ class DesktopCheck:
         assert all(before[did][field] == after[did][field] for field in stable_fields)
         assert before[did]["conf"] != after[did]["conf"]
         self.dialog.close()
+        col.remove_notes([note.id])
 
     def external_operations(self):
         col = self.mw.col
@@ -1204,6 +1264,60 @@ class DesktopCheck:
         assert self.new_limit(path) == "41 · Preset"
         self.dialog.close()
 
+    def card_count_operations(self):
+        from anki_deck_preset_manager import dialog
+
+        col = self.mw.col
+        source = col.decks.id_for_name("Languages::French")
+        destination = col.decks.id_for_name("Trips")
+        self.open_inventory(count=len(col.decks.all_config()), layout="flat")
+        self.choose_preset("Language Review")
+        baseline = self.preset_card_counts()
+        assigned_paths = text_rows(self.details)
+
+        def wait_for_totals(language, travel, description):
+            expected = baseline | {
+                "Language Review": baseline["Language Review"] + language,
+                "Travel Review": baseline["Travel Review"] + travel,
+            }
+            wait_until(lambda: self.preset_card_counts() == expected, description)
+            assert text_rows(self.presets)[self.presets.currentRow()] == "Language Review"
+
+        note = basic_note(col, "Browser live card count")
+        add_note(parent=self.mw, note=note, target_deck_id=source).run_in_background()
+        wait_for_totals(1, 0, "counts after native card addition")
+
+        with patch.object(
+            dialog, "read_browser_snapshot", side_effect=RuntimeError("test read failure")
+        ):
+            gui_hooks.operation_did_execute(OpChanges(card=True), None)
+            wait_until(
+                lambda: any(label.text() == "Unable to load deck presets."
+                            for label in self.dialog.findChildren(QLabel)),
+                "the Browser read error",
+            )
+            assert not self.preset_card_counts() and self.details.rowCount() == 0
+
+        gui_hooks.operation_did_execute(OpChanges(card=True), None)
+        expected = baseline | {"Language Review": baseline["Language Review"] + 1}
+        wait_until(lambda: self.preset_card_counts() == expected, "the Browser recovers its card counts")
+        self.choose_preset("Language Review")
+        assert text_rows(self.details) == assigned_paths
+
+        set_card_deck(
+            parent=self.mw, card_ids=note.card_ids(), deck_id=destination
+        ).run_in_background()
+        wait_for_totals(0, 1, "counts after native card move")
+        remove_notes(parent=self.mw, note_ids=[note.id]).run_in_background()
+        wait_for_totals(0, 0, "counts after native card deletion")
+        undo(parent=self.mw)
+        wait_for_totals(0, 1, "counts after native deletion Undo")
+        undo(parent=self.mw)
+        wait_for_totals(1, 0, "counts after native move Undo")
+        undo(parent=self.mw)
+        wait_for_totals(0, 0, "counts after native addition Undo")
+        self.dialog.close()
+
     def operation_bursts(self):
         from anki_deck_preset_manager import dialog
 
@@ -1211,24 +1325,25 @@ class DesktopCheck:
         deck = add_deck(col, "Burst Before", DEFAULT_DECK_CONF_ID)
         self.open_inventory(count=len(col.decks.all_config()), layout="flat")
         self.choose_preset("Default")
+        cards_before = self.preset_card_counts()["Default"]
         captured = Event()
         release = Event()
-        read_inventory = dialog.read_inventory
+        read_browser_snapshot = dialog.read_browser_snapshot
         snapshots = []
 
         def record_snapshot(collection):
-            snapshot = read_inventory(collection)
+            snapshot = read_browser_snapshot(collection)
             snapshots.append(snapshot)
             if len(snapshots) == 2:
                 captured.set()
                 assert release.wait(8)
             return snapshot
 
-        with patch.object(dialog, "read_inventory", record_snapshot):
+        with patch.object(dialog, "read_browser_snapshot", record_snapshot):
             gui_hooks.operation_did_execute(OpChanges(note=True), None)
             QTest.qWait(100)
             assert not snapshots
-            for changes in (OpChanges(deck=True), OpChanges(deck_config=True), OpChanges(deck=True)):
+            for changes in (OpChanges(card=True), OpChanges(deck_config=True), OpChanges(deck=True)):
                 gui_hooks.operation_did_execute(changes, None)
             wait_until(lambda: snapshots and self.options_button().isEnabled(), "first burst read")
             QTest.qWait(100)
@@ -1237,18 +1352,21 @@ class DesktopCheck:
             try:
                 gui_hooks.operation_did_execute(OpChanges(deck=True), None)
                 wait_until(captured.is_set, "held background snapshot")
-                # Its database read has finished. Apply two edits while the captured
-                # snapshot is still held so the first read cannot include either edit.
-                for path in ("Burst Interim", "Burst After"):
-                    changes = col.decks.rename(deck, path)
-                    gui_hooks.operation_did_execute(changes, None)
+                # Its database read has finished. Apply both changes while the
+                # captured snapshot is held so it cannot include either one.
+                changes = col.decks.rename(deck, "Burst After")
+                gui_hooks.operation_did_execute(changes, None)
+                note = basic_note(col, "Card from burst refresh")
+                changes = col.add_note(note, deck).changes
+                assert changes.card
+                gui_hooks.operation_did_execute(changes, None)
             finally:
                 release.set()
             wait_until(lambda: "Burst After" in text_rows(self.details), "newest deck name")
             QTest.qWait(100)
             assert len(snapshots) == 3
             assert "Burst Before" not in text_rows(self.details)
-            assert "Burst Interim" not in text_rows(self.details)
+            assert self.preset_card_counts()["Default"] == cards_before + 1
         self.dialog.close()
         col.decks.remove([deck])
 
@@ -1285,20 +1403,22 @@ class DesktopCheck:
             col, path, DEFAULT_DECK_CONF_ID, newLimit=15,
             newLimitToday={"limit": 5, "today": col.sched.today},
         )
-        read_inventory = dialog.read_inventory
+        read_browser_snapshot = dialog.read_browser_snapshot
         first_read = True
 
         def short_first_cutoff(collection):
             nonlocal first_read
-            inventory = read_inventory(collection)
+            snapshot = read_browser_snapshot(collection)
             if first_read:
                 first_read = False
                 # Allow time to inspect the first snapshot and age the saved override.
-                return replace(inventory, day_cutoff=ceil(time.time()) + 2)
-            return inventory
+                return replace(
+                    snapshot, inventory=replace(snapshot.inventory, day_cutoff=ceil(time.time()) + 2)
+                )
+            return snapshot
 
         with (
-            patch.object(dialog, "read_inventory", short_first_cutoff),
+            patch.object(dialog, "read_browser_snapshot", short_first_cutoff),
             patch.object(gui_hooks, "day_did_change", lambda: None),
         ):
             self.open_inventory(count=len(col.decks.all_config()), layout="flat")
@@ -1368,13 +1488,13 @@ class DesktopCheck:
         self.choose_preset("Language Review")
         assert action.isVisible() and action.isEnabled()
         release = Event()
-        read_inventory = dialog.read_inventory
+        read_browser_snapshot = dialog.read_browser_snapshot
 
         def hold_snapshot(collection):
             assert release.wait(8)
-            return read_inventory(collection)
+            return read_browser_snapshot(collection)
 
-        with patch.object(dialog, "read_inventory", hold_snapshot):
+        with patch.object(dialog, "read_browser_snapshot", hold_snapshot):
             try:
                 gui_hooks.operation_did_execute(OpChanges(deck_config=True), None)
                 wait_until(lambda: not action.isEnabled(), "removal disabled during refresh")
@@ -4107,6 +4227,9 @@ class DesktopCheck:
         from anki_deck_preset_manager import dialog
 
         col = self.mw.col
+        old_notes = [basic_note(col, f"Outgoing profile card {index}") for index in range(2)]
+        for note in old_notes:
+            col.add_note(note, DEFAULT_DECK_ID)
         before = {config["id"] for config in col.decks.all_config()}
         self.open_inventory(count=len(before))
         self.removal_action().trigger()
@@ -4119,6 +4242,7 @@ class DesktopCheck:
         assert {config["id"] for config in col.decks.all_config()} == before
 
         self.open_inventory(count=len(self.mw.col.decks.all_config()))
+        assert self.preset_card_counts()["Default"] >= 2
         self.removal_action().trigger()
         preview, _, _, _ = self.removal_preview()
         preview_finished = []
@@ -4128,17 +4252,17 @@ class DesktopCheck:
         unloaded = []
         captured = Event()
         release = Event()
-        read_inventory = dialog.read_inventory
+        read_browser_snapshot = dialog.read_browser_snapshot
 
         def hold_snapshot(collection):
-            snapshot = read_inventory(collection)
+            snapshot = read_browser_snapshot(collection)
             captured.set()
             assert release.wait(8)
             return snapshot
 
-        with patch.object(dialog, "read_inventory", side_effect=hold_snapshot) as reads:
+        with patch.object(dialog, "read_browser_snapshot", side_effect=hold_snapshot) as reads:
             try:
-                gui_hooks.operation_did_execute(OpChanges(deck=True), None)
+                gui_hooks.operation_did_execute(OpChanges(card=True), None)
                 wait_until(captured.is_set, "old profile's background snapshot")
                 gui_hooks.operation_did_execute(OpChanges(deck=True), None)
                 self.mw.unloadProfile(lambda: unloaded.append(True))
@@ -4161,6 +4285,7 @@ class DesktopCheck:
         assert text_rows(self.presets) == ["Default"]
         assert not self.removal_action().isEnabled() and not self.rename_action().isEnabled()
         assert text_rows(self.presets, 1) == ["1"]
+        assert self.preset_card_counts() == {"Default": 1}
         assert text_rows(self.details) == ["Other Profile Deck"]
         native = self.open_options("Other Profile Deck")
         assert self.web_eval(native, "location.pathname").endswith(f"/{DEFAULT_DECK_ID}")
@@ -4168,6 +4293,7 @@ class DesktopCheck:
         wait_until(lambda: self.options_button().isEnabled(), "second profile's refresh")
         self.dialog.close()
         self.switch_profile("Inventory Test")
+        self.mw.col.remove_notes([note.id for note in old_notes])
         wait_until(lambda: self.removal_action().isEnabled() and self.rename_action().isEnabled(),
                    "the original profile's eligibility restored without the Browser")
         assert not self.visible_window("Deck Preset Manager")
@@ -4469,7 +4595,7 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
                 "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
                 "default_layout", "branch_move", "snapshot", "window_controls", "review_limits", "list", "double_click",
                 "guarded_options", "native", "optimize_current_preset", "rollover", "rollover_timer", "deck_layout",
-                "external_operations", "operation_bursts",
+                "external_operations", "card_count_operations", "operation_bursts",
                 "edit_deck_rates", "zero_new_card_rates",
                 "forecast_chart", "forecast_trends", "forecast_loading", "forecast_refresh",
                 "forecast_rate_input", "forecast_fsrs_disabled",
@@ -4527,6 +4653,7 @@ def prepare_base(base):
         col = Collection(pm.collectionPath())
         if name == "Other Profile":
             col.decks.rename(DEFAULT_DECK_ID, "Other Profile Deck")
+            col.add_note(basic_note(col, "Replacement profile card"), DEFAULT_DECK_ID)
         else:
             add_example(col)
         col.close()

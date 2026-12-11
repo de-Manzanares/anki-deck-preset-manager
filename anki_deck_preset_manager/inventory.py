@@ -53,6 +53,12 @@ class Inventory:
     source_decks: tuple[SourceDeck, ...]
 
 
+@dataclass(frozen=True)
+class BrowserSnapshot:
+    inventory: Inventory
+    card_counts: dict[DeckConfigId, int]
+
+
 def source_decks_for(decks: Iterable[DeckDict]) -> tuple[SourceDeck, ...]:
     return tuple(sorted(
         (
@@ -107,4 +113,21 @@ def read_inventory(
         day_cutoff,
         study_day,
         source_decks_for(decks),
+    )
+
+
+def read_browser_snapshot(col: Collection) -> BrowserSnapshot:
+    inventory = read_inventory(col)
+    # A filtered card still belongs to the deck it will return to.
+    cards_by_home = dict(col.db.all("""
+        SELECT coalesce(nullif(odid, 0), did) AS home, count(*)
+        FROM cards
+        GROUP BY home
+    """))
+    return BrowserSnapshot(
+        inventory,
+        {
+            preset.id: sum(cards_by_home.get(deck.id, 0) for deck in preset.decks)
+            for preset in inventory.presets
+        },
     )
