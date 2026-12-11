@@ -100,8 +100,10 @@ Open **Preset Browser** from the development submenu. In `v0.1.0`, choose
 
 Choose **Tools → Deck Preset Manager → Create Aggregate Preset** in Anki and
 check the presets you want to use in the left pane. **Search** filters by
-preset name and ignores case. **Select all** checks the visible results.
-Searching keeps your existing checks, including those hidden by the filter.
+preset name, ignoring case and surrounding whitespace. **Select all** checks
+the visible presets, and **Deselect all** clears their checks. Both apply to
+every listed preset when the search is empty. Presets hidden by the filter
+keep their check state.
 
 Above the divider, use **Manage saved groups → Save as new group…** to name
 the current checks, including checked presets hidden by search. **Saved groups**

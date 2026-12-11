@@ -81,8 +81,9 @@ def source_picker_layout(desktop: DesktopCheck):
     assert abs(left.width() - right.width()) <= 0.1 * splitter.width()
 
     search = left.findChild(QLineEdit)
-    select_all = next(button for button in left.findChildren(QPushButton)
-                      if button.text() == "Select all")
+    buttons = {button.text(): button for button in left.findChildren(QPushButton)}
+    select_all = buttons["Select all"]
+    deselect_all = buttons["Deselect all"]
     no_matches = next(label for label in left.findChildren(QLabel)
                       if label.text() == "No presets match your search.")
     empty = next(label for label in right.findChildren(QLabel)
@@ -91,24 +92,35 @@ def source_picker_layout(desktop: DesktopCheck):
     assert empty.isVisible() and not no_matches.isVisible()
     search.setText("no matching preset")
     assert no_matches.isVisible() and empty.isVisible()
-    assert not select_all.isEnabled()
+    assert not select_all.isEnabled() and not deselect_all.isEnabled()
     search.clear()
-    assert not no_matches.isVisible() and select_all.isEnabled()
+    assert not no_matches.isVisible() and select_all.isEnabled() and deselect_all.isEnabled()
 
     def drag_divider(offset):
         _drag_source_divider(splitter, offset)
         assert search.isVisible() and search.width() >= search.minimumSizeHint().width()
-        assert select_all.isVisible()
+        for button in (select_all, deselect_all):
+            assert button.isVisible() and left.rect().contains(button.geometry())
+            assert button.width() >= button.minimumSizeHint().width()
         assert all(view.isVisible() and view.viewport().width() > 0 for view in (presets, decks))
 
     drag_divider(splitter.width())
     drag_divider(-splitter.width())
+    assert splitter.sizes()[0] == splitter.getRange(1)[0]
 
     picker.activateWindow()
+    search.setText("Courses")
     search.setFocus()
     QTest.keyClick(search, Qt.Key.Key_Tab)
     assert select_all.hasFocus()
+    QTest.keyClick(select_all, Qt.Key.Key_Space)
+    assert decks.count() == 41 and not empty.isVisible()
     QTest.keyClick(select_all, Qt.Key.Key_Tab)
+    assert deselect_all.hasFocus()
+    QTest.keyClick(deselect_all, Qt.Key.Key_Space)
+    assert decks.count() == 0 and empty.isVisible()
+    search.clear()
+    QTest.keyClick(deselect_all, Qt.Key.Key_Tab)
     assert presets.hasFocus()
     presets.setCurrentItem(presets.findItems("Courses", Qt.MatchFlag.MatchExactly)[0])
     QTest.keyClick(presets, Qt.Key.Key_Space)
@@ -182,11 +194,24 @@ def source_picker(desktop: DesktopCheck):
     assert contributions.selectionMode() == QAbstractItemView.SelectionMode.NoSelection
     search = next(edit for edit in picker.findChildren(QLineEdit)
                   if edit.accessibleName() == "Search presets")
-    select_all = next(button for button in picker.findChildren(QPushButton)
-                      if button.text() == "Select all")
+    buttons = {button.text(): button for button in picker.findChildren(QPushButton)}
+    select_all = buttons["Select all"]
+    deselect_all = buttons["Deselect all"]
+    fit = buttons["Fit FSRS"]
 
     def visible_presets():
         return [name for name, item in by_name(presets).items() if not item.isHidden()]
+
+    def checked_presets():
+        return {name for name, item in by_name(presets).items()
+                if item.checkState() == Qt.CheckState.Checked}
+
+    def click_batch(button):
+        item_changes = QSignalSpy(presets.itemChanged)
+        scope_resets = QSignalSpy(contributions.model().modelReset)
+        button.click()
+        assert not item_changes and len(scope_resets) == 1
+
     empty = next(
         label for label in picker.findChildren(QLabel)
         if label.text() == "No contributing decks."
@@ -224,23 +249,20 @@ def source_picker(desktop: DesktopCheck):
     assert list(by_name(contributions)) == ["Languages", extra_path]
     for item in by_name(contributions).values():
         assert not item.flags() & (Qt.ItemFlag.ItemIsEditable | Qt.ItemFlag.ItemIsUserCheckable)
-    search.setText("  rEvIeW  ")
+    query = "  rEvIeW  "
+    search.setText(query)
     assert visible_presets() == ["Language Review", "Travel Review"]
-    select_all.click()
+    click_batch(select_all)
     all_contributions = [
         "Languages", "Languages::French", "Languages::French::Vocabulary",
         "Trips", "Trips::Phrases", extra_path,
     ]
     assert list(by_name(contributions)) == all_contributions
     search.setText("no matching preset")
-    assert visible_presets() == [] and not select_all.isEnabled()
+    assert visible_presets() == []
+    assert not select_all.isEnabled() and not deselect_all.isEnabled()
     assert list(by_name(contributions)) == all_contributions
-    search.clear()
-    actual_checks = {
-        name for name, item in by_name(presets).items()
-        if item.checkState() == Qt.CheckState.Checked
-    }
-    assert actual_checks == {"Default", "Language Review", "Travel Review"}
+    assert checked_presets() == {"Default", "Language Review", "Travel Review"}
     desktop.check_window_transitions(
         picker, lambda: _assert_source_paths(contributions, all_contributions),
     )
@@ -255,8 +277,20 @@ def source_picker(desktop: DesktopCheck):
     assert {deck["id"]: deck for deck in col.decks.all()} == before_decks
     assert {config["id"]: config for config in col.decks.all_config()} == before_configs
 
-    check(presets, "Language Review", False)
-    check(presets, "Travel Review", False)
+    search.setText(query)
+    click_batch(deselect_all)
+    assert search.text() == query
+    assert checked_presets() == {"Default"} and by_name(presets)["Default"].isHidden()
+    _assert_source_paths(contributions, ["Languages", extra_path])
+
+    search.clear()
+    click_batch(select_all)
+    assert checked_presets() == set(by_name(presets))
+    click_batch(deselect_all)
+    assert checked_presets() == set()
+    assert empty.isVisible() and contributions.count() == 0 and not fit.isEnabled()
+
+    check(presets, "Default")
     search.setText("Review")
     renamed = "Trips::Review Vocabulary"
     rename_deck(parent=desktop.mw, deck_id=extra, new_name=renamed).run_in_background()
@@ -314,7 +348,7 @@ def _saved_groups_picker(picker):
                 if combo.accessibleName() == "Saved groups")
 
 
-def _apply_saved_group(groups, name):
+def _apply_saved_group(groups, name, *, during_load=None):
     index = groups.findText(name)
     assert index >= 0, name
     view = groups.view()
@@ -323,11 +357,15 @@ def _apply_saved_group(groups, name):
     activated = QSignalSpy(groups.activated)
     view.setCurrentIndex(view.model().index(index, 0))
     QTest.keyClick(view, Qt.Key.Key_Return)
+    if during_load is not None:
+        during_load()
     wait_until(lambda: len(activated) and groups.isEnabled(), "saved group to load")
     assert groups.currentText() == name
 
 
 def saved_source_groups(desktop: DesktopCheck):
+    from anki_deck_preset_manager import source_preview
+
     desktop.mw.pm.create(SOURCE_GROUPS_PROFILE)
     desktop.switch_profile(SOURCE_GROUPS_PROFILE)
     col = desktop.mw.col
@@ -340,6 +378,8 @@ def saved_source_groups(desktop: DesktopCheck):
     picker = open_source_picker(desktop)
     groups = _saved_groups_picker(picker)
     controls = {button.text(): button for button in picker.findChildren(QPushButton)}
+    select_all = controls["Select all"]
+    deselect_all = controls["Deselect all"]
     manage = controls["Manage saved groups"]
     menu = manage.menu()
     actions = {action.text(): action for action in menu.actions()}
@@ -392,9 +432,30 @@ def saved_source_groups(desktop: DesktopCheck):
     search.setText("Biology")
     assert preset("Language source").isHidden()
     name_group("Save as new group…", "Pooled")
-    preset("Biology source").setCheckState(Qt.CheckState.Unchecked)
-    _apply_saved_group(groups, "Pooled")
+    deselect_all.click()
+    assert checked() == {"Language source", "Unassigned source"}
+    _assert_source_paths(scope, ["Language"])
+
+    entered = Event()
+    release = Event()
+    read_inventory = source_preview.read_inventory
+
+    def held_inventory(collection):
+        entered.set()
+        assert release.wait(8)
+        return read_inventory(collection)
+
+    def check_loading():
+        try:
+            wait_until(entered.is_set, "saved group inventory load to start")
+            assert not select_all.isEnabled() and not deselect_all.isEnabled()
+        finally:
+            release.set()
+
+    with patch.object(source_preview, "read_inventory", side_effect=held_inventory):
+        _apply_saved_group(groups, "Pooled", during_load=check_loading)
     assert search.text() == ""
+    assert select_all.isEnabled() and deselect_all.isEnabled()
     assert checked() == {"Biology source", "Language source", "Unassigned source"}
     _assert_source_paths(scope, ["Language", "Old biology"])
 
@@ -437,7 +498,10 @@ def saved_source_groups(desktop: DesktopCheck):
     expected = fit_fsrs(col, f"did:{new_deck},{language_deck} -is:suspended", defaults).params
     assert weights.toPlainText() == ", ".join(f"{weight:.9g}" for weight in expected)
 
-    preset("Language source").setCheckState(Qt.CheckState.Unchecked)
+    search.setText("Language")
+    deselect_all.click()
+    assert checked() == {"Renamed biology source"}
+    _assert_source_paths(scope, ["Current biology"])
     actions["Update group"].trigger()
     _apply_saved_group(groups, "Pooled")
     assert checked() == {"Renamed biology source"}
@@ -485,6 +549,7 @@ def source_fit(desktop: DesktopCheck):
     biology = add_deck(col, "Biology", biology_preset)
     chemistry_preset = col.decks.add_config_returning_id("Chemistry source")
     chemistry = add_deck(col, "Chemistry", chemistry_preset)
+    col.decks.add_config_returning_id("Unused source")
     spring_id = col.decks.add_config_returning_id("Spring settings")
     spring = col._backend.get_deck_config(spring_id)
     spring.config.new_per_day = 23
@@ -521,6 +586,7 @@ def source_fit(desktop: DesktopCheck):
     search = next(edit for edit in picker.findChildren(QLineEdit)
                   if edit.accessibleName() == "Search presets")
     select_all = buttons["Select all"]
+    deselect_all = buttons["Deselect all"]
     params = picker.findChild(QPlainTextEdit)
     targets = next(
         (combo for combo in picker.findChildren(QComboBox) if combo.accessibleName() == "Target deck"),
@@ -529,10 +595,6 @@ def source_fit(desktop: DesktopCheck):
     assert targets is not None, "A fitted preset needs an optional target deck picker"
     assert not fit.isEnabled() and not save.isVisible()
     assert visualize.isVisible() and not visualize.isEnabled()
-    presets = next(
-        view for view in picker.findChildren(QListWidget)
-        if view.accessibleName() == "Source presets"
-    )
     search.setText("sOuRcE")
     select_all.click()
     assert fit.isEnabled()
@@ -556,10 +618,12 @@ def source_fit(desktop: DesktopCheck):
         try:
             wait_until(entered.is_set, "fit to start in the background")
             assert cancel.isVisible() and not save.isVisible()
+            assert not select_all.isEnabled() and not deselect_all.isEnabled()
             cancel.click()
         finally:
             release.set()
         wait_until(fit.isEnabled, "cancelled fit to finish")
+    assert select_all.isEnabled() and deselect_all.isEnabled()
     assert not params.isVisible() and preset_ids() == before
 
     fit.click()
@@ -587,10 +651,10 @@ def source_fit(desktop: DesktopCheck):
 
     def check_fit_preserved():
         _assert_source_paths(scope, ["Biology", "Chemistry"])
-        assert params.toPlainText() == weights_text
+        assert params.isVisible() and params.toPlainText() == weights_text
         assert name.text() == "Name retained while choosing"
         assert targets.currentText() == "Chemistry::Spring"
-        assert save.isEnabled()
+        assert save.isEnabled() and visualize.isEnabled()
 
     search.setText("cHeMiStRy")
     select_all.click()
@@ -601,31 +665,66 @@ def source_fit(desktop: DesktopCheck):
     desktop.check_window_transitions(picker, check_fit_preserved)
     assert params.isVisible()
 
-    search.setText("Default")
-    select_all.click()
-    assert not params.isVisible() and not save.isEnabled()
-    search.clear()
-    next(presets.item(row) for row in range(presets.count())
-         if presets.item(row).text() == "Default").setCheckState(Qt.CheckState.Unchecked)
+    search.setText("Unused")
+    deselect_all.click()
+    _assert_source_paths(scope, ["Biology", "Chemistry"])
+    assert not params.isVisible() and not save.isEnabled() and not visualize.isEnabled()
     fit.click()
-    wait_until(params.isVisible, "fit after restoring source checks")
+    wait_until(params.isVisible, "fit after clearing the unused preset")
+    targets.setCurrentText("Chemistry::Spring")
+    deselect_all.click()
+    check_fit_preserved()
+    targets.setCurrentText("Leave unassigned")
     name.setText("Default")
     save.click()
     wait_until(save.isEnabled, "rejected duplicate name to allow editing")
     assert preset_ids() == before and params.isVisible()
 
+    search.setText("Chemistry")
+    deselect_all.click()
+    _assert_source_paths(scope, ["Biology"])
+    assert not params.isVisible() and not save.isEnabled() and not visualize.isEnabled()
+    fit.click()
+    wait_until(params.isVisible, "fit for the revised source scope")
+    expected_revised = fit_fsrs(col, f"did:{biology} -is:suspended", defaults).params
+    assert params.toPlainText() == ", ".join(f"{weight:.9g}" for weight in expected_revised)
+    assert visualize.isEnabled()
+    assert targets.currentText() == "Leave unassigned"
+    assert [targets.itemText(row) for row in range(targets.count())] == [
+        "Leave unassigned", "Create new deck…", "Biology::Spring", "Chemistry",
+        "Chemistry::Spring", "Default",
+    ]
+
     name.setText("Science classes")
-    save.click()
-    save.click()
+    entered.clear()
+    release.clear()
+    save_fit = source_preview.save_source_fit_with_name
+
+    def held_save(*args, **kwargs):
+        entered.set()
+        assert release.wait(8)
+        return save_fit(*args, **kwargs)
+
+    with patch.object(source_preview, "save_source_fit_with_name", side_effect=held_save):
+        save.click()
+        try:
+            wait_until(entered.is_set, "save to start in the background")
+            assert not select_all.isEnabled() and not deselect_all.isEnabled()
+            save.click()
+        finally:
+            release.set()
+        wait_until(fit.isEnabled, "picker to finish saving")
+    assert select_all.isEnabled() and deselect_all.isEnabled()
     created = wait_until(lambda: preset_ids() - before, "one named preset saved")
     new_id, = created
-    wait_until(fit.isEnabled, "picker to finish saving")
     preset = col._backend.get_deck_config(new_id)
     assert preset.name == "Science classes"
-    assert preset.config.fsrs_params_6 == expected and preset.config.param_search == ""
+    assert preset.config.fsrs_params_6 == expected_revised and preset.config.param_search == ""
     assert assignments() == old_assignments
     assert not col.decks.get_deck_configs_for_update(biology).fsrs
 
+    select_all.click()
+    search.clear()
     fit.click()
     wait_until(params.isVisible, "second fit result")
     assert targets.currentText() == "Leave unassigned"

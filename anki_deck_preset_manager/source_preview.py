@@ -115,11 +115,13 @@ class SourcePreview(QDialog):
         search_label = QLabel("&Search")
         search_label.setBuddy(self._search)
         self._select_all = QPushButton("Select all")
-        self._select_all.setAutoDefault(False)
+        self._deselect_all = QPushButton("Deselect all")
         search_row = QHBoxLayout()
         search_row.addWidget(search_label)
         search_row.addWidget(self._search, 1)
-        search_row.addWidget(self._select_all)
+        for button in (self._select_all, self._deselect_all):
+            button.setAutoDefault(False)
+            search_row.addWidget(button)
 
         source_pane = QWidget()
         source_layout = QVBoxLayout(source_pane)
@@ -255,7 +257,12 @@ class SourcePreview(QDialog):
         layout.addWidget(buttons)
 
         self._search.textChanged.connect(self._filter_presets)
-        self._select_all.clicked.connect(self._check_visible_presets)
+        self._select_all.clicked.connect(
+            lambda: self._set_visible_preset_checks(Qt.CheckState.Checked)
+        )
+        self._deselect_all.clicked.connect(
+            lambda: self._set_visible_preset_checks(Qt.CheckState.Unchecked)
+        )
         self._presets.itemChanged.connect(self._update_contributions)
         self._name.textChanged.connect(self._preset_name_changed)
         self._new_deck_name.textChanged.connect(self._update_controls)
@@ -473,11 +480,11 @@ class SourcePreview(QDialog):
             item.setHidden(query not in item.data(PRESET_NAME).casefold())
         self._update_controls()
 
-    def _check_visible_presets(self) -> None:
+    def _set_visible_preset_checks(self, state: Qt.CheckState) -> None:
         with QSignalBlocker(self._presets):
             for item in self._preset_items():
                 if not item.isHidden():
-                    item.setCheckState(Qt.CheckState.Checked)
+                    item.setCheckState(state)
         self._update_contributions()
 
     def _update_contributions(self) -> None:
@@ -575,7 +582,8 @@ class SourcePreview(QDialog):
         self._presets.setEnabled(not busy)
         self._search.setEnabled(self._group_to_load is None)
         any_visible = any(not item.isHidden() for item in self._preset_items())
-        self._select_all.setEnabled(not busy and any_visible)
+        for button in (self._select_all, self._deselect_all):
+            button.setEnabled(not busy and any_visible)
         self._no_matches.setVisible(not any_visible)
         self._fit_button.setEnabled(not busy and not self._inventory_error and bool(self._scope))
         self._visualize_button.setEnabled(
