@@ -1,10 +1,10 @@
 # Coding best practices for AI authors and reviewers
 
-Use these standards to implement and evaluate the change described in the agreed brief. Match the depth of design and verification to the size of the change and the cost of failure. The [software development workflow](AGENTS.md) governs assignments, handoffs, and review decisions.
+Use these standards to implement and evaluate the change requested by the user. Match the depth of design and verification to the size of the change and the cost of failure. The [software development workflow](AGENTS.md) governs assignments, handoffs, and review decisions.
 
 ## Author
 
-- [ ] **Check the brief against the repository.** Compare the agreed brief, including its acceptance criteria, with applicable repository instructions, implementation, callers, and tests. Identify behavior that callers rely on and any performance, reliability, or usability requirements that affect the design.
+- [ ] **Check fidelity and repository context.** Before editing, compare the brief and any coverage table with the original task wording and applicable clarifications. Resolve discrepancies through [alignment](AGENTS.md#align-the-request). Compare the agreed brief, including its acceptance criteria, with applicable repository instructions, implementation, callers, and tests. Identify behavior that callers rely on and any performance, reliability, or usability requirements that affect the design.
 - [ ] **Choose the smallest design that meets the requirements.** Identify the component that owns the behavior and how callers reach it through the normal entry point. Reuse existing language, interfaces, abstractions, and tested components where they fit. Justify each new dependency or extension point with a concrete requirement.
 - [ ] **Keep feature UI together.** Keep feature-specific UI and form validation in the feature. Keep Anki hooks and collection open and close handling in session coordination.
 - [ ] **Share identical Anki operations.** Reuse native API request construction or failed Undo cleanup when callers need the same behavior. Keep each caller's validation, transaction boundaries, and the conditions that trigger cleanup explicit.
@@ -38,12 +38,13 @@ For either workspace, record the revision and any setup difference that affects 
 
 ## Behavior reviewer
 
-1. **Derive expected behavior independently.** Use the shared agreed brief to identify expected outcomes and meaningful edge cases before consulting the author’s account.
-2. **Compare observed and expected behavior.** Exercise the change through its normal entry point where feasible. Check whether the tests assert the expected outcomes, including the edge cases that matter to callers.
+1. **Derive expected behavior independently.** Follow [independent behavior review](AGENTS.md#independent-behavior-review). From the original wording and clarifications, record ordinary cases, material boundaries, failure conditions and expected results, including any bug trigger. Identify uncertainties explicitly.
+2. **Check the brief.** Compare the independent record and verbatim requirements with the brief, criteria and any coverage table. Flag omissions, weakened constraints, unsupported additions and material ambiguities through [alignment](AGENTS.md#align-the-request). Retain the original record when documenting resolutions.
+3. **Compare observed and expected behavior.** Exercise the change through its normal entry point where feasible. Check whether the tests assert the expected outcomes, including the edge cases that matter to callers.
 
 ## Code reviewer
 
-1. **Trace correctness and compatibility.** Read the diff, affected callers, and dependencies against the agreed requirements. Inspect the data and control flow through relevant failure paths. Identify regressions the change could introduce and determine whether the tests would detect them.
+1. **Trace correctness and compatibility.** Read the diff, affected callers, and dependencies against the original task wording and applicable clarifications. Check the brief and any coverage table against those requirements and report discrepancies through [alignment](AGENTS.md#align-the-request). Inspect the data and control flow through relevant failure paths. Identify regressions the change could introduce and determine whether the tests would detect them.
 2. **Assess design and maintenance cost.** Use the [author standards](#author) to evaluate implementation choices. Look for avoidable complexity, duplicate behavior, misleading names or comments, and hidden environment assumptions. Judge portability and capacity against supported platforms and expected workloads. For release changes, inspect version assumptions, the verification environment, and rollback.
 3. **Verify the highest-risk claims independently.** Check whether the tests exercise the relevant paths and would catch the defect or missing behavior. Look for assertions coupled to implementation details, excessive mocking, and fragile setup. Run focused checks where possible. Distinguish observations from conclusions drawn by reading the code.
 
