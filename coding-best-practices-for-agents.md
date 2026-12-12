@@ -9,10 +9,25 @@ Use these standards to implement and evaluate the change requested by the user. 
 - [ ] **Keep feature UI together.** Keep feature-specific UI and form validation in the feature. Keep Anki hooks and collection open and close handling in session coordination.
 - [ ] **Share identical Anki operations.** Reuse native API request construction or failed Undo cleanup when callers need the same behavior. Keep each caller's validation, transaction boundaries, and the conditions that trigger cleanup explicit.
 - [ ] **Preserve caller contracts.** Trace affected interfaces and data assumptions. Preserve behavior outside the requested change. Where an operation can fail partway, be retried, or run concurrently, check that the resulting state remains valid.
-- [ ] **Make the code readable in context.** Use descriptive names, local conventions, and direct control flow. Explain non-obvious decisions and invariants in comments. Use the existing configuration mechanism for environment-specific values. Update documentation when the change affects how people use, develop, or operate the software.
+- [ ] **Make the code readable in context.** Use descriptive names, local conventions, and direct control flow. Explain non-obvious decisions and invariants in comments. Use the existing configuration mechanism for environment-specific values. Follow the [documentation impact check](#documentation-impact) before handoff.
 - [ ] **Choose checks that demonstrate the change.** Plan verification before editing. Follow the [test-driven development workflow](AGENTS.md#test-driven-development) for new or changed software behavior, including bug fixes. For a pure refactor, exercise the behavior callers rely on and add or update tests for concrete gaps in regression coverage. For documentation-only changes, run applicable documentation checks.
 - [ ] **Produce a verification record.** Follow the [verification workflow](AGENTS.md#implement-and-verify) to identify required checks. Use the documented toolchain for required and additional checks. Use the [verification workspace](#verification-workspace) for the final required checks. Record each check’s command, whether it is required, and whether it passed, failed, or could not run. Note why a check could not run. Inspect warnings even when checks succeed. Fix warnings introduced by the change and rerun affected checks, or record any remaining warning with its location and rationale. Distinguish failures introduced by the change from baseline failures and setup blockers.
 - [ ] **Check release impact when applicable.** Keep installation artifacts minimal and deployment automation repeatable. For incremental updates, verify the expected starting version. Verify in a production-like environment, stage higher-risk changes, and document rollback, including data and configuration implications.
+
+## Documentation impact
+
+Check and update only the guidance affected by the change.
+
+- For user-facing changes, check the [README](README.md) and [unreleased notes](RELEASE-GUIDELINES.md#unreleased-changes).
+- For setup or verification changes, check the [developer guide](DEVELOPMENT.md) and [CI guidelines](CI-GUIDELINES.md).
+- For Anki API or behavior changes, check the [Anki development reference](ANKI-DEVELOPMENT.md).
+- For workflow or engineering standards changes, check the [agent workflow](AGENTS.md) and [author and reviewer standards](#coding-best-practices-for-ai-authors-and-reviewers).
+
+## Native Anki compatibility
+
+Support claims about native behavior with Anki documentation, upstream source or a controlled native experiment for the exact Anki release in question. Add-on code and tests alone cannot establish parity. Mark unsupported claims as unverified.
+
+For substantial compatibility work, record the release, source references or experiment setup, expected native behavior, intentional exceptions, observed discrepancies, remaining uncertainty, and checks and results in the [verification record](AGENTS.md#implement-and-verify) or [audit record](AGENTS.md#audit-existing-work).
 
 ## Testing
 
