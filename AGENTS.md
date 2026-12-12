@@ -4,6 +4,18 @@ The chat where the user sends prompts is the administrator. It owns the request 
 
 Maintain the shared workflow in this file. Maintain technical standards in [Coding best practices for AI authors and reviewers](coding-best-practices-for-agents.md). Link to the section that owns a rule wherever another step depends on it. Keep component-specific instructions in the component’s own `AGENTS.md` and read any that apply to the files you touch.
 
+## Choose a workflow
+
+Use all applicable rows. Repository changes follow [alignment](#align-the-request), [assignment setup](#set-up-the-assignment), [verification](#implement-and-verify), [review](#review-and-repair) and [delivery](#integrate-and-deliver).
+
+| Task | Additional guidance |
+| --- | --- |
+| Software changes | Follow [test-driven development](#test-driven-development) and select [required checks](CI-GUIDELINES.md#required-local-checks). |
+| Documentation only | Choose [documentation checks](CI-GUIDELINES.md#required-local-checks) for the edit. |
+| Audit | [Inspect the baseline read-only](#audit-existing-work). Assign repairs separately. |
+| Release preparation | [Choose the version](#release-versioning) and [prepare and verify the candidate](RELEASE-GUIDELINES.md#select-the-release-candidate). |
+| Publication | With user authorization, follow the selected [GitHub](RELEASE-GUIDELINES.md#publish-on-github) or [AnkiWeb](RELEASE-GUIDELINES.md#publish-on-ankiweb) instructions and [record the release](RELEASE-GUIDELINES.md#record-the-release-and-recover-from-failures). |
+
 ## Align the request
 
 - Handle status questions, discussion, and read-only reviews directly. For work that changes the repository, including documentation, configuration, and tests, assign a read-only intention alignment agent. For a mixed request, send the portion that requires changes.
@@ -43,7 +55,7 @@ pinned collection and Desktop acceptance checks for the candidate.
 
 ### Anki add-on development
 
-Use the [Anki development reference](ANKI-DEVELOPMENT.md) for API details and examples.
+Use the [Anki development reference](ANKI-DEVELOPMENT.md) for API details and examples. Apply the [native compatibility standard](coding-best-practices-for-agents.md#native-anki-compatibility) when making or reviewing compatibility claims.
 
 - Distinguish shared preset edits, deck assignments, and deck-specific overrides. Make the affected decks and any material effects on sync or scheduling clear.
 - Access the collection only while it is open. Scope deck and preset lookups to the active collection and refresh collection-specific state when the profile changes.
@@ -101,7 +113,16 @@ Use this protocol for every repository-changing assignment, including merge assi
 
 The administrator defines what the audit should establish, records the exact baseline commit or fixed draft, and identifies the scope and any exclusions. Auditors inspect that version read-only and report what they examined, including any gaps, with enough evidence for the administrator to verify each finding.
 
+For substantial software audits, assign two read-only auditors in fresh contexts with the same requirements, baseline revision, scope and exclusions. Each submits a separate report to the administrator before seeing the other’s findings.
+
+- The behavior auditor derives expected outcomes from requirements and [native evidence](coding-best-practices-for-agents.md#native-anki-compatibility) where relevant, then compares them with observable behavior and test assertions.
+- The implementation auditor traces entry points, callers, dependencies and failure paths, checking whether tests exercise those paths and detect defects.
+
+The administrator verifies each report against the baseline, consolidates duplicates while retaining both reports’ references, and investigates disagreements against the requirements and evidence. Record the resolution or what evidence is still missing. Only verified findings proceed to repair.
+
 Keep a dated audit record in the existing tracker or assignment record. Include the baseline, scope and coverage, evidence such as file and symbol locations or check results, and the administrator’s verification and disposition of each finding. Record unresolved questions and what would settle them. Close the audit after accounting for the full scope and recording every finding’s disposition. Use verified findings that require repair as inputs to the [assignment workflow](#align-the-request). Track repair and approval separately under the [review protocol](#review-and-repair).
+
+For each repair, give the [alignment agent](#align-the-request) the audited revision, location, trigger, observed behavior and consequence, expected observable outcome and acceptance criteria, and known callers and dependencies.
 
 Preserve the audited baseline and mark the affected scope for re-audit if later changes affect audited work or its substantive dependencies. Record any follow-up audit against the revision and scope actually examined.
 
