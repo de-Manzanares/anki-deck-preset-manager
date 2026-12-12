@@ -1,4 +1,4 @@
-"""Count Anki cards whose first recorded study started in a calendar window."""
+"""Count graded transitions out of New in a calendar window."""
 
 from __future__ import annotations
 
@@ -25,10 +25,12 @@ JOIN cards AS c ON c.id = start.cid
 WHERE start.id >= ? AND start.id < ?
     AND start.type = 0 AND start.ease BETWEEN 1 AND 4
     AND start.lastIvl = 0
-    AND NOT EXISTS (
-        SELECT 1 FROM revlog AS r
-        WHERE r.cid = start.cid AND r.id < start.id AND {SCHEDULING_ANSWER_SQL}
-    )
+    AND coalesce((
+        SELECT r.type = 4 FROM revlog AS r
+        WHERE r.cid = start.cid AND r.id < start.id
+          AND ((r.type = 4 AND r.factor = 0) OR ({SCHEDULING_ANSWER_SQL}))
+        ORDER BY r.id DESC LIMIT 1
+    ), 1)
 """
 
 
@@ -66,8 +68,9 @@ def read_new_cards_admitted(
     upper = cutoffs[-1] / 1000
 
     # A native answer from New has Learning type and a zero previous interval,
-    # even when the answer graduates the card. Earlier real answers of any
-    # type rule out a second start, including when the first start was lost.
+    # even when the answer graduates the card. Zero-minute steps can repeat
+    # that signature, so require the first scheduling answer since the last
+    # native reset (manual entry with zero factor), or in the entire history.
     stop_ms = min(cutoffs[-1], int(now * 1000) + 1)
     deck_names = {deck.id: deck.name for deck in col.decks.all_names_and_ids(include_filtered=False)}
     deck_counts: Counter[int] = Counter()

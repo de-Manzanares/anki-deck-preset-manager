@@ -172,7 +172,47 @@ class NewCardsAdmittedTest(unittest.TestCase):
         self.assertEqual(sum(report.daily), report.total)
         self.assertEqual(report.total, 15)
 
-    def test_earlier_history_prevents_restart_and_manual_placement_is_not_study(self):
+    def test_each_restart_counts_on_its_study_day_in_the_current_deck_and_preset(self):
+        col = self.col
+        destination = add_deck(col, "Destination", col.decks.add_config_returning_id("Moved"))
+        boundary = int(datetime(2024, 3, 15, 4).timestamp() * 1000)
+        card = self.card()
+        self.answer(card, 4)
+        for index, fsrs in enumerate((False, True)):
+            col.set_config("fsrs", fsrs)
+            col.sched.schedule_cards_as_new([card.id], reset_counts=fsrs)
+            card.load()
+            self.assertEqual(self.counts(now=time.time() + 1), {"Default": index + 1})
+            self.answer(card, 1)
+            self.assertEqual(card.type, 1)
+            self.answer(card, 3)
+        # Place the initial admission just before rollover and both restarts after.
+        ids = col.db.list("SELECT id FROM revlog WHERE cid = ? ORDER BY id", card.id)
+        for offset, row_id in enumerate(ids, start=-1):
+            col.db.execute("UPDATE revlog SET id = ? WHERE id = ?", boundary + offset, row_id)
+        col.set_deck([card.id], destination)
+        report = read_new_cards_admitted(col, 1, now=self.now)
+        self.assertEqual(report.rows, (("Destination", 3),))
+        self.assertEqual(report.preset_rows, (("Moved", 3),))
+        self.assertEqual(report.total, 3)
+        self.assertEqual({report.start + timedelta(days=i): count
+                          for i, count in enumerate(report.daily) if count},
+                         {date(2024, 3, 14): 1, date(2024, 3, 15): 2})
+        col.remove_notes([card.nid])
+        self.assertEqual(self.counts(), {})
+
+    def test_undo_reanswer_leaves_only_original_admission(self):
+        card = self.card()
+        self.answer(card, 4)
+        self.col.sched.schedule_cards_as_new([card.id], reset_counts=False)
+        card.load()
+        self.answer(card, 4)
+        now = time.time() + 1
+        self.assertEqual(self.counts(now=now), {"Default": 2})
+        self.col.undo()
+        self.assertEqual(self.counts(now=now), {"Default": 1})
+
+    def test_restart_after_earlier_history_outside_period(self):
         reset = self.card()
         self.answer(reset, 4)
         self.col.sched.schedule_cards_as_new([reset.id], reset_counts=True)
@@ -184,15 +224,23 @@ class NewCardsAdmittedTest(unittest.TestCase):
             "UPDATE revlog SET id = ? WHERE id = ?", int(self.recent * 1000), last_id,
         )
 
+        self.assertEqual(self.counts(), {"Default": 1})
+        self.assertEqual(self.counts(3), {"Default": 2})
+
+    def test_only_grading_from_new_counts_after_manual_placement(self):
         manual = self.card()
         self.col.sched.set_due_date([manual.id], "1")
         manual.load()
         self.answer(manual, 3)
+        self.assertEqual(self.counts(now=time.time() + 1), {})
         self.col.sched.schedule_cards_as_new([manual.id])
         manual.load()
         self.answer(manual, 4)
         self.place_history(manual, self.recent)
 
+        self.assertEqual(self.counts(), {"Default": 1})
+
+    def test_missing_first_answer_does_not_turn_learning_into_admission(self):
         incomplete = self.card()
         self.answer(incomplete, 1)
         self.answer(incomplete, 3)
@@ -201,6 +249,9 @@ class NewCardsAdmittedTest(unittest.TestCase):
         )
         self.place_history(incomplete, self.recent)
 
+        self.assertEqual(self.counts(), {})
+
+    def test_restart_counts_despite_missing_first_answer(self):
         prior_review = self.card()
         self.answer(prior_review, 4)
         self.answer(prior_review, 3)
@@ -212,8 +263,7 @@ class NewCardsAdmittedTest(unittest.TestCase):
         self.answer(prior_review, 4)
         self.place_history(prior_review, self.recent)
 
-        self.assertEqual(self.counts(), {})
-        self.assertEqual(self.counts(3), {"Default": 1})
+        self.assertEqual(self.counts(), {"Default": 1})
 
     def test_no_learning_steps_deletion_and_native_undo(self):
         deck = self.deck("No steps")
@@ -245,8 +295,14 @@ class NewCardsAdmittedTest(unittest.TestCase):
         self.assertEqual(self.col.db.first(
             "SELECT ivl, lastIvl FROM revlog WHERE cid = ?", card.id,
         ), [0, 0])
+        self.answer(card, 1)
+        self.answer(card, 3)
+        self.assertEqual(self.counts(now=time.time() + 1), {"Zero steps": 1})
+        self.col.sched.schedule_cards_as_new([card.id], reset_counts=False)
+        card.load()
+        self.answer(card, 1)
         self.place_history(card, self.recent)
-        self.assertEqual(self.counts(), {"Zero steps": 1})
+        self.assertEqual(self.counts(), {"Zero steps": 2})
 
     def test_daily_counts_follow_study_cutoffs_and_current_home_deck(self):
         moved_to = self.deck("Current home")

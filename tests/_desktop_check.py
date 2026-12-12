@@ -1939,7 +1939,7 @@ class DesktopCheck:
 
             for name, preset_name, count in (
                 ("Admitted A", "Preset A", 2),
-                ("Admitted B", "Preset B", 11),
+                ("Admitted B", "Preset B", 10),
                 ("Admitted C::Nested", "Preset C", 1),
             ):
                 preset = col.decks.add_config_returning_id(preset_name)
@@ -1955,6 +1955,12 @@ class DesktopCheck:
                     card = note.cards()[0]
                     card.start_timer()
                     col.sched.answerCard(card, 4)
+                    if name == "Admitted B" and i == 0:
+                        # Ten surviving cards contribute eleven admissions today.
+                        col.sched.schedule_cards_as_new([card.id], reset_counts=False)
+                        card.load()
+                        card.start_timer()
+                        col.sched.answerCard(card, 4)
                     days_ago = 60 if name.endswith("Nested") else 2 if name.endswith(" A") else 0
                     if days_ago:
                         previous_day = datetime.combine(
@@ -2155,6 +2161,7 @@ class DesktopCheck:
                     }})()
                 """)
 
+            assert label_contains("The first answer after each reset counts again.")
             first_day = datetime.fromisoformat(next(
                 label.text().splitlines()[0].split(" to ")[0]
                 for label in report.findChildren(QLabel) if "13 cards admitted" in label.text()

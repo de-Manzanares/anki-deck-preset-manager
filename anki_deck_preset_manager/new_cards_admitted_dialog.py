@@ -1,4 +1,4 @@
-"""Display the active collection's first recorded study counts."""
+"""Display the active collection's admissions from New."""
 
 from __future__ import annotations
 
@@ -294,7 +294,10 @@ class NewCardsAdmittedDialog(QDialog):
         self._accepted_report = report
         count = report.total
         noun = "card" if count == 1 else "cards"
-        self._summary.setText(f"{report.start} to {report.end}\n{count:,} {noun} admitted")
+        self._summary.setText(
+            f"{report.start} to {report.end}\n{count:,} {noun} admitted. "
+            "The first answer after each reset counts again."
+        )
         self._show_table(report)
 
         try:

@@ -350,10 +350,12 @@ review limits, and sibling burying can delay introductions.
 ## New Cards Admitted
 
 Choose **Tools → Deck Preset Manager → New Cards Admitted** in Anki. The report
-shows how many cards in the active profile first entered Learning or Review
-through a graded answer from New. It works with FSRS on or off. Later answers,
-resets and restarts, preview-only study, and manually setting due dates do not
-add to the count.
+counts each graded answer that moves a card from New into Learning or Review
+in the active profile. If you reset a card to New and study it again, it counts
+again on the day you grade it, even if you kept its repetition count. Both
+admissions count if they fall in the same period. A reset alone, subsequent
+learning or review answers, preview-only study, and manually setting due dates
+do not add to the count. The report works with FSRS on or off.
 
 Use the period radio buttons above the chart to choose **1 month** (the default),
 **3 months**, **6 months**, **9 months**, or **12 months**. The period begins on
@@ -381,7 +383,7 @@ selected period and grouping.
 The total covers surviving cards. **Deck** shows each current home deck's full
 path and counts its direct admissions. A card studied in a filtered deck
 counts toward its home deck, and a moved card follows its current home deck.
-**Preset** combines cards from decks that currently use the same preset
+**Preset** combines admissions from decks that currently use the same preset
 directly and shows its current name. A deck whose assigned preset is
 unavailable contributes to **Missing preset**. The table starts with the
 highest count first. Click either heading to sort by that column.

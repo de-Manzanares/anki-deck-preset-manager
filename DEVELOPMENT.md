@@ -44,7 +44,7 @@ Run these commands from the repository root in the selected environment.
   deck assignments, existing- and new-deck path suggestions, name collisions,
   and the visualizer URL for a valid draft. Other tests check native
   optimization scope, forecast scenarios, projection limits, and trend fits.
-  New Cards Admitted checks use native answers and cover first transitions,
+  New Cards Admitted checks use native answers and cover starts and restarts,
   home deck attribution, and study-day boundaries. The tests import `aqt` and
   Qt without launching Desktop.
 
