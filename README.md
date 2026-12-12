@@ -442,7 +442,8 @@ introductions and their follow-ups change which cards fit in the scenario.
 **New-card policy** controls introductions across the collection.
 **Saved rates across the collection** uses current new-card limits and is
 the default for each new window. **No introductions anywhere** shows the
-workload without new cards, including those reset to New. **Custom rate for a deck**
+workload from learning, relearning, and review cards only. It excludes cards
+reset to New. **Custom rate for a deck**
 shows the top-level deck, **Introductions per day**, and **Use saved rates
 outside this deck tree** controls. Choose any eligible top-level deck and
 set a shared maximum for it and its ordinary subdecks. This rate replaces

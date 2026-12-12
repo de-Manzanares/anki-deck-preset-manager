@@ -96,7 +96,7 @@ class ForecastViewTest(TestCase):
         for deck, interval in ((self.parent, 1), (self.child, 2), (self.deep, 3), (self.later, 4)):
             self._initial_interval(self.col.decks.get_legacy(deck)["conf"], interval)
 
-        # A filtered card and a reviewed card in the new queue are ineligible.
+        # The filtered card stays out. A reset card adds a fifth introduction.
         filtered = self.col.decks.new_filtered("Filtered forecast")
         add_card(filtered)
         reviewed = add_card(self.deep)
@@ -112,7 +112,7 @@ class ForecastViewTest(TestCase):
         inputs = read_forecast_inputs(self.col)
 
         bars = project_view(inputs, 8, self.parent, 1).days
-        self.assertEqual([introduced for _, introduced, _ in bars], [1, 1, 1, 1, 0, 0, 0, 0])
+        self.assertEqual([introduced for _, introduced, _ in bars], [1, 1, 1, 1, 1, 0, 0, 0])
         self.assertEqual(bars[:3], ((0, 1, 0), (0, 1, 1), (0, 1, 0)))
         self.assertEqual(bars[5][2], 1)
         self.assertGreaterEqual(bars[7][2], 1)
