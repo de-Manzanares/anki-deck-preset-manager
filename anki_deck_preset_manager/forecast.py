@@ -317,7 +317,7 @@ def _gather_root(
 def _gather_new_cards(
     snapshot: ForecastSnapshot,
     root: DeckId,
-    unseen: dict[tuple[DeckId, CardId], None],
+    stock: dict[tuple[DeckId, CardId], None],
     day: _StudyDay,
     tree: _DeckTree,
     can_gather: Callable[[CardId, DeckId, int], bool],
@@ -325,14 +325,14 @@ def _gather_new_cards(
     cancelled: Callable[[], bool] | None,
 ) -> None:
     space = day.limits.new_space
-    if not unseen or not space(root):
+    if not stock or not space(root):
         return
 
     priority = snapshot.decks[root].new_gather
-    candidates_new: Iterable[tuple[DeckId, CardId]] = unseen
+    candidates_new: Iterable[tuple[DeckId, CardId]] = stock
     if priority in (3, 4, 5):
         salt = ((snapshot.clock.today + day.index) * 2654435761) & 0xffffffff
-        candidates_new = sorted(unseen, key=lambda entry: _new_card_order(
+        candidates_new = sorted(stock, key=lambda entry: _new_card_order(
             priority, tree.ranks, snapshot.cards, entry, salt,
         ))
     introduced = []
@@ -354,7 +354,7 @@ def _gather_new_cards(
                 QUEUE_TYPE_NEW, day.start, 0, day.index,
             ))
     for entry in introduced:
-        del unseen[entry]
+        del stock[entry]
 
 
 def _answer_root(
@@ -462,7 +462,8 @@ def simulate_forecast(
                     card.queue, card.due_at, card.interval,
                 ))
         if daily_introductions.get(root, int(saved_rates)):
-            queues.stock.update(dict.fromkeys((deck_id, card_id) for card_id in deck.unseen_card_ids))
+            for cohort in (deck.unseen_card_ids, deck.reset_card_ids):
+                queues.stock.update(dict.fromkeys((deck_id, card_id) for card_id in cohort))
     for root, queues in queues_by_root.items():
         heapify(queues.pending)
         priority = snapshot.decks[root].new_gather

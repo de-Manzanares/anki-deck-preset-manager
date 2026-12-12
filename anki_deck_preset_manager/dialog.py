@@ -315,6 +315,8 @@ class _PresetSession:
         if self._timeline is None:
             self._timeline = NewCardTimelineDialog(self._mw, self._mw, col)
             self._timeline.finished.connect(self._timeline_closed)
+        else:
+            self._timeline.refresh()
         _show_window(self._timeline)
 
     def _timeline_closed(self) -> None:

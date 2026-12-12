@@ -2568,6 +2568,23 @@ class DesktopCheck:
             click_header(3)
             assert text_rows(table) == [zeta, alpha, beta, child]
 
+            # No operation hook here. Reopening the menu must read current stock.
+            card = col.get_card(col.find_cards(f'deck:"{zeta}"')[0])
+            card.start_timer()
+            col.sched.answerCard(card, 4)
+            assert self.open_new_card_timeline() is timeline
+            wait_until(lambda: text_rows(table, 1) == ["18", "10", "2", "2"],
+                       "the studied card leaving the timeline")
+            col.sched.schedule_cards_as_new([card.id], reset_counts=True)
+            assert self.open_new_card_timeline() is timeline
+            wait_until(lambda: text_rows(table, 1) == ["19", "10", "2", "2"],
+                       "the reset card returning to the timeline")
+            assert header.sortIndicatorSection() == 3
+            assert header.sortIndicatorOrder() == Qt.SortOrder.DescendingOrder
+            assert text_rows(table) == [zeta, alpha, beta, child]
+
+            col.undo()  # Reset
+            col.undo()  # Answer and today’s study count
             zeta_deck = col.decks.get_legacy(roots[-1])
             zeta_deck["newLimitToday"] = {"limit": 9, "today": col.sched.today}
             col.decks.update_dict(zeta_deck)

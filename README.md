@@ -325,7 +325,11 @@ Choose **Tools → Deck Preset Manager → New Card Timeline** in Anki. Enable F
 in Anki's Deck Options to use the timeline. The table lists ordinary decks
 with eligible new cards, their remaining counts, their saved daily rates,
 and the study days needed to introduce those cards. Each row uses the full
-deck path and counts only cards owned by that deck.
+deck path and counts only cards owned by that deck. The count includes
+cards reset to New, even when you keep their repetition counts, and buried
+new cards. It excludes suspended cards and cards in filtered decks.
+Choose the menu command again to refresh the open window without losing
+your sort order.
 
 The daily rate uses the **This deck** limit when set and otherwise uses the
 **Preset** limit. Hover over the rate when today's remaining allowance differs
@@ -414,9 +418,10 @@ the collection forecast visible with all bars muted. You can adjust the
 selection and choose the group again to restore it.
 
 The chart counts each card once per study day even if you answer
-it several times. Each bar shows cards you’ve studied before the
-forecast starts, those first introduced that day, and follow-ups
-on cards introduced earlier in the forecast. Within each category, the
+it several times. Each bar shows cards already in learning, relearning,
+or review when the forecast starts, new cards introduced that day, and
+follow-ups on cards introduced earlier in the forecast. Cards reset to New
+count as introductions when studied again in the forecast. Within each category, the
 stronger shade shows cards in the selected presets and the muted shade shows
 the rest of the collection. Bar heights, the vertical scale, and both trend
 lines always reflect the entire collection. Bars represent one study day
@@ -437,7 +442,7 @@ introductions and their follow-ups change which cards fit in the scenario.
 **New-card policy** controls introductions across the collection.
 **Saved rates across the collection** uses current new-card limits and is
 the default for each new window. **No introductions anywhere** shows the
-workload from cards you have already studied. **Custom rate for a deck**
+workload without new cards, including those reset to New. **Custom rate for a deck**
 shows the top-level deck, **Introductions per day**, and **Use saved rates
 outside this deck tree** controls. Choose any eligible top-level deck and
 set a shared maximum for it and its ordinary subdecks. This rate replaces

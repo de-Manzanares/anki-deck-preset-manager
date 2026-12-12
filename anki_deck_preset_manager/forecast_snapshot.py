@@ -119,6 +119,7 @@ class DeckForecastSnapshot:
     settings: FsrsSettings | None
     scheduled_cards: tuple[ScheduledCard, ...]
     unseen_card_ids: tuple[CardId, ...]
+    reset_card_ids: tuple[CardId, ...]
     path: str
     new: Limit
     reviews: Limit
@@ -297,34 +298,35 @@ def capture_forecast_snapshot(col: Collection, *, now: int | None = None) -> For
     buried_queues = (QUEUE_TYPE_SIBLING_BURIED, QUEUE_TYPE_MANUALLY_BURIED)
     rows = col.db.all(
         f"""
-        SELECT c.id, c.did, c.nid, c.ord, c.queue, c.type, c.due, c.ivl, fnvhash(c.id, c.mod)
+        SELECT c.id, c.did, c.nid, c.ord, c.queue, c.type, c.due, c.ivl, fnvhash(c.id, c.mod),
+               CASE WHEN c.type = ? THEN EXISTS (
+                   SELECT 1 FROM revlog AS r WHERE r.cid = c.id AND r.id < ?
+                   AND {SCHEDULING_ANSWER_SQL}
+               ) END
         FROM cards AS c
         WHERE c.odid = 0 AND c.did IN (SELECT value FROM json_each(?))
           AND (
-              c.queue IN (?, ?, ?)
-              OR (c.queue IN (?, ?) AND c.type != ?)
-              OR (c.queue IN (?, ?, ?) AND c.type = ? AND NOT EXISTS (
-                  SELECT 1 FROM revlog AS r WHERE r.cid = c.id AND r.id < ?
-                  AND {SCHEDULING_ANSWER_SQL}
-              ))
+              c.queue IN (?, ?, ?, ?, ?)
+              OR (c.queue = ? AND c.type = ?)
           )
         ORDER BY c.due, c.ord, c.id
         """,
-        dumps(list(assignments)), QUEUE_TYPE_LRN, QUEUE_TYPE_REV, QUEUE_TYPE_DAY_LEARN_RELEARN,
-        *buried_queues, CARD_TYPE_NEW, QUEUE_TYPE_NEW, *buried_queues, CARD_TYPE_NEW,
-        (clock.captured_at + 1) * 1000,
+        CARD_TYPE_NEW, (clock.captured_at + 1) * 1000, dumps(list(assignments)),
+        QUEUE_TYPE_LRN, QUEUE_TYPE_REV, QUEUE_TYPE_DAY_LEARN_RELEARN,
+        *buried_queues, QUEUE_TYPE_NEW, CARD_TYPE_NEW,
     )
     cards = {}
     buried_new = {}
     scheduled = defaultdict(list)
     unseen = defaultdict(list)
+    reset = defaultdict(list)
     states = {
         CARD_TYPE_LRN: State.Learning,
         CARD_TYPE_REV: State.Review,
         CARD_TYPE_RELEARNING: State.Relearning,
     }
 
-    for card_id, deck_id, note_id, ordinal, queue, kind, due, interval, tie_break in rows:
+    for card_id, deck_id, note_id, ordinal, queue, kind, due, interval, tie_break, answered in rows:
         cards[card_id] = StudyCard(card_id, note_id, ordinal, due, tie_break)
         buried = queue in buried_queues
         if buried:
@@ -335,7 +337,8 @@ def capture_forecast_snapshot(col: Collection, *, now: int | None = None) -> For
             else:
                 queue = QUEUE_TYPE_LRN if due > 1_000_000_000 else QUEUE_TYPE_DAY_LEARN_RELEARN
         if queue == QUEUE_TYPE_NEW:
-            unseen[deck_id].append(card_id)
+            cohort = reset if answered else unseen
+            cohort[deck_id].append(card_id)
             if buried and unbury_day:
                 buried_new[card_id] = unbury_day
             continue
@@ -376,7 +379,7 @@ def capture_forecast_snapshot(col: Collection, *, now: int | None = None) -> For
         reviews = deck_limit(deck, "reviewLimit", config["rev"]["perDay"], clock.today) if has_preset else Limit(9999, None, None)
         decks[deck_id] = DeckForecastSnapshot(
             DeckConfigId(int(deck["conf"])), settings[deck_id], tuple(scheduled[deck_id]),
-            tuple(unseen[deck_id]), deck["name"], new, reviews,
+            tuple(unseen[deck_id]), tuple(reset[deck_id]), deck["name"], new, reviews,
             *(stats[deck_id] if has_preset else (0, 0)),
             frozenset(queue for queue, enabled in (
                 (QUEUE_TYPE_NEW, config["new"]["bury"]),

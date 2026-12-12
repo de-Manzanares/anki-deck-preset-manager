@@ -43,7 +43,7 @@ class NewCardTimelineRow:
 def new_card_timeline(snapshot: ForecastSnapshot) -> tuple[NewCardTimelineRow, ...]:
     rows = []
     for deck in snapshot.decks.values():
-        remaining = len(deck.unseen_card_ids)
+        remaining = len(deck.unseen_card_ids) + len(deck.reset_card_ids)
         if not remaining:
             continue
         per_day = deck.new.recurring

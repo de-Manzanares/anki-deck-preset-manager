@@ -160,7 +160,10 @@ Anki’s setting couples the limits. Intraday learning runs independently.
 Burying uses each card’s owning preset and note ID. Cards that cannot
 be studied can return on a later study day with their original due priority.
 Previously buried cards return at rollover. Suspended and filtered-deck
-cards and cards reset to New with prior scheduling history are excluded.
+cards are excluded. The snapshot separates eligible new cards with a prior
+scheduling answer (`reset_card_ids`) from those without one (`unseen_card_ids`).
+The timeline counts both groups. The simulator gathers them together in the
+configured order and starts both as new cards.
 
 Today’s day-based work starts at capture time. Later day-based work starts
 at rollover. Intraday learning uses its timestamp or the session start when

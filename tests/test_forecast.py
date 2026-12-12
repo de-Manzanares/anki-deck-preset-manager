@@ -422,7 +422,56 @@ class ForecastTest(unittest.TestCase):
         self.assertEqual(sum(day.introductions.cards for day in forecast.by_deck[self.second]), 0)
         self.assertEqual(sum(day.introductions.cards for day in forecast.by_deck[self.first]), 2)
 
-    def test_unseen_stock_defers_buried_and_excludes_filtered_suspended_reset_cards(self):
+    def test_native_reset_returns_studied_card_to_timeline_until_undo(self):
+        from anki_deck_preset_manager.forecast_view import new_card_timeline
+        from anki_deck_preset_manager.new_cards_admitted import read_new_cards_admitted
+
+        card = self.col.get_card(self._card(self.child))
+        card.start_timer()
+        self.col.sched.answerCard(card, 4)
+        admitted = read_new_cards_admitted(self.col, 1)
+        self.assertEqual(admitted.total, 1)
+        for clear in (True, False):
+            with self.subTest(reset_counts=clear):
+                self.col.sched.schedule_cards_as_new([card.id], reset_counts=clear)
+                self.assertEqual(self.col.get_card(card.id).reps, 0 if clear else 1)
+                snapshot = capture_forecast_snapshot(self.col)
+                self.assertEqual(read_new_cards_admitted(self.col, 1), admitted)
+                self.col.undo()
+                self.assertFalse(new_card_timeline(capture_forecast_snapshot(self.col)))
+                rows = new_card_timeline(snapshot)
+                self.assertEqual([(r.deck, r.remaining, r.days) for r in rows],
+                                 [("French::Travel", 1, 1)])
+                deck = snapshot.decks[self.child]
+                self.assertEqual(deck.reset_card_ids, (card.id,))
+                self.assertEqual(deck.unseen_card_ids, ())
+                self.assertEqual(deck.scheduled_cards, ())
+
+    def test_reset_and_unseen_cards_share_gather_order_and_limits(self):
+        first, middle, last = [
+            self._card(self.first, queue=QUEUE_TYPE_NEW, due=due) for due in (1, 2, 3)
+        ]
+        for card in (first, last):
+            self._log(card, 1, 3)
+        buried = self._card(self.second, queue=QUEUE_TYPE_SIBLING_BURIED, due=1)
+        self._log(buried, 1)
+        self.col.set_config("lastUnburied", self.today)
+        snapshot = self._capture()
+        seen = {}
+
+        def answer(_scheduler, card, clock, at, _rating):
+            seen[card.card_id] = clock.day_index(at)
+            return card, clock.start_at(3), QUEUE_TYPE_REV
+
+        with patch("anki_deck_preset_manager.forecast.next_review", side_effect=answer):
+            simulate_forecast(snapshot, 3, {})
+            self.assertFalse(seen)
+            result = simulate_forecast(snapshot, 3, {self.first: 1, self.second: 1})
+        self.assertEqual(seen, {first: 0, middle: 1, last: 2, buried: 1})
+        self.assertEqual([day.introductions.cards for day in result.by_deck[self.first]], [1, 1, 1])
+        self.assertEqual([day.introductions.cards for day in result.by_deck[self.second]], [0, 1, 0])
+
+    def test_new_stock_defers_buried_and_excludes_filtered_and_suspended_cards(self):
         borrowed = self._card(self.second, queue=QUEUE_TYPE_REV, due=self.today)
         self._log(borrowed, 1, kind=0)
         filtered = self.col.decks.new_deck_legacy(filtered=True)
@@ -448,16 +497,17 @@ class ForecastTest(unittest.TestCase):
         self.assertNotIn(filtered_id, snapshot.decks)
         self.assertEqual(snapshot.decks[self.second].scheduled_cards, ())
         self.assertEqual(snapshot.decks[self.first].unseen_card_ids, (buried, unseen))
+        self.assertEqual(snapshot.decks[self.first].reset_card_ids, (reset,))
         self.assertEqual(snapshot.buried_new_until, {buried: 1})
         result = simulate_forecast(snapshot, 2, {self.first: 2})
-        self.assertEqual([day.introductions.cards for day in result.by_deck[self.first]], [1, 1])
+        self.assertEqual([day.introductions.cards for day in result.by_deck[self.first]], [2, 1])
         self.col.set_config("lastUnburied", self.today - 1)
         self.assertFalse(self._capture().buried_new_until)
         self.col.set_config("lastUnburied", self.today + 1)
         snapshot = self._capture()
         self.assertEqual(snapshot.buried_new_until, {buried: 2})
         result = simulate_forecast(snapshot, 3, {self.first: 2})
-        self.assertEqual([day.introductions.cards for day in result.by_deck[self.first]], [1, 0, 1])
+        self.assertEqual([day.introductions.cards for day in result.by_deck[self.first]], [2, 0, 1])
         self.assertEqual(snapshot.decks[self.first].scheduled_cards, ())
 
     def test_new_card_timeline_lists_eligible_owning_decks_in_collection_order(self):
@@ -467,12 +517,13 @@ class ForecastTest(unittest.TestCase):
         self._card(close_name)
         self._card(self.first)
         self._card(self.first, queue=QUEUE_TYPE_SIBLING_BURIED, due=0)
-        self._card(self.first, queue=QUEUE_TYPE_SUSPENDED, due=0)
+        self._log(self._card(self.first, queue=QUEUE_TYPE_SUSPENDED, due=0), 1)
         self._card(self.first, queue=QUEUE_TYPE_REV, due=self.today)
         reset = self._card(self.first)
-        self._log(reset, 1)
+        self._log(reset, 1, 2)
         self._card(self.child)
         borrowed = self._card(self.second)
+        self._log(borrowed, 1)
         filtered = self.col.decks.new_deck_legacy(filtered=True)
         filtered["name"] = "Timeline temporary study"
         filtered["terms"][0][0] = "deck:Spanish"
@@ -483,7 +534,7 @@ class ForecastTest(unittest.TestCase):
 
         rows = new_card_timeline(self._capture())
 
-        expected = {self.first: 2, self.child: 1, close_name: 1}
+        expected = {self.first: 3, self.child: 1, close_name: 1}
         self.assertEqual(
             [(row.deck, row.remaining) for row in rows],
             [(deck.name, expected[deck.id]) for deck in self.col.decks.all_names_and_ids()
