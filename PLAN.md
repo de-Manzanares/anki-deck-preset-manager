@@ -150,6 +150,11 @@ acknowledgements cannot publish a frame. A result identical to the
 acknowledged chart state can reuse the current chart. Failures for the
 active request appear in the status area.
 
+The open forecast keeps the current scenario’s per-deck counts for preset
+highlighting. A rate change can reuse the no-new totals for the same
+snapshot, horizon and seed. A new capture or horizon, or closing the dialog,
+clears the result. Reuse across dialog openings remains a separate follow-up.
+
 The default Desktop acceptance run exercises the following behavior.
 
 - Chart rendering for all five horizons, including grouped averages,

@@ -169,6 +169,21 @@ and [Desktop installation checks](RELEASE-GUIDELINES.md#verify-installation-and-
 
 ## Verify the workload simulator
 
+New Card Timeline uses `read_timeline()` in
+[forecast_snapshot.py](anki_deck_preset_manager/forecast_snapshot.py)
+to count eligible new stock, including reset and buried cards. It needs
+the same study clock, saved limits and current counters as Forecast,
+without loading scheduled cards or replaying review history.
+
+[Forecast](anki_deck_preset_manager/forecast_view.py) returns the chart
+series and its completed scenario separately. The dialog retains one
+scenario with sparse counts for each deck and daily no-new totals.
+A highlight change aggregates those counts after collection-wide limits
+and sibling burying. Rate changes can reuse the no-new totals for the same
+snapshot, horizon and seed. Switching to no introductions needs per-deck
+counts for that scenario. A new capture, horizon change or dialog close
+discards the retained scenario. Loading a saved group requests a new capture.
+
 `capture_forecast_snapshot()` in
 [`forecast_snapshot.py`](anki_deck_preset_manager/forecast_snapshot.py)
 reads an open collection as one serialized collection operation. The result

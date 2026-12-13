@@ -103,9 +103,9 @@ files, the Py-FSRS optimizer, and local metadata such as `meta.json`. Retain the
 With the [pinned development environment](DEVELOPMENT.md#set-up-the-test-environment)
 active, run the archive import check from the repository root in the same
 shell. It loads the exact archive without the checkout on Python's import
-path, compares the loaded version with the manifest, loads both charts with their shared JavaScript bridge,
-and runs a scheduling
-transition through the extracted Py-FSRS package.
+path, compares the loaded version with the manifest, loads both charts
+with their shared JavaScript bridge, and runs a scheduling transition
+through the extracted Py-FSRS package.
 
 ```sh
 python -m tests.archive_check "$build_dir/deck-preset-manager-$release_version.ankiaddon"
