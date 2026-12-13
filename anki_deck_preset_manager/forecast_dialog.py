@@ -22,7 +22,9 @@ from aqt.qt import (
 
 from .forecast import FSRS_REQUIRED
 from .forecast_chart import FORECAST_RANGES, TITLE, ForecastChart
-from .forecast_view import ForecastInputs, ForecastSeries, project_view, read_forecast_inputs, top_level_decks
+from .forecast_view import (
+    ForecastInputs, ForecastScenario, ProjectedView, project_view, read_forecast_inputs, top_level_decks,
+)
 from .inventory import Inventory
 from .preset_list import PRESET_ID, PresetList
 from .source_groups import GROUPS_FILENAME, missing_presets_message, read_groups
@@ -251,6 +253,7 @@ class ForecastDialog(QDialog):
         self._col = col
         self._closed = Event()
         self._inputs: ForecastInputs | None = None
+        self._scenario: ForecastScenario | None = None
         self._capturing = False
         self._capture_version = 0
         self._request = 0
@@ -357,6 +360,8 @@ class ForecastDialog(QDialog):
 
     def _finish(self) -> None:
         self._closed.set()
+        self._inputs = None
+        self._scenario = None
         self._rate_timer.stop()
         self._work_timer.stop()
         self._rollover.stop()
@@ -385,6 +390,7 @@ class ForecastDialog(QDialog):
         if not self._active():
             return
         self._capture_version += 1
+        self._scenario = None
         self._inputs = None
         self._source.setEnabled(False)
         self._policy.setEnabled(False)
@@ -460,6 +466,7 @@ class ForecastDialog(QDialog):
 
     def _length_changed(self, _days: int, checked: bool) -> None:
         if checked:
+            self._scenario = None
             self._queue_projection()
 
     def _work(self) -> None:
@@ -538,26 +545,28 @@ class ForecastDialog(QDialog):
         rate = self._rate.value() if custom else 0
         horizon = self._length.checkedId()
         preset_ids = self._presets.preset_ids
+        previous = self._scenario
         cancelled = self._projecting = Event()
 
-        def calculate(_col: Collection | None) -> ForecastSeries:
+        def calculate(_col: Collection | None) -> ProjectedView:
             return project_view(
                 inputs, horizon, source, rate, all_top_level=all_top_level,
-                preset_ids=preset_ids, cancelled=cancelled.is_set,
+                preset_ids=preset_ids, cancelled=cancelled.is_set, previous=previous,
             )
 
-        def finished(days: ForecastSeries | None, error: Exception | None = None) -> None:
+        def finished(view: ProjectedView | None, error: Exception | None = None) -> None:
             if not self._active():
                 return
             self._projecting = None
             if request != self._request:
                 self._work_timer.start(0)
                 return
-            if days is None:
+            if view is None:
                 self._show_failure(f"Unable to load {TITLE}. {error}")
                 return
             first_date = datetime.fromtimestamp(inputs.snapshot.clock.start_at(0)).date()
-            self._chart.set_days(request, days, first_date)
+            self._scenario = view.scenario
+            self._chart.set_days(request, view.series, first_date)
 
         QueryOp(parent=self, op=calculate, success=finished).without_collection().failure(
             lambda error: finished(None, error)

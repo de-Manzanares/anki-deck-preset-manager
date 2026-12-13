@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 from pathlib import Path
 
 from anki.decks import DEFAULT_DECK_CONF_ID
@@ -63,8 +64,12 @@ def forecast_preset_search(desktop: DesktopCheck):
     QTest.keyClick(search, Qt.Key.Key_Return)
     assert dialog.isVisible(), "Enter in the search field must keep the forecast open"
     assert {key for key, item in entries.items() if not item.isHidden()} == {language, travel}
-    deselect.click()
-    expect_count(4)
+    from anki_deck_preset_manager import forecast_view
+
+    with patch.object(forecast_view, "simulate_forecast", wraps=forecast_view.simulate_forecast) as simulate:
+        deselect.click()
+        expect_count(4)
+        simulate.assert_not_called()
     desktop.toggle_forecast_preset(presets, entries[language])
     expect_count(5)
     search.setText("Default")

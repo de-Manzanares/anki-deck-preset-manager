@@ -604,6 +604,7 @@ def forecast_chart(desktop: DesktopCheck):
 
 
 def forecast_trends(desktop: DesktopCheck):
+    from anki_deck_preset_manager.forecast_view import ForecastSeries, ProjectedView
     from anki_deck_preset_manager import forecast_dialog
 
     desktop.mw.col.set_config("fsrs", True)
@@ -634,7 +635,7 @@ def forecast_trends(desktop: DesktopCheck):
             zero_new = tuple({0: 3, 8: 8, 15: 2, 30: 2}.get(i, 0) for i in range(horizon))
         if rate == 7:
             zero_new = tuple((day + 5) % 13 for day in range(horizon))
-        return forecast_dialog.ForecastSeries(days, zero_new)
+        return ProjectedView(ForecastSeries(days, zero_new), None)
 
     with patch.object(forecast_dialog, "project_view", project):
         dialog = desktop.open_forecast()

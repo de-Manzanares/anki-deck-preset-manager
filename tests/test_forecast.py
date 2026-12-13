@@ -142,8 +142,6 @@ class ForecastTest(unittest.TestCase):
                                     unseen: 0 if ignore_review_limit else 2})
 
     def test_root_gather_priority_and_owning_bury_setting_across_roots(self):
-        from anki.consts import QUEUE_TYPE_MANUALLY_BURIED
-
         config = self.col.decks.get_config(self.shared)
         config["newGatherPriority"] = 1  # Lowest position across the selected hierarchy.
         self.col.decks.update_config(config)
@@ -229,7 +227,7 @@ class ForecastTest(unittest.TestCase):
             return card, clock.start_at(3), QUEUE_TYPE_REV
 
         with patch("anki_deck_preset_manager.forecast.next_review", side_effect=answer):
-            series = project_view(inputs, 3, self.first, 1)
+            series = project_view(inputs, 3, self.first, 1).series
         self.assertEqual(series.days, ((0, 1, 0), (0, 0, 1), (1, 0, 0)))
         self.assertEqual(series.zero_new, (0, 1, 0))
 
@@ -548,7 +546,6 @@ class ForecastTest(unittest.TestCase):
         self.assertEqual(self._check_timeline(), ())
 
     def test_new_card_timeline_lists_eligible_owning_decks_in_collection_order(self):
-
         close_name = add_deck(self.col, "French Club", self.shared)
         self._card(close_name)
         self._card(self.first)
@@ -579,7 +576,6 @@ class ForecastTest(unittest.TestCase):
         self.assertEqual(self._collection_state(), before)
 
     def test_new_card_timeline_estimates_introduction_days_at_saved_rates(self):
-
         preset = self.col.decks.get_config(self.shared)
         preset["new"]["perDay"] = 20
         self.col.decks.update_config(preset)

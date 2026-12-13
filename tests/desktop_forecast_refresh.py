@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 
 def forecast_loading(desktop: DesktopCheck):
+    from anki_deck_preset_manager.forecast_view import ForecastSeries, ProjectedView
     from anki_deck_preset_manager import forecast_dialog
 
     desktop.mw.col.set_config("fsrs", True)
@@ -65,7 +66,7 @@ def forecast_loading(desktop: DesktopCheck):
         _, horizon, _, rate = args
         if rate >= 3:
             days = ((1, rate, 0),) * rate + ((1, 0, 0),) * (horizon - rate)
-            return forecast_dialog.ForecastSeries(days, (1,) * horizon)
+            return ProjectedView(ForecastSeries(days, (1,) * horizon), None)
         return project_view(*args, **kwargs)
 
     def hold_ack(chart, command):
