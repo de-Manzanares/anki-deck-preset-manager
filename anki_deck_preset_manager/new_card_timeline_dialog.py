@@ -14,7 +14,7 @@ from aqt.qt import (
     QTableWidgetItem, QTimer, Qt, QVBoxLayout, QWidget,
 )
 
-from .forecast import ForecastSnapshot, capture_forecast_snapshot
+from .forecast_snapshot import TimelineSnapshot, read_timeline
 from .forecast_view import NewCardTimelineRow, new_card_timeline
 from .report_refresh import ReportRefresh
 
@@ -114,12 +114,12 @@ class NewCardTimelineDialog(QDialog):
         self._show_status(f"Loading {TITLE}…")
         col = self._col
 
-        def load(active_col: Collection | None) -> ForecastSnapshot:
+        def load(active_col: Collection | None) -> TimelineSnapshot:
             if self._closed.is_set() or active_col is not col or col.db is None:
                 raise CancelledError
-            return capture_forecast_snapshot(col)
+            return read_timeline(col)
 
-        def finished(snapshot: ForecastSnapshot | None, error: Exception | None = None) -> None:
+        def finished(snapshot: TimelineSnapshot | None, error: Exception | None = None) -> None:
             if not self._active():
                 return
             if self._refresh.needs_follow_up():

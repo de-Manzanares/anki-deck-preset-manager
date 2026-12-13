@@ -130,6 +130,25 @@ class DeckForecastSnapshot:
     review_order: int
     has_preset: bool
 
+    @property
+    def remaining_new(self) -> int:
+        return len(self.unseen_card_ids) + len(self.reset_card_ids)
+
+
+@dataclass(frozen=True)
+class TimelineDeck:
+    path: str
+    remaining_new: int
+    new: Limit
+    new_studied: int
+
+
+@dataclass(frozen=True)
+class TimelineSnapshot:
+    clock: StudyDayClock
+    decks: Mapping[DeckId, TimelineDeck]
+    fsrs_enabled: bool
+
 
 @dataclass(frozen=True)
 class ForecastSnapshot:
@@ -175,6 +194,44 @@ def read_study_day_clock(col: Collection, *, now: int | None = None) -> StudyDay
             rollover.replace(tzinfo=None) - timedelta(days=not passed)
         ),
     )
+
+
+def read_timeline(col: Collection, *, now: int | None = None) -> TimelineSnapshot:
+    """Count eligible new stock without loading reviews or replaying memory."""
+    clock = read_study_day_clock(col, now=now)
+    if col.get_config("fsrs") is not True:
+        return TimelineSnapshot(clock, MappingProxyType({}), False)
+
+    # Both unseen and reset cards count. Buried new cards remain in stock,
+    # while suspended cards and cards on loan to filtered decks do not.
+    counts = col.db.all(
+        """
+        SELECT d.id, count(*)
+        FROM cards AS c JOIN decks AS d ON d.id = c.did
+        WHERE c.odid = 0 AND c.type = ? AND c.queue IN (?, ?, ?)
+        GROUP BY d.id
+        ORDER BY d.name COLLATE unicase, d.id
+        """,
+        CARD_TYPE_NEW, QUEUE_TYPE_NEW, QUEUE_TYPE_SIBLING_BURIED, QUEUE_TYPE_MANUALLY_BURIED,
+    )
+    configs = {config["id"]: config for config in col.decks.all_config()}
+    assignments = {deck["id"]: deck for deck in col.decks.all() if not deck["dyn"]}
+    decks = {}
+    for deck_id, count in counts:
+        if (deck := assignments.get(deck_id)) is None:
+            continue
+        config = configs.get(deck["conf"])
+        studied = 0
+        if config is None:
+            # Missing assignments ignore overrides and study counters, as in Forecast.
+            limit = Limit(9999, None, None)
+        else:
+            limit = deck_limit(deck, "newLimit", config["new"]["perDay"], clock.today)
+            stats = col._backend.get_deck(deck_id).common
+            if stats.last_day_studied == clock.today:
+                studied = stats.new_studied
+        decks[deck_id] = TimelineDeck(deck["name"], count, limit, studied)
+    return TimelineSnapshot(clock, MappingProxyType(decks), True)
 
 
 def _deck_settings(normal: Deck.Normal, config: DeckConfigDict) -> FsrsSettings | None:

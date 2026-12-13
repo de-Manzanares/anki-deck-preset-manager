@@ -58,7 +58,7 @@ def forecast_new_card_timeline(desktop: DesktopCheck):
         # A superseded read can fail while a newer request is queued.
         from anki_deck_preset_manager import new_card_timeline_dialog
 
-        read = new_card_timeline_dialog.capture_forecast_snapshot
+        read = new_card_timeline_dialog.read_timeline
         entered, release = Event(), Event()
         calls = []
 
@@ -70,7 +70,7 @@ def forecast_new_card_timeline(desktop: DesktopCheck):
                 raise RuntimeError("obsolete timeline failure")
             return read(active_col)
 
-        with patch.object(new_card_timeline_dialog, "capture_forecast_snapshot", hold_first_read):
+        with patch.object(new_card_timeline_dialog, "read_timeline", hold_first_read):
             try:
                 timeline.refresh()
                 wait_until(entered.is_set, "the held timeline read")

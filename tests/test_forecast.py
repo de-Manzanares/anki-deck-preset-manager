@@ -16,6 +16,7 @@ from anki.consts import (
     CARD_TYPE_REV,
     QUEUE_TYPE_DAY_LEARN_RELEARN,
     QUEUE_TYPE_LRN,
+    QUEUE_TYPE_MANUALLY_BURIED,
     QUEUE_TYPE_NEW,
     QUEUE_TYPE_REV,
     QUEUE_TYPE_SIBLING_BURIED,
@@ -437,6 +438,7 @@ class ForecastTest(unittest.TestCase):
                 self.assertEqual(self.col.get_card(card.id).reps, 0 if clear else 1)
                 snapshot = capture_forecast_snapshot(self.col)
                 self.assertEqual(read_new_cards_admitted(self.col, 1), admitted)
+                self.assertEqual(self._check_timeline(snapshot.clock.captured_at), new_card_timeline(snapshot))
                 self.col.undo()
                 self.assertFalse(new_card_timeline(capture_forecast_snapshot(self.col)))
                 rows = new_card_timeline(snapshot)
@@ -510,8 +512,42 @@ class ForecastTest(unittest.TestCase):
         self.assertEqual([day.introductions.cards for day in result.by_deck[self.first]], [2, 0, 1])
         self.assertEqual(snapshot.decks[self.first].scheduled_cards, ())
 
-    def test_new_card_timeline_lists_eligible_owning_decks_in_collection_order(self):
+    def _check_timeline(self, now=NOW):
+        from anki_deck_preset_manager import forecast_snapshot
         from anki_deck_preset_manager.forecast_view import new_card_timeline
+
+        full = capture_forecast_snapshot(self.col, now=now)
+        with (
+            patch.object(self.col, "get_card", side_effect=AssertionError("hydrated a card")),
+            patch.object(forecast_snapshot, "_card_history", side_effect=AssertionError("read history")),
+            patch.object(forecast_snapshot, "replay_memory", side_effect=AssertionError("replayed history")),
+        ):
+            focused = forecast_snapshot.read_timeline(self.col, now=now)
+        self.assertEqual(focused.clock, full.clock)
+        self.assertEqual(focused.fsrs_enabled, full.fsrs_enabled)
+        self.assertEqual(new_card_timeline(focused), new_card_timeline(full))
+        return new_card_timeline(focused)
+
+    def test_timeline_ignores_missing_preset_overrides_and_resets_at_rollover(self):
+        missing = add_deck(self.col, "Orphan", 9_999_999, newLimit=0)
+        self._card(missing)
+        self._card(self.first, queue=QUEUE_TYPE_MANUALLY_BURIED, due=0)
+        self._card(self.first, queue=QUEUE_TYPE_MANUALLY_BURIED, due=0, kind=CARD_TYPE_REV)
+        deck = self.col._backend.get_deck(self.first)
+        deck.normal.new_limit = 0
+        deck.normal.new_limit_today.limit = 2
+        deck.normal.new_limit_today.today = self.today
+        deck.common.new_studied = 1
+        deck.common.last_day_studied = self.today
+        self.col._backend.update_deck(deck)
+        french, orphan = self._check_timeline()
+        self.assertEqual((french.remaining, french.remaining_today, french.days), (1, 1, 1))
+        self.assertEqual((orphan.per_day, orphan.remaining_today), (9999, 9999))
+        self.assertIsNone(self._check_timeline(self.rollover)[0].days)
+        self.col.set_config("fsrs", False)
+        self.assertEqual(self._check_timeline(), ())
+
+    def test_new_card_timeline_lists_eligible_owning_decks_in_collection_order(self):
 
         close_name = add_deck(self.col, "French Club", self.shared)
         self._card(close_name)
@@ -532,7 +568,7 @@ class ForecastTest(unittest.TestCase):
         self.assertEqual(self.col.get_card(borrowed).odid, self.second)
         before = self._collection_state()
 
-        rows = new_card_timeline(self._capture())
+        rows = self._check_timeline()
 
         expected = {self.first: 3, self.child: 1, close_name: 1}
         self.assertEqual(
@@ -543,7 +579,6 @@ class ForecastTest(unittest.TestCase):
         self.assertEqual(self._collection_state(), before)
 
     def test_new_card_timeline_estimates_introduction_days_at_saved_rates(self):
-        from anki_deck_preset_manager.forecast_view import new_card_timeline
 
         preset = self.col.decks.get_config(self.shared)
         preset["new"]["perDay"] = 20
@@ -578,7 +613,7 @@ class ForecastTest(unittest.TestCase):
                 deck.common.last_day_studied = self.today if today else self.today - 1
                 self.col._backend.update_deck(deck)
 
-                row, = new_card_timeline(self._capture())
+                row, = self._check_timeline()
 
                 self.assertEqual(row.remaining, 53)
                 self.assertEqual((row.per_day, row.remaining_today, row.days), expected)

@@ -7,6 +7,7 @@ from anki.collection import Collection
 from anki.decks import DeckConfigId, DeckId
 
 from .forecast import ForecastSnapshot, capture_forecast_snapshot, simulate_forecast
+from .forecast_snapshot import TimelineSnapshot
 from .inventory import AssignedDeck, Inventory, read_inventory
 
 
@@ -40,10 +41,10 @@ class NewCardTimelineRow:
     days: int | None
 
 
-def new_card_timeline(snapshot: ForecastSnapshot) -> tuple[NewCardTimelineRow, ...]:
+def new_card_timeline(snapshot: TimelineSnapshot | ForecastSnapshot) -> tuple[NewCardTimelineRow, ...]:
     rows = []
     for deck in snapshot.decks.values():
-        remaining = len(deck.unseen_card_ids) + len(deck.reset_card_ids)
+        remaining = deck.remaining_new
         if not remaining:
             continue
         per_day = deck.new.recurring
