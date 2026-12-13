@@ -1,10 +1,35 @@
 # Release Deck Preset Manager
 
-The GitHub release for `v0.1.0` provides the tagged source. Its locally
-built archive passed installation checks on Anki Desktop `26.09.5`. For
-future releases, list a Desktop version as supported after the candidate
-passes the release checks on that version.
-[Deck Preset Manager v0.1.0](https://github.com/de-Manzanares/anki-deck-preset-manager/releases/tag/v0.1.0)
+The local release candidate is **0.2.0**. The previous GitHub release,
+[Deck Preset Manager v0.1.0](https://github.com/de-Manzanares/anki-deck-preset-manager/releases/tag/v0.1.0),
+provided tagged source only. Check migration from a copied folder. List
+a Desktop version as supported after the candidate passes the release
+checks on that version.
+
+## Unreleased changes
+
+### Deck Preset Manager 0.2.0
+
+This candidate targets Anki Desktop **26.09.5**. If you copied the previous
+version into Anki, [remove that copy before installing](README.md#install-locally).
+**Tools → Deck Preset Manager** now opens a submenu. Choose
+[Preset Browser](README.md#preset-browser) to see your presets and decks.
+
+- **Manage presets and new cards.** Pause and resume new-card limits across
+  the profile, rename presets from deck paths and remove unused presets
+  directly from the [submenu](README.md#use-the-deck-preset-manager-menu).
+  In Preset Browser, sort by card count, edit new-card limits or move an
+  entire branch to the top level with a fitted FSRS preset.
+- **[Create Aggregate Preset](README.md#create-aggregate-preset)** fits
+  FSRS using review history from multiple decks. Save source selections
+  as groups, visualize a draft and save it unassigned or assign it to a
+  new or existing deck.
+- **Plan your workload.** [New Card Timeline](README.md#new-card-timeline)
+  estimates when each deck will finish introducing new cards.
+  [New Cards Admitted](README.md#new-cards-admitted) charts past starts
+  and restarts by period, with totals by current home deck or preset.
+  [Predicted Daily Load](README.md#predicted-daily-load) compares new-card
+  rates and highlights selected presets without changing your schedule.
 
 ## Choose distribution channels
 
@@ -45,89 +70,35 @@ passes the release checks on that version.
 To rebuild `v0.1.0`, check out the tag and use the archive recipe in that
 checkout's release guide.
 
-For a new candidate, run this recipe from the root of its clean Git checkout.
-Set `release_version` to the candidate's committed `__version__`. The build
-compares the versions and writes a ZIP with a fixed entry order, timestamps,
-and permissions in a fresh temporary directory. Review the file list when the
-add-on gains runtime files or requires additional notices.
+For a development or release-candidate build, run this recipe from the root
+of its clean Git checkout. Set `release_version` to that checkout's committed
+`__version__`. Record the source commit with each build.
+The recipe compares the versions and writes a ZIP with a
+fixed entry order, timestamps, and permissions in a fresh temporary directory.
+Update the [builder’s runtime list](build_addon.py) with each new package
+file or required notice. The builder compares it with the committed package
+tree, excludes local metadata and rejects tracked Python caches.
 
 ```sh
 set -eu
-release_commit=$(git rev-parse --verify 'HEAD^{commit}')
-release_version=0.1.0  # Set this to the checked-out candidate's version.
+release_version=0.2.0  # Set this to the checked-out candidate's version.
 build_dir=$(mktemp -d)
-
-python3 - "$release_commit" "$release_version" "$build_dir" <<'PY'
-import ast
-import hashlib
-import json
-import subprocess
-import sys
-from pathlib import Path
-from zipfile import ZipFile, ZipInfo
-
-commit, version, build_dir = sys.argv[1:]
-package = "anki_deck_preset_manager"
-
-def committed_file(path):
-    return subprocess.check_output(["git", "show", f"{commit}:{path}"])
-
-files = {
-    name: committed_file(f"{package}/{name}")
-    for name in (
-        "__init__.py", "config.json", "dialog.py", "inventory.py", "removal.py",
-        "rename.py", "LICENSE", "NOTICE",
-    )
-}
-version_assignments = [
-    ast.literal_eval(statement.value)
-    for statement in ast.parse(files["__init__.py"]).body
-    if isinstance(statement, ast.Assign)
-    and any(
-        isinstance(target, ast.Name) and target.id == "__version__"
-        for target in statement.targets
-    )
-]
-if version_assignments != [version]:
-    raise SystemExit(f"Requested version {version} disagrees with {version_assignments}")
-
-files["manifest.json"] = (
-    json.dumps(
-        {"package": package, "name": "Deck Preset Manager", "human_version": version},
-        indent=2,
-    ).encode("utf-8")
-    + b"\n"
-)
-artifact = Path(build_dir) / f"deck-preset-manager-{version}.ankiaddon"
-with ZipFile(artifact, "x") as archive:
-    for name, contents in sorted(files.items()):
-        entry = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
-        entry.create_system = 3
-        entry.external_attr = 0o100644 << 16
-        archive.writestr(entry, contents)
-
-with ZipFile(artifact) as archive:
-    if archive.testzip() is not None or archive.namelist() != sorted(files):
-        raise SystemExit("Archive integrity or layout check failed")
-    print(archive.read("manifest.json").decode("utf-8").strip())
-    print("\n".join(archive.namelist()))
-
-print(f"{hashlib.sha256(artifact.read_bytes()).hexdigest()}  {artifact}")
-PY
+./build_addon.py "$release_version" "$build_dir"
 ```
 
-Confirm that `__init__.py`, `config.json`, `dialog.py`, `inventory.py`,
-`removal.py`, `rename.py`, `manifest.json`, `LICENSE`, and `NOTICE` are at the
-archive root.
-The archive should exclude the enclosing
-package folder, caches, tests, development files, and local metadata such as
-`meta.json`. Retain the file and SHA-256 for publication.
+Confirm that the add-on runtime files, `config.json`, `manifest.json`,
+`LICENSE`, and `NOTICE` are at the archive root.
+Keep the private Py-FSRS runtime and its MIT license in `_fsrs/` inside
+the archive. Exclude the enclosing package folder, caches, tests, development
+files, the Py-FSRS optimizer, and local metadata such as `meta.json`. Retain the file and SHA-256 for publication.
 [Anki add-on sharing and manifest format](https://docs.ankiweb.net/addons/sharing)
 
 With the [pinned development environment](DEVELOPMENT.md#set-up-the-test-environment)
 active, run the archive import check from the repository root in the same
 shell. It loads the exact archive without the checkout on Python's import
-path and compares the loaded version with the manifest.
+path, compares the loaded version with the manifest, loads both charts
+with their shared JavaScript bridge, and runs a scheduling transition
+through the extracted Py-FSRS package.
 
 ```sh
 python -m tests.archive_check "$build_dir/deck-preset-manager-$release_version.ankiaddon"
@@ -149,17 +120,25 @@ and `__version__` in its `__init__.py`.
 
 1. In a fresh data directory, open **Tools → Add-ons → Install from file...**,
    select the built `.ankiaddon`, and restart. Confirm the add-on loads and
-   **Tools → Deck Preset Manager** opens. Use test decks to verify inventory
-   counts including an unused preset and an empty deck, open a deck's native
-   **Deck Options**, and check that the inventory reflects an assignment
-   change after the options close. In **View → Settings…**, select
-   **Flat**, restart Anki, and reopen the inventory to confirm it remembers
-   the layout.
+   **Tools → Deck Preset Manager → Preset Browser** opens. To verify a rebuild
+   of `v0.1.0`, open **Tools → Deck Preset Manager** directly. Use test decks
+   to verify counts for an unused preset and an empty deck, open a deck's
+   native **Deck Options**, and check that the inventory reflects an
+   assignment change after Deck Options closes. In **View → Settings…**,
+   select **Flat**, restart Anki, and reopen the inventory to confirm it
+   remembers the layout. For 0.2.0, open **Create
+   Aggregate Preset**, **New Card Timeline**, **New Cards Admitted**, and
+   **Predicted Daily Load** from the submenu. With FSRS enabled and test
+   study history, fit an aggregate draft and confirm the visualizer opens
+   with the draft settings. Choose a new deck and check its preset-name
+   suggestion. Confirm both packaged charts load and that the admissions
+   table fits its pane and the chart shows a cumulative line with admissions.
 2. For a direct-install update, install the previous published archive in a
    second data directory when one is available for that Desktop version.
    Set up and record test presets, assignments, and deck overrides. Install
-   the candidate over it and restart. Confirm one add-on entry and one menu
-   action, the expected installed version, and matching collection data.
+   the candidate over it and restart. Confirm one add-on entry and one
+   **Deck Preset Manager** entry under Anki's **Tools** menu, the expected
+   installed version, and matching collection data.
    Repeat the inventory and Deck Options checks. When a previous packaged
    version is unavailable, record why an archive upgrade is inapplicable.
    To test migration from a [copied source folder](README.md#copy-the-add-on-folder),
@@ -207,7 +186,8 @@ and `__version__` in its `__init__.py`.
    with the listing code in a fresh data directory. For updates, also use
    **Check for Updates** in the retained installation. Restart and confirm
    that the expected version loads under the same numeric ID, with one add-on
-   entry and one menu action, and that the inventory works. In the upgrade
+   entry and one **Deck Preset Manager** entry under Anki's **Tools** menu,
+   and that the inventory works. In the upgrade
    directory, compare the presets, assignments, and overrides with the data
    recorded before uploading. AnkiWeb download applies the listing ID and
    compatibility metadata, so these checks exercise the published path.

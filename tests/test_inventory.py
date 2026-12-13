@@ -3,10 +3,11 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from anki.collection import Collection
+from anki.consts import QUEUE_TYPE_MANUALLY_BURIED, QUEUE_TYPE_SUSPENDED
 from anki.decks import DEFAULT_DECK_CONF_ID, DEFAULT_DECK_ID
 
-from anki_deck_preset_manager.inventory import read_inventory
-from tests.fixtures import add_example
+from anki_deck_preset_manager.inventory import read_browser_snapshot, read_inventory
+from tests.fixtures import add_deck, add_example
 
 
 class InventoryTest(unittest.TestCase):
@@ -35,6 +36,74 @@ class InventoryTest(unittest.TestCase):
         )
         self.assertEqual(self.col.decks.card_count(self.example.vocabulary, False), 0)
         self.assertTrue(self.col.decks.get_legacy(self.example.filtered)["dyn"])
+
+    def test_browser_counts_cards_of_each_ordinary_home_with_a_saved_preset(self):
+        self._add_cards(DEFAULT_DECK_ID)
+        sibling_ids = self._add_cards(self.example.french, "Basic (and reversed card)")
+        vocabulary = self._add_cards(self.example.vocabulary)[0]
+        empty = self.col.decks.add_config_returning_id("Empty assignment")
+        add_deck(self.col, "Empty", empty)
+
+        self.col.sched.suspend_cards(sibling_ids[:1])
+        self.col.sched.bury_cards([vocabulary])
+        self.assertEqual(self.col.get_card(sibling_ids[0]).queue, QUEUE_TYPE_SUSPENDED)
+        self.assertEqual(self.col.get_card(vocabulary).queue, QUEUE_TYPE_MANUALLY_BURIED)
+        self.assertEqual(len(sibling_ids), 2)
+
+        missing_preset = add_deck(self.col, "Missing preset", 99999999)
+        self._add_cards(missing_preset)
+        # Legacy card records can name a missing or a filtered deck as their home.
+        for invalid_home in (99999999, self.example.filtered):
+            card_id = self._add_cards(DEFAULT_DECK_ID)[0]
+            self.col.db.execute(
+                "update cards set odid = ? where id = ?", invalid_home, card_id
+            )
+        expected = self._expected_counts(default=1, language=3) | {empty: 0}
+        self.assertEqual(self._browser_counts(), expected)
+
+    def test_browser_counts_filtered_cards_at_home_before_rebuild_and_after_empty(self):
+        card_id = self._add_cards(self.example.french)[0]
+        expected = self._expected_counts(language=1)
+        self.assertEqual(self._browser_counts(), expected)
+        filtered = self.col.decks.get_legacy(self.example.filtered)
+        filtered["terms"] = [["deck:Languages::French is:new", 100, 0]]
+        self.col.decks.update_dict(filtered)
+        self.col.sched.rebuild_filtered_deck(self.example.filtered)
+        card = self.col.get_card(card_id)
+        self.assertEqual((card.did, card.odid), (self.example.filtered, self.example.french))
+        self.assertEqual(self._browser_counts(), expected)
+        self.col.sched.empty_filtered_deck(self.example.filtered)
+        card.load()
+        self.assertEqual((card.did, card.odid), (self.example.french, 0))
+        self.assertEqual(self._browser_counts(), expected)
+
+    def test_browser_recounts_after_card_move_and_home_deck_reassignment(self):
+        first = self._add_cards(self.example.french)[0]
+        self._add_cards(self.example.french)
+        self.assertEqual(self._browser_counts(), self._expected_counts(language=2))
+        self.col.set_deck([first], self.example.trips)
+        self.assertEqual(self._browser_counts(), self._expected_counts(language=1, travel=1))
+        french = self.col.decks.get_legacy(self.example.french)
+        self.col.decks.update_dict(french | {"conf": self.example.travel})
+        self.assertEqual(self._browser_counts(), self._expected_counts(travel=2))
+
+    def _add_cards(self, deck_id, notetype="Basic"):
+        note = self.col.new_note(self.col.models.by_name(notetype))
+        note["Front"] = f"Inventory fixture {self.col.note_count()}"
+        note["Back"] = "Back"
+        self.col.add_note(note, deck_id)
+        return note.card_ids()
+
+    def _expected_counts(self, *, default=0, language=0, travel=0):
+        return {
+            DEFAULT_DECK_CONF_ID: default,
+            self.example.language: language,
+            self.example.travel: travel,
+            self.example.unassigned: 0,
+        }
+
+    def _browser_counts(self):
+        return read_browser_snapshot(self.col).card_counts
 
     def test_limits_keep_preset_and_overrides_for_initial_snapshot(self):
         assigned = self._assigned_decks()

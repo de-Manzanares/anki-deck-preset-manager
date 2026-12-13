@@ -9,3 +9,15 @@ or FITNESS FOR A PARTICULAR PURPOSE. See the accompanying LICENSE file for
 the full license terms.
 
 SPDX-License-Identifier: AGPL-3.0-or-later
+
+The private _fsrs package contains the Py-FSRS 6.3.4 scheduling runtime,
+Copyright (c) 2022 Open Spaced Repetition, under the accompanying
+_fsrs/LICENSE (MIT).
+
+Upstream: https://github.com/open-spaced-repetition/py-fsrs
+Distribution: https://pypi.org/project/fsrs/6.3.4/
+Wheel SHA-256: 53c9f3fa971cbb7cc8e16e920b7cb83720e82e9139d0b622a3954cd2444e36b1
+
+The vendored files use relative imports and Python's standard-library
+typing.Self. The package initializer exposes the scheduling classes.
+Optimizer and training dependencies are omitted.

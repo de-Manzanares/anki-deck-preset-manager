@@ -12,15 +12,16 @@ Run checks from the repository root using the
 
 | Check | What it covers |
 | --- | --- |
-| Fast suite | `python -m unittest discover -s tests -v` exercises direct assignments, daily limits, and unused-preset removal against temporary collections. Imports require `aqt` and Qt. The suite runs without launching Desktop. |
-| Desktop acceptance | `python -m tests.desktop_check /path/to/new/disposable/base` checks the source add-on in two disposable profiles. It covers search, sorting, both layouts and restart persistence, native Deck Options, refresh and study-day rollover, and the removal workflow. Use a new directory path and install the [Xvfb dependencies](DEVELOPMENT.md#set-up-the-test-environment). |
+| Fast suite | `python -m unittest discover -s tests -v` covers assignments, rate edits and Pause and Resume, removal and rename, deck branch moves, pooled FSRS fit and save, saved source groups, aggregate naming and visualizer URLs, admission history, and forecast simulation, scenarios, and trends. Imports require `aqt` and Qt. The suite runs without launching Desktop. |
+| Desktop acceptance | `python -m tests.desktop_check /path/to/new/disposable/base` checks the source add-on in disposable profiles. It covers submenu order and eligibility, the inventory and native Deck Options, preset tools, aggregate drafts and saved source groups, New Card Timeline, the New Cards Admitted table and chart, and Predicted Daily Load. Use a new directory path and install the [Xvfb dependencies](DEVELOPMENT.md#set-up-the-test-environment). See the [developer guide](DEVELOPMENT.md#verify) for the exercised behavior. |
 
 Before integrating software changes, run the fast suite on the Anki version
 pinned in the [developer guide](DEVELOPMENT.md#set-up-the-test-environment)
 and record the Python, Anki, and Qt versions. Desktop `26.09.5` corresponds
-to Python package version `26.9.5` for `anki` and `aqt`. For changes that affect
-add-on loading, UI, hooks, profile handling, native Deck Options, or the
-removal workflow, also run Desktop acceptance on the pinned release.
+to Python package version `26.9.5` for `anki` and `aqt`. Also run Desktop
+acceptance on the pinned release for changes that affect add-on loading,
+UI, hooks, profile handling, native Deck Options, preset tools, new-card
+rate workflows, or the timeline, admission report, or forecast.
 [Anki · Desktop 26.09.5](https://github.com/ankitects/anki/releases/tag/26.09.5) ·
 [PyPI · anki 26.9.5](https://pypi.org/project/anki/26.9.5/) ·
 [PyPI · aqt 26.9.5](https://pypi.org/project/aqt/26.9.5/)
@@ -78,6 +79,9 @@ checked-out commit and installed Python, Anki, aqt, and Qt versions.
   with Qt. Release discovery, dependency setup, and the fast suite have
   separate steps so failures are visible. Keep this workflow advisory.
 
+Run applicable [local checks](#required-local-checks) against the exact
+candidate when integrating into the local `v2` development branch.
+
 [GitHub Actions · Workflow events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) ·
 [GitHub · Required status checks](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging)
 
@@ -87,7 +91,9 @@ Follow the [release checklist](RELEASE-GUIDELINES.md) to prepare and
 publish an add-on release.
 
 Build the archive from the exact release candidate and check its contents,
-layout, manifest, and version. The add-on files, `manifest.json`, `LICENSE`,
+layout, manifest, and version. Use [build_addon.py](build_addon.py) from a clean Git checkout to check the
+committed runtime list and tracked Python caches. Run the [focused hygiene
+checks](DEVELOPMENT.md#verify) on first-party code. The add-on files, `manifest.json`, `LICENSE`,
 and `NOTICE` go at the archive root. Run the
 [isolated archive import check](RELEASE-GUIDELINES.md#build-the-archive)
 to confirm it loads without the source checkout.

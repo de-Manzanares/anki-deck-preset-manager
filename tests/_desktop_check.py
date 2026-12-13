@@ -1,53 +1,88 @@
 """Exercise the installed add-on in isolated Anki Desktop profiles."""
 
-from dataclasses import replace
-from math import ceil
 from pathlib import Path
 import shutil
 import subprocess
 import sys
-from threading import Event
-import time
 import traceback
-from unittest.mock import patch
 
 import anki.lang
-from anki.collection import Collection, OpChanges
-from anki.decks import DEFAULT_DECK_CONF_ID, DEFAULT_DECK_ID, UpdateDeckConfigs
+from anki.collection import Collection
+from anki.decks import DEFAULT_DECK_ID
 from anki.utils import point_version
 import aqt
 from aqt import gui_hooks
 from aqt.deckoptions import DeckOptionsDialog
-from aqt.operations.collection import redo, undo
-from aqt.operations.deck import rename_deck, update_deck_configs
 from aqt.profiles import ProfileManager
+from aqt.utils import closeTooltip
 from aqt.qt import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QItemSelectionModel, QLabel, QLineEdit,
-    QListWidget, QMenuBar, QPalette, QPushButton, QTableWidget, QTimer, QTreeWidget, Qt,
+    QComboBox, QCoreApplication, QDialog,
+    QDialogButtonBox, QEvent, QItemSelectionModel, QLabel, QListWidget, QMenuBar,
+    QPushButton, QRadioButton, QTableWidget, QTimer, QTreeWidget, Qt,
 )
 from PyQt6.QtTest import QTest
 
-from tests.fixtures import add_deck, add_example
-
-
-ADDON = "anki_deck_preset_manager"
-
-
-def wait_until(condition, description):
-    deadline = time.monotonic() + 8
-    while time.monotonic() < deadline:
-        aqt.mw.app.processEvents()
-        if value := condition():
-            return value
-        time.sleep(0.02)
-    raise AssertionError(f"Timed out waiting for {description}")
-
-
-def text_rows(table, column=0):
-    return [table.item(row, column).text() for row in range(table.rowCount())]
+from tests import (
+    desktop_admissions, desktop_aggregate, desktop_browser, desktop_forecast_refresh,
+    desktop_forecast_rendering, desktop_forecast_selection, desktop_layout, desktop_move,
+    desktop_options, desktop_presets, desktop_rates, desktop_session, desktop_timeline,
+)
+from tests.desktop_helpers import ADDON, basic_note, text_rows, wait_until
+from tests.fixtures import add_example
 
 
 class DesktopCheck:
+    """Bind each scenario to the shared profile and widget helpers."""
+
+    native_tools_menu = desktop_session.native_tools_menu
+    native_menu_eligibility = desktop_session.native_menu_eligibility
+    native_tool_feedback = desktop_session.native_tool_feedback
+    native_preview_lifecycle = desktop_session.native_preview_lifecycle
+    forecast_new_card_timeline = desktop_timeline.forecast_new_card_timeline
+    new_card_timeline_window_controls = desktop_timeline.new_card_timeline_window_controls
+    new_cards_admitted = desktop_admissions.new_cards_admitted
+    source_picker_layout = desktop_aggregate.source_picker_layout
+    source_picker = desktop_aggregate.source_picker
+    source_fit = desktop_aggregate.source_fit
+    source_new_deck = desktop_aggregate.source_new_deck
+    saved_source_groups = desktop_aggregate.saved_source_groups
+    bulk_remove = desktop_presets.bulk_remove
+    bulk_remove_stale = desktop_presets.bulk_remove_stale
+    bulk_remove_legacy = desktop_presets.bulk_remove_legacy
+    bulk_rename = desktop_presets.bulk_rename
+    rename_matching_names = desktop_presets.rename_matching_names
+    default_layout = desktop_layout.default_layout
+    branch_move = desktop_move.branch_move
+    snapshot = desktop_browser.snapshot
+    window_controls = desktop_browser.window_controls
+    review_limits = desktop_browser.review_limits
+    list = desktop_browser.preset_list
+    double_click = desktop_browser.double_click
+    guarded_options = desktop_options.guarded_options
+    native = desktop_options.native
+    optimize_current_preset = desktop_options.optimize_current_preset
+    rollover = desktop_browser.rollover
+    rollover_timer = desktop_browser.rollover_timer
+    deck_layout = desktop_layout.deck_layout
+    external_operations = desktop_browser.external_operations
+    card_count_operations = desktop_browser.card_count_operations
+    operation_bursts = desktop_browser.operation_bursts
+    edit_deck_rates = desktop_rates.edit_deck_rates
+    zero_new_card_rates = desktop_rates.zero_new_card_rates
+    forecast_chart = desktop_forecast_rendering.forecast_chart
+    forecast_trends = desktop_forecast_rendering.forecast_trends
+    forecast_loading = desktop_forecast_refresh.forecast_loading
+    forecast_preset_search = desktop_forecast_selection.forecast_preset_search
+    forecast_saved_groups = desktop_forecast_selection.forecast_saved_groups
+    forecast_refresh = desktop_forecast_refresh.forecast_refresh
+    forecast_rate_input = desktop_forecast_refresh.forecast_rate_input
+    forecast_fsrs_disabled = desktop_forecast_refresh.forecast_fsrs_disabled
+    profile = desktop_session.profile
+    layout_persistence = desktop_layout.layout_persistence
+    flat_after_restart = desktop_layout.flat_after_restart
+    source_groups_after_restart = desktop_aggregate.source_groups_after_restart
+    nested_after_restart = desktop_layout.nested_after_restart
+
     def __init__(self, base):
         self.base = base
         self.mw = aqt.mw
@@ -58,11 +93,30 @@ class DesktopCheck:
             if action.text() == "Deck Preset Manager"
         )
 
+    def tool_feedback(self, message):
+        return any(
+            isinstance(window, QLabel) and window.isVisible() and message in window.text()
+            for window in self.mw.app.topLevelWidgets()
+        )
+
+    def visible_window(self, title, *, after=None):
+        return next(
+            (window for window in self.mw.app.topLevelWidgets()
+             if window is not after and window.windowTitle() == title and window.isVisible()),
+            None,
+        )
+
+    def wait_for_window(self, title, *, after=None):
+        return wait_until(lambda: self.visible_window(title, after=after), title)
+
+    def tool_action(self, text):
+        return next(action for action in self.action.menu().actions() if action.text() == text)
+
     def open_inventory(self, count=4, *, layout=None):
         if layout is not None:
             self.mw.addonManager.writeConfig(ADDON, {"deck_layout": layout})
         assert self.action.isEnabled()
-        self.action.trigger()
+        self.tool_action("Preset Browser").trigger()
         self.dialog = wait_until(
             lambda: next(
                 (window for window in self.mw.app.topLevelWidgets()
@@ -81,117 +135,30 @@ class DesktopCheck:
     def choose_preset(self, name):
         self.presets.selectRow(text_rows(self.presets).index(name))
 
+    def preset_card_counts(self):
+        return dict(zip(text_rows(self.presets), map(int, text_rows(self.presets, 2))))
+
     def new_limit(self, path):
         return dict(zip(text_rows(self.details), text_rows(self.details, 1))).get(path)
 
-    def snapshot(self):
-        self.open_inventory(layout="flat")
-        assert self.dialog.findChild(QComboBox) is None
-        assert not any("Usage" in label.text() for label in self.dialog.findChildren(QLabel))
-        assert not any(
-            button.text() == "Remove All Unused…" for button in self.dialog.findChildren(QPushButton)
-        )
-        menu = self.dialog.findChild(QMenuBar)
-        assert [action.text() for action in menu.actions()] == ["View", "Tools"]
-        assert self.dialog.findChild(QLineEdit).text() == ""
-        assert text_rows(self.presets) == ["Default", "Language Review", "Travel Review", "Unassigned"]
-        assert text_rows(self.presets, 1) == ["1", "2", "2", "0"]
-        assert self.presets.currentRow() == 0
-        assert text_rows(self.details) == ["Languages"]
-        assert text_rows(self.details, 1) == ["20 · Preset"]
-        self.choose_preset("Language Review")
-        assert text_rows(self.details) == ["Languages::French", "Languages::French::Vocabulary"]
-        assert text_rows(self.details, 1) == [
-            "5 · Today only\n15 · This deck (resumes next study day)", "23 · Preset",
-        ]
-        self.choose_preset("Travel Review")
-        assert text_rows(self.details, 1) == ["0 · This deck", "0 · Today only"]
-        self.dialog.close()
-
-    def window_controls(self):
-        self.open_inventory()
-        flags = self.dialog.windowFlags()
+    @staticmethod
+    def check_window_transitions(window, assert_preserved=lambda: None):
+        flags = window.windowFlags()
         assert flags & Qt.WindowType.WindowMinimizeButtonHint
         assert flags & Qt.WindowType.WindowMaximizeButtonHint
         assert flags & Qt.WindowType.WindowCloseButtonHint
-        assert not self.dialog.isModal()
-        initial = self.dialog.size()
-        self.dialog.resize(initial.width() + 50, initial.height() + 40)
-        assert self.dialog.size() != initial
-        self.dialog.close()
-
-    def review_limits(self):
-        self.open_inventory(layout="flat")
-        assert not any(
-            checkbox.isVisible() for checkbox in self.dialog.findChildren(QCheckBox)
-            if checkbox.text() == "Show maximum reviews per day"
-        )
-        assert self.details.isColumnHidden(2)
-        self.choose_preset("Travel Review")
-        assert self.details.isColumnHidden(2)
-        assert text_rows(self.details, 2) == ["0 · This deck", "7 · Today only"]
-        self.choose_preset("Language Review")
-        assert self.details.isColumnHidden(2)
-        assert text_rows(self.details, 2) == ["190 · Preset", "190 · Preset"]
-        self.dialog.close()
-
-    def list(self):
-        configs = self.mw.col.decks
-        many = configs.add_config_returning_id("Bulk")
-        # Add names that compare equal, with IDs in the opposite order of case-sensitive names.
-        first_case = configs.add_config_returning_id("paired.+")
-        second_case = configs.add_config_returning_id("Paired.+")
-        assert first_case < second_case
-        for index in range(10):
-            add_deck(self.mw.col, f"Bulk {index}", many)
-
-        self.open_inventory(count=7, layout="flat")
-        assert text_rows(self.presets) == [
-            "Bulk", "Default", "Language Review", "paired.+", "Paired.+", "Travel Review", "Unassigned",
-        ]
-        search = self.dialog.findChild(QLineEdit)
-        header = self.presets.horizontalHeader()
-        self.choose_preset("Travel Review")
-
-        def click_header(column):
-            point = header.rect().center()
-            point.setX(header.sectionViewportPosition(column) + header.sectionSize(column) // 2)
-            QTest.mouseClick(header.viewport(), Qt.MouseButton.LeftButton, pos=point)
-
-        click_header(1)
-        assert text_rows(self.presets, 1) == ["0", "0", "0", "1", "2", "2", "10"]
-        assert text_rows(self.presets)[4:6] == ["Language Review", "Travel Review"]
-        assert text_rows(self.presets)[self.presets.currentRow()] == "Travel Review"
-        click_header(1)
-        assert text_rows(self.presets, 1) == ["10", "2", "2", "1", "0", "0", "0"]
-        assert text_rows(self.presets)[1:3] == ["Language Review", "Travel Review"]
-        assert text_rows(self.presets)[self.presets.currentRow()] == "Travel Review"
-
-        search.setText("  FRENCH::VOCAB  ")
-        assert text_rows(self.presets) == ["Language Review"]
-        assert text_rows(self.presets, 1) == ["2"]
-        assert self.presets.currentRow() == 0
-        assert text_rows(self.details) == ["Languages::French", "Languages::French::Vocabulary"]
-        search.setText("no matching preset")
-        assert not self.presets.selectedItems()
-        assert self.details.rowCount() == 0
-        labels = self.dialog.findChildren(QLabel)
-        assert any("No presets match" in label.text() for label in labels)
-        search.setText("ASSIGNED")
-        assert text_rows(self.presets) == ["Unassigned"]
-        assert text_rows(self.presets, 1) == ["0"]
-        assert any("No decks use this preset" in label.text() for label in labels)
-        assert not self.options_button().isVisible()
-
-        search.setText(".+")
-        assert text_rows(self.presets) == ["paired.+", "Paired.+"]
-        search.clear()
-        click_header(0)
-        click_header(0)
-        assert text_rows(self.presets) == [
-            "Unassigned", "Travel Review", "paired.+", "Paired.+", "Language Review", "Default", "Bulk",
-        ]
-        self.dialog.close()
+        assert not window.isModal()
+        window.showMinimized()
+        wait_until(window.isMinimized, "window to minimize")
+        assert_preserved()
+        window.showNormal()
+        wait_until(lambda: not window.isMinimized(), "window to restore after minimize")
+        window.showMaximized()
+        wait_until(window.isMaximized, "window to maximize")
+        assert_preserved()
+        window.showNormal()
+        wait_until(lambda: not window.isMaximized(), "window to restore after maximize")
+        assert_preserved()
 
     def options_button(self):
         return next(
@@ -223,414 +190,27 @@ class DesktopCheck:
         wait_until(lambda: result, "Deck Options JavaScript")
         return result[0]
 
-    def double_click(self):
-        self.open_inventory(count=len(self.mw.col.decks.all_config()), layout="flat")
-        self.choose_preset("Language Review")
-        path = "Languages::French::Vocabulary"
-        did = self.mw.col.decks.id_for_name(path)
-        opened = []
-        gui_hooks.deck_options_did_load.append(opened.append)
-        try:
-            self.details.cellDoubleClicked.emit(1, 2)
-            assert not self.visible_options()
-            for column in (0, 1, None):
-                self.details.selectRow(0)
-                if column is None:
-                    # The signal carries the target independently of the current selection.
-                    self.details.cellDoubleClicked.emit(1, 0)
-                else:
-                    point = self.details.visualItemRect(self.details.item(1, column)).center()
-                    QTest.mouseClick(self.details.viewport(), Qt.MouseButton.LeftButton, pos=point)
-                    QTest.mouseDClick(self.details.viewport(), Qt.MouseButton.LeftButton, pos=point)
-                native = wait_until(lambda: opened and opened[-1], f"Deck Options from column {column}")
-                assert len(opened) == 1
-                assert isinstance(native, DeckOptionsDialog)
-                assert self.web_eval(native, "location.pathname").endswith(f"/{did}")
-                self.details.cellDoubleClicked.emit(0, 0)
-                self.options_button().clicked.emit(False)
-                assert self.visible_options() == [native]
-                native.close()
-                wait_until(lambda: self.options_button().isEnabled(), "inventory refresh after cancel")
-                opened.clear()
-        finally:
-            gui_hooks.deck_options_did_load.remove(opened.append)
-        self.dialog.close()
-
     def visible_options(self):
         return [
             widget for widget in self.mw.app.topLevelWidgets()
             if isinstance(widget, DeckOptionsDialog) and widget.isVisible()
         ]
 
-    def guarded_options(self):
-        col = self.mw.col
-        did = add_deck(col, "Temporary stale deck", DEFAULT_DECK_ID)
-        self.open_inventory(count=len(col.decks.all_config()), layout="flat")
-        self.choose_preset("Default")
-        row = text_rows(self.details).index("Temporary stale deck")
-        self.details.selectRow(row)
-        button = self.options_button()
-
-        blank = self.details.viewport().rect().bottomLeft()
-        assert self.details.itemAt(blank) is None
-        QTest.mouseDClick(self.details.viewport(), Qt.MouseButton.LeftButton, pos=blank)
-        assert not self.visible_options()
-        self.details.cellDoubleClicked.emit(-1, 0)
-        assert not self.visible_options()
-        self.details.selectRow(row)
-
-        gui_hooks.day_did_change()
-        assert not button.isEnabled()
-        self.details.cellDoubleClicked.emit(row, 0)
-        button.clicked.emit(False)
-        assert not self.visible_options()
-        wait_until(button.isEnabled, "inventory refresh after day change")
-
-        self.mw.col = None
-        try:
-            self.details.cellDoubleClicked.emit(row, 0)
-            button.click()
-            assert not self.visible_options()
-        finally:
-            self.mw.col = col
-
-        col.decks.remove([did])
-        self.details.cellDoubleClicked.emit(row, 0)
-        assert not button.isEnabled()
-        assert not self.visible_options()
-        wait_until(button.isEnabled, "inventory refresh after stale deck activation")
-        assert "Temporary stale deck" not in text_rows(self.details)
-        self.dialog.close()
-
-    def native(self):
-        from anki_deck_preset_manager import dialog
-
-        with patch.object(dialog, "read_inventory", wraps=dialog.read_inventory) as reads:
-            self._check_native_options(reads)
-
-    def _check_native_options(self, reads):
-        self.open_inventory(count=len(self.mw.col.decks.all_config()), layout="flat")
-        self.choose_preset("Language Review")
-        path = "Languages::French::Vocabulary"
-        did = self.mw.col.decks.id_for_name(path)
-        before = {deck["id"]: deck for deck in self.mw.col.decks.all()}
-        reads.reset_mock()
-        native = self.open_options(path, move_focus=True)
-        assert self.web_eval(native, "location.pathname").endswith(f"/{did}")
-        choice = "document.querySelector('.button-bar [role=combobox]')"
-        assert "Language Review" in self.web_eval(native, f"{choice}.textContent")
-        gui_hooks.operation_did_execute(OpChanges(deck=True), None)
-        QTest.qWait(100)
-        assert reads.call_count == 0
-        native.close()
-        wait_until(lambda: self.options_button().isEnabled(), "inventory refresh after cancel")
-        QTest.qWait(100)
-        assert reads.call_count == 1
-        assert {deck["id"]: deck for deck in self.mw.col.decks.all()} == before
-
-        reads.reset_mock()
-        native = self.open_options(path)
-        self.web_eval(native, f"{choice}.click()")
-        wait_until(
-            lambda: self.web_eval(
-                native,
-                """Array.from(document.querySelectorAll('button')).some(
-                    button => button.textContent.trim().startsWith('Travel Review (')
-                )""",
-            ),
-            "the preset picker options",
-        )
-        self.web_eval(
-            native,
-            """Array.from(document.querySelectorAll('button')).find(
-                button => button.textContent.trim().startsWith('Travel Review (')
-            ).click()""",
-        )
-        native.web.eval("document.querySelector('.save').closest('button').click()")
-        wait_until(
-            lambda: dict(zip(text_rows(self.presets), text_rows(self.presets, 1)))["Language Review"] == "1",
-            "inventory refresh after native save",
-        )
-        QTest.qWait(100)
-        assert reads.call_count == 1
-        assert text_rows(self.details) == ["Languages::French"]
-        self.choose_preset("Travel Review")
-        assert text_rows(self.presets, 1)[self.presets.currentRow()] == "3"
-        assert text_rows(self.details) == [path, "Trips", "Trips::Phrases"]
-
-        after = {deck["id"]: deck for deck in self.mw.col.decks.all()}
-        assert before.keys() == after.keys()
-        assert all(after[key] == value for key, value in before.items() if key != did)
-        # Anki writes modification metadata and the chosen preset on the updated deck.
-        stable_fields = before[did].keys() - {"conf", "mod", "usn"}
-        assert all(before[did][field] == after[did][field] for field in stable_fields)
-        assert before[did]["conf"] != after[did]["conf"]
-        self.dialog.close()
-
-    def external_operations(self):
-        col = self.mw.col
-        primary = col.decks.add_config_returning_id("Active Preset")
-        alternate = col.decks.add_config_returning_id("Zebra Preset")
-        target = add_deck(col, "Refresh Parent::Before", primary)
-        sibling = add_deck(col, "Refresh Parent::Middle", primary)
-        other = add_deck(col, "Refresh Parent::Other", alternate)
-        parent = col.decks.id_for_name("Refresh Parent")
-        self.open_inventory(count=len(col.decks.all_config()), layout="flat")
-        search = self.dialog.findChild(QLineEdit)
-        search.setText("  REFRESH  ")
-        self.presets.horizontalHeader().sectionClicked.emit(0)
-        self.choose_preset("Active Preset")
-        self.details.selectRow(0)
-
-        def assert_selection(preset, path):
-            assert self.presets.item(self.presets.selectedRanges()[0].topRow(), 0).text() == preset
-            assert self.details.item(self.details.selectedRanges()[0].topRow(), 0).text() == path
-
-        def set_preset(deck_id, preset_id, name=None, new_per_day=None):
-            data = col.decks.get_deck_configs_for_update(deck_id)
-            config = next(entry.config for entry in data.all_config if entry.config.id == preset_id)
-            if name is not None:
-                config.name = name
-            if new_per_day is not None:
-                config.config.new_per_day = new_per_day
-            request = UpdateDeckConfigs(
-                target_deck_id=deck_id, configs=[config], limits=data.current_deck.limits
-            )
-            update_deck_configs(parent=self.mw, input=request).run_in_background()
-
-        rename_deck(
-            parent=self.mw, deck_id=target, new_name="Refresh Parent::Zed"
-        ).run_in_background()
-        wait_until(
-            lambda: text_rows(self.details) == ["Refresh Parent::Middle", "Refresh Parent::Zed"],
-            "renamed deck in the open inventory",
-        )
-        assert_selection("Active Preset", "Refresh Parent::Zed")
-
-        rename_deck(
-            parent=self.mw, deck_id=parent, new_name="Renamed Refresh Parent"
-        ).run_in_background()
-        path = "Renamed Refresh Parent::Zed"
-        wait_until(
-            lambda: text_rows(self.details) == ["Renamed Refresh Parent::Middle", path],
-            "descendant paths following the ancestor rename",
-        )
-        assert_selection("Active Preset", path)
-
-        set_preset(sibling, primary, "Zulu Preset")
-        wait_until(
-            lambda: text_rows(self.presets) == ["Zulu Preset", "Zebra Preset", "Default"],
-            "renamed preset in descending name order",
-        )
-        assert search.text() == "  REFRESH  "
-        assert_selection("Zulu Preset", path)
-        search.setText("  ZED  ")
-        assert text_rows(self.presets) == ["Zulu Preset"]
-
-        set_preset(target, alternate)
-        wait_until(lambda: text_rows(self.presets) == ["Zebra Preset"], "new assignment in search")
-        assert text_rows(self.presets, 1) == ["2"]
-        assert path in text_rows(self.details)
-        undo(parent=self.mw)
-        wait_until(lambda: text_rows(self.presets) == ["Zulu Preset"], "undone assignment in search")
-        assert text_rows(self.presets, 1) == ["2"]
-        assert path in text_rows(self.details)
-        redo(parent=self.mw)
-        wait_until(lambda: text_rows(self.presets) == ["Zebra Preset"], "redone assignment in search")
-        assert text_rows(self.presets, 1) == ["2"]
-        assert path in text_rows(self.details)
-        assert search.text() == "  ZED  "
-        self.details.selectRow(text_rows(self.details).index(path))
-
-        layout, close = self.settings("Flat")
-        layout.setCurrentText("Nested")
-        close.click()
-        tree = self.dialog.findChild(QTreeWidget)
-        assert tree.selectedItems()[0].toolTip(0) == path
-        ancestor = "Nested Refresh Parent"
-        rename_deck(parent=self.mw, deck_id=parent, new_name=ancestor).run_in_background()
-        path = f"{ancestor}::Zed"
-        root = wait_until(
-            lambda: (item := tree.topLevelItem(0)) and item.text(0) == ancestor and item,
-            "the renamed ancestor in Nested",
-        )
-        assert root.isExpanded() and root.text(1) == ""
-        assert [root.child(index).toolTip(0) for index in range(root.childCount())] == [
-            f"{ancestor}::Other", path,
-        ]
-        assert tree.selectedItems() == [root.child(1)]
-        search.setText("  NESTED REFRESH PARENT::ZED  ")
-        assert text_rows(self.presets) == ["Zebra Preset"]
-
-        set_preset(other, alternate, new_per_day=41)
-        wait_until(
-            lambda: tree.selectedItems()[0].text(1) == "41 · Preset",
-            "the edited preset's new-card limit in Nested",
-        )
-        assert tree.selectedItems()[0].toolTip(0) == path
-        assert text_rows(self.presets) == ["Zebra Preset"]
-        assert search.text() == "  NESTED REFRESH PARENT::ZED  "
-
-        opened = []
-        gui_hooks.deck_options_did_load.append(opened.append)
-        try:
-            self.options_button().click()
-            native = wait_until(lambda: opened and opened[-1], "refreshed nested Deck Options")
-            assert self.web_eval(native, "location.pathname").endswith(f"/{target}")
-            native.close()
-            wait_until(self.options_button().isEnabled, "nested inventory after Deck Options")
-        finally:
-            gui_hooks.deck_options_did_load.remove(opened.append)
-
-        layout, close = self.settings("Nested")
-        layout.setCurrentText("Flat")
-        close.click()
-        assert_selection("Zebra Preset", path)
-        assert self.new_limit(path) == "41 · Preset"
-        self.dialog.close()
-
-    def operation_bursts(self):
-        from anki_deck_preset_manager import dialog
-
-        col = self.mw.col
-        deck = add_deck(col, "Burst Before", DEFAULT_DECK_CONF_ID)
-        self.open_inventory(count=len(col.decks.all_config()), layout="flat")
-        self.choose_preset("Default")
-        captured = Event()
-        release = Event()
-        read_inventory = dialog.read_inventory
-        snapshots = []
-
-        def record_snapshot(collection):
-            snapshot = read_inventory(collection)
-            snapshots.append(snapshot)
-            if len(snapshots) == 2:
-                captured.set()
-                assert release.wait(8)
-            return snapshot
-
-        with patch.object(dialog, "read_inventory", record_snapshot):
-            gui_hooks.operation_did_execute(OpChanges(note=True), None)
-            QTest.qWait(100)
-            assert not snapshots
-            for changes in (OpChanges(deck=True), OpChanges(deck_config=True), OpChanges(deck=True)):
-                gui_hooks.operation_did_execute(changes, None)
-            wait_until(lambda: snapshots and self.options_button().isEnabled(), "first burst read")
-            QTest.qWait(100)
-            assert len(snapshots) == 1
-
-            try:
-                gui_hooks.operation_did_execute(OpChanges(deck=True), None)
-                wait_until(captured.is_set, "held background snapshot")
-                # Its database read has finished. Apply two edits while the captured
-                # snapshot is still held so the first read cannot include either edit.
-                for path in ("Burst Interim", "Burst After"):
-                    changes = col.decks.rename(deck, path)
-                    gui_hooks.operation_did_execute(changes, None)
-            finally:
-                release.set()
-            wait_until(lambda: "Burst After" in text_rows(self.details), "newest deck name")
-            QTest.qWait(100)
-            assert len(snapshots) == 3
-            assert "Burst Before" not in text_rows(self.details)
-            assert "Burst Interim" not in text_rows(self.details)
-        self.dialog.close()
-        col.decks.remove([deck])
-
-    def rollover(self):
-        self.open_inventory(count=len(self.mw.col.decks.all_config()), layout="flat")
-        phrases = "Trips::Phrases"
-        french = "Languages::French"
-        self.choose_preset("Travel Review")
-        assert self.new_limit(phrases) == "0 · Today only"
-        self.choose_preset("Language Review")
-        assert self.new_limit(french) == "5 · Today only\n15 · This deck (resumes next study day)"
-        col = self.mw.col
-        # The data tests advance Anki's day. Here make the saved value stale
-        # directly to exercise the Desktop rollover notification and refresh.
-        for path in (french, phrases):
-            deck = col.decks.get_legacy(col.decks.id_for_name(path))
-            deck["newLimitToday"]["today"] = col.sched.today - 1
-            col.decks.update_dict(deck)
-        gui_hooks.day_did_change()
-        wait_until(
-            lambda: self.new_limit(french) == "15 · This deck",
-            "the opened inventory to restore the persistent limit",
-        )
-        self.choose_preset("Travel Review")
-        assert self.new_limit(phrases) == "29 · Preset"
-        self.dialog.close()
-
-    def rollover_timer(self):
-        from anki_deck_preset_manager import dialog
-
-        col = self.mw.col
-        path = "Fallback Timer Deck"
-        did = add_deck(
-            col, path, DEFAULT_DECK_CONF_ID, newLimit=15,
-            newLimitToday={"limit": 5, "today": col.sched.today},
-        )
-        read_inventory = dialog.read_inventory
-        first_read = True
-
-        def short_first_cutoff(collection):
-            nonlocal first_read
-            inventory = read_inventory(collection)
-            if first_read:
-                first_read = False
-                # Allow time to inspect the first snapshot and age the saved override.
-                return replace(inventory, day_cutoff=ceil(time.time()) + 2)
-            return inventory
-
-        with (
-            patch.object(dialog, "read_inventory", short_first_cutoff),
-            patch.object(gui_hooks, "day_did_change", lambda: None),
-        ):
-            self.open_inventory(count=len(col.decks.all_config()), layout="flat")
-            self.choose_preset("Default")
-            assert self.new_limit(path) == "5 · Today only\n15 · This deck (resumes next study day)"
-
-            # Make the saved day differ from Anki's current day without clearing its value.
-            deck = col.decks.get_legacy(did)
-            deck["newLimitToday"]["today"] = col.sched.today - 1
-            col.decks.update_dict(deck)
-            assert self.new_limit(path) == "5 · Today only\n15 · This deck (resumes next study day)"
-
-            wait_until(
-                lambda: self.new_limit(path) == "15 · This deck",
-                "the fallback timer to clear today's limit and keep the deck limit",
-            )
-            assert self.dialog.isVisible()
-            self.dialog.close()
-        col.decks.remove([did])
-
     def removal_action(self):
-        menu = self.dialog.findChild(QMenuBar)
-        tools = next(action.menu() for action in menu.actions() if action.text() == "Tools")
-        return next(action for action in tools.actions() if action.text() == "Remove Unused Presets…")
+        return self.tool_action("Remove Unused Presets")
 
     def click_removal_menu(self):
-        menu = self.dialog.findChild(QMenuBar)
+        tools = self.mw.form.menuTools
+        tools.popup(self.mw.mapToGlobal(self.mw.rect().center()))
+        wait_until(tools.isVisible, "Anki Tools menu")
+        QTest.mouseMove(tools, tools.actionGeometry(self.action).center())
+        submenu = self.action.menu()
+        wait_until(submenu.isVisible, "Deck Preset Manager submenu")
         action = self.removal_action()
-        tools = action.parent()
-        QTest.mouseClick(
-            menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(tools.menuAction()).center(),
-        )
-        wait_until(tools.isVisible, "manager Tools menu")
-        QTest.mouseClick(
-            tools, Qt.MouseButton.LeftButton, pos=tools.actionGeometry(action).center(),
-        )
+        QTest.mouseClick(submenu, Qt.MouseButton.LeftButton, pos=submenu.actionGeometry(action).center())
 
     def removal_preview(self, *, after=None):
-        preview = wait_until(
-            lambda: next(
-                (child for child in self.dialog.findChildren(QDialog)
-                 if child is not after and child.isVisible()
-                 and child.windowTitle() == "Remove Unused Presets"),
-                None,
-            ),
-            "the remove-unused preview",
-        )
+        preview = self.wait_for_window("Remove Unused Presets", after=after)
         items = preview.findChild(QListWidget)
         assert items is not None
         rows = {items.item(i).text(): items.item(i) for i in range(items.count())}
@@ -639,254 +219,11 @@ class DesktopCheck:
         remove = next(button for button in box.buttons() if button is not cancel)
         return preview, rows, cancel, remove
 
-    def bulk_remove(self):
-        from anki_deck_preset_manager import dialog
-
-        col = self.mw.col
-        decks = col.decks
-        first = decks.add_config_returning_id("alpha Removal")
-        second = decks.add_config_returning_id("Zulu Removal")
-        before = {config["id"] for config in decks.all_config()}
-        self.open_inventory(count=len(before))
-        search = self.dialog.findChild(QLineEdit)
-        action = self.removal_action()
-        search.setText("missing search result")
-        assert text_rows(self.presets) == []
-        assert action.isVisible() and action.isEnabled()
-        search.setText("FRENCH::VOCAB")
-        self.choose_preset("Language Review")
-        assert action.isVisible() and action.isEnabled()
-        release = Event()
-        read_inventory = dialog.read_inventory
-
-        def hold_snapshot(collection):
-            assert release.wait(8)
-            return read_inventory(collection)
-
-        with patch.object(dialog, "read_inventory", hold_snapshot):
-            try:
-                gui_hooks.operation_did_execute(OpChanges(deck_config=True), None)
-                wait_until(lambda: not action.isEnabled(), "removal disabled during refresh")
-            finally:
-                release.set()
-            wait_until(action.isEnabled, "removal enabled after refresh")
-
-        self.click_removal_menu()
-        preview, rows, cancel, remove = self.removal_preview()
-        assert not action.isEnabled()
-        assert list(rows) == ["alpha Removal", "Unassigned", "Zulu Removal"]
-        assert all(item.checkState() == Qt.CheckState.Checked for item in rows.values())
-        assert cancel.isDefault()
-        labels = " ".join(label.text().lower() for label in preview.findChildren(QLabel))
-        assert "full sync" in labels and "profile" in labels
-        assert remove.isEnabled() and remove.text() == "Remove 3 Presets"
-        for name in ("alpha Removal", "Unassigned"):
-            rows[name].setCheckState(Qt.CheckState.Unchecked)
-        assert remove.isEnabled() and remove.text() == "Remove 1 Preset"
-        rows["Zulu Removal"].setCheckState(Qt.CheckState.Unchecked)
-        assert not remove.isEnabled()
-        cancel.click()
-        assert not preview.isVisible()
-        assert action.isEnabled()
-        assert {config["id"] for config in decks.all_config()} == before
-
-        action.trigger()
-        preview, *_ = self.removal_preview()
-        QTest.keyClick(preview, Qt.Key.Key_Return)
-        assert not preview.isVisible()
-        assert action.isEnabled()
-        assert {config["id"] for config in decks.all_config()} == before
-
-        action.trigger()
-        preview, *_ = self.removal_preview()
-        preview.close()
-        assert {config["id"] for config in decks.all_config()} == before
-
-        action.trigger()
-        _, rows, _, remove = self.removal_preview()
-        rows["Unassigned"].setCheckState(Qt.CheckState.Unchecked)
-        remove.click()
-        assert not action.isEnabled()
-        wait_until(
-            lambda: any(label.text() == "Removed 2 presets."
-                        for label in self.dialog.findChildren(QLabel)) and action.isEnabled(),
-            "removal feedback and refresh",
-        )
-        assert search.text() == "FRENCH::VOCAB"
-        assert text_rows(self.presets) == ["Language Review"]
-        assert self.presets.selectedItems()[0].text() == "Language Review"
-        assert {config["id"] for config in decks.all_config()} == before - {first, second}
-
-        search.clear()
-        undo(parent=self.mw)
-        wait_until(
-            lambda: text_rows(self.presets) == [
-                "alpha Removal", "Default", "Language Review", "Travel Review", "Unassigned", "Zulu Removal",
-            ],
-            "both presets restored by one Undo",
-        )
-        redo(parent=self.mw)
-        wait_until(
-            lambda: text_rows(self.presets) == ["Default", "Language Review", "Travel Review", "Unassigned"],
-            "both presets removed by one Redo",
-        )
-        self.dialog.close()
-
-    def bulk_remove_stale(self):
-        from anki_deck_preset_manager import dialog
-
-        col = self.mw.col
-        decks = col.decks
-        kept = decks.add_config_returning_id("Stale Keep")
-        renamed = decks.add_config_returning_id("Stale Original")
-        unchanged = decks.add_config_returning_id("Stale Unchanged")
-        self.open_inventory(count=len(decks.all_config()))
-        action = self.removal_action()
-        action.trigger()
-        preview, rows, _, remove = self.removal_preview()
-        for name in ("Unassigned", "Stale Keep"):
-            rows[name].setCheckState(Qt.CheckState.Unchecked)
-        config = decks.get_config(renamed)
-        config["name"] = "Stale Renamed"
-        decks.update_config(config)
-        new = decks.add_config_returning_id("Stale New")
-        before = {config["id"] for config in decks.all_config()}
-
-        remove.click()
-        preview, rows, cancel, remove = self.removal_preview(after=preview)
-        assert any("review" in label.text().lower() for label in preview.findChildren(QLabel))
-        assert list(rows) == ["Stale Keep", "Stale New", "Stale Renamed", "Stale Unchanged", "Unassigned"]
-        assert [name for name, item in rows.items() if item.checkState() == Qt.CheckState.Checked] == [
-            "Stale Unchanged",
-        ]
-        assert cancel.isDefault() and remove.text() == "Remove 1 Preset"
-        assert {config["id"] for config in decks.all_config()} == before
-
-        remove.click()
-        wait_until(
-            lambda: "Stale Unchanged" not in text_rows(self.presets) and action.isEnabled(),
-            "removal after confirming the refreshed preview",
-        )
-        assert {config["id"] for config in decks.all_config()} == before - {unchanged}
-        undo(parent=self.mw)
-        wait_until(lambda: "Stale Unchanged" in text_rows(self.presets), "undo refreshed removal")
-
-        action.trigger()
-        _, _, _, remove = self.removal_preview()
-        with patch.object(dialog, "remove_unused_presets", side_effect=RuntimeError("Injected removal error")):
-            remove.click()
-            wait_until(
-                lambda: any("Unable to remove" in label.text() for label in self.dialog.findChildren(QLabel))
-                and action.isEnabled(),
-                "removal error and refreshed inventory",
-            )
-        assert {config["id"] for config in decks.all_config()} == before
-
-        # Remove all eligible entries so the action remains visible but disabled.
-        search = self.dialog.findChild(QLineEdit)
-        search.setText("Stale Keep")
-        action.trigger()
-        _, _, _, remove = self.removal_preview()
-        remove.click()
-        wait_until(
-            lambda: not action.isEnabled() and text_rows(self.presets) == [],
-            "no remaining eligible presets",
-        )
-        assert action.isVisible()
-        assert not {kept, renamed, unchanged, new}.intersection(config["id"] for config in decks.all_config())
-        # Restore the fixture and remove this check's extra presets.
-        undo(parent=self.mw)
-        wait_until(
-            lambda: action.isEnabled() and text_rows(self.presets) == ["Stale Keep"],
-            "restore the fixture temporarily and re-enable removal",
-        )
-        redo(parent=self.mw)
-        wait_until(
-            lambda: not action.isEnabled() and text_rows(self.presets) == [],
-            "disable removal again after Redo",
-        )
-        assert action.isVisible() and search.text() == "Stale Keep"
-        undo(parent=self.mw)
-        wait_until(action.isEnabled, "restore the fixture")
-        self.dialog.close()
-        for preset_id in (kept, renamed, unchanged, new):
-            decks.remove_config(preset_id)
-
-    def bulk_remove_legacy(self):
-        col = self.mw.col
-        decks = col.decks
-        original = decks.all_config()
-        for config in decks.all_config():
-            if config["name"] != "Unassigned":
-                config["fsrsParams5"] = [1.0] * 19
-                if config["id"] == DEFAULT_DECK_CONF_ID:
-                    config["name"] = "<b>Built-in</b>"
-                decks.update_config(config)
-        clean = decks.add_config_returning_id("Clean retained candidate")
-
-        def configs():
-            return {config["id"]: config for config in decks.all_config()}
-
-        before = configs()
-        self.open_inventory(count=len(before))
-        action = self.removal_action()
-        action.trigger()
-        preview, rows, cancel, remove = self.removal_preview()
-
-        def check_notice(window):
-            notice = next(label for label in window.findChildren(QLabel) if "<b>Built-in</b>" in label.text())
-            assert notice.isVisible() and notice.textFormat() == Qt.TextFormat.PlainText
-            assert "same weights" in notice.text() and "review scheduling" in notice.text().lower()
-            assert "Undo also reverses this format update" in notice.text()
-            return notice
-
-        notice = check_notice(preview)
-        assert any("Undo" in label.text() for label in preview.findChildren(QLabel))
-        rows["Clean retained candidate"].setCheckState(Qt.CheckState.Unchecked)
-        assert not notice.isVisible()
-        rows["Clean retained candidate"].setCheckState(Qt.CheckState.Checked)
-        assert notice.isVisible() and cancel.isDefault()
-        cancel.click()
-        assert configs() == before
-
-        action.trigger()
-        preview, _, _, remove = self.removal_preview()
-        changed = decks.get_config(DEFAULT_DECK_CONF_ID)
-        changed["fsrsParams5"] = [2.0] * 19
-        decks.update_config(changed)
-        before = configs()
-        remove.click()
-        refreshed, _, cancel, remove = self.removal_preview(after=preview)
-        check_notice(refreshed)
-        assert cancel.isDefault() and configs() == before
-        remove.click()
-        wait_until(lambda: clean not in configs(), "legacy removal confirmation")
-        wait_until(lambda: not action.isEnabled(), "legacy removal inventory refresh")
-        assert decks.get_config(DEFAULT_DECK_CONF_ID)["fsrsParams6"] == [2.0] * 19
-        undo(parent=self.mw)
-        wait_until(lambda: clean in configs(), "legacy removal undo")
-        wait_until(action.isEnabled, "legacy inventory restored")
-        assert configs() == before
-        self.dialog.close()
-        decks.remove_config(clean)
-        for config in original:
-            decks.update_config(config)
-
     def rename_action(self):
-        menu = self.dialog.findChild(QMenuBar)
-        tools = next(action.menu() for action in menu.actions() if action.text() == "Tools")
-        return next(action for action in tools.actions() if action.text() == "Rename Presets from Deck Names…")
+        return self.tool_action("Rename Presets from Deck Names")
 
     def rename_preview(self, after=None):
-        preview = wait_until(
-            lambda: next(
-                (window for window in self.dialog.findChildren(QDialog)
-                 if window is not after and window.windowTitle() == "Rename Presets from Deck Names"
-                 and window.isVisible()),
-                None,
-            ),
-            "the rename preview",
-        )
+        preview = self.wait_for_window("Rename Presets from Deck Names", after=after)
         table = preview.findChild(QTableWidget)
         box = preview.findChild(QDialogButtonBox)
         cancel = box.button(QDialogButtonBox.StandardButton.Cancel)
@@ -897,199 +234,67 @@ class DesktopCheck:
         }
         return preview, rows, cancel, apply
 
-    def bulk_rename(self):
-        col = self.mw.col
-        decks = col.decks
-        names = lambda: {config["id"]: config["name"] for config in decks.all_config()}
-        by_name = {name: preset for preset, name in names().items()}
-        language = by_name["Language Review"]
-        travel = by_name["Travel Review"]
-        recent = add_deck(col, "Recent::Trips", travel)
-        skip_preset = decks.add_config_returning_id("Skip preset")
-        skip_deck = add_deck(col, "Skip deck", skip_preset)
-        unchanged = decks.add_config_returning_id("Unchanged")
-        unchanged_deck = add_deck(col, "Unchanged", unchanged)
-        unresolved = decks.add_config_returning_id("Unresolved")
-        unresolved_decks = [
-            add_deck(col, path, unresolved) for path in ("Unresolved One", "Unresolved Two")
-        ]
-        before = names()
-        self.open_inventory(count=len(before))
-        search = self.dialog.findChild(QLineEdit)
-        search.setText("Unassigned")
-        assert text_rows(self.presets) == ["Unassigned"]
-        wait_until(self.rename_action().isEnabled, "the rename action")
-        self.rename_action().trigger()
-        _, rows, cancel, apply = self.rename_preview()
-        assert set(rows) == {"Language Review", "Travel Review", "Skip preset", "Unresolved"}
-        assert rows["Language Review"][1].text() == "Languages::French"
-        source, proposed, _ = rows["Travel Review"]
-        assert [source.itemText(index) for index in range(1, source.count())] == ["Recent::Trips", "Trips"]
-        assert not proposed.isEnabled()
-        cancel.click()
-        assert names() == before
+    @staticmethod
+    def eval_web(web, script):
+        values = []
+        web.page().runJavaScript(script, values.append)
+        wait_until(lambda: values, "webview JavaScript")
+        return values[0]
 
-        wait_until(self.rename_action().isEnabled, "the rename action")
-        self.rename_action().trigger()
-        _, rows, _, apply = self.rename_preview()
-        source, proposed, _ = rows["Travel Review"]
-        source.setCurrentText("Recent::Trips")
-        assert proposed.isEnabled() and proposed.text() == "Recent::Trips"
-        proposed.setText("unassigned")
-        assert not apply.isEnabled()
-        proposed.setText("Trip Study")
-        rows["Language Review"][1].setText(" ")
-        assert not apply.isEnabled()
-        rows["Language Review"][1].setText("French Study")
-        rows["Skip preset"][2].setChecked(False)
-        assert apply.isEnabled() and apply.text() == "Rename 2 Presets"
-        apply.click()
-        after = before | {language: "French Study", travel: "Trip Study"}
-        wait_until(lambda: names() == after, "the two renamed presets")
-        search.clear()
-        wait_until(lambda: "French Study" in text_rows(self.presets), "the refreshed inventory")
-        undo(parent=self.mw)
-        wait_until(lambda: names() == before and "Language Review" in text_rows(self.presets), "rename Undo")
-        redo(parent=self.mw)
-        wait_until(lambda: names() == after and "Trip Study" in text_rows(self.presets), "rename Redo")
-        undo(parent=self.mw)
-        wait_until(lambda: names() == before and "Language Review" in text_rows(self.presets), "fixture restoration")
+    @staticmethod
+    def forecast_control(dialog, cls, name):
+        return next(widget for widget in dialog.findChildren(cls)
+                    if widget.accessibleName() == name)
 
-        wait_until(self.rename_action().isEnabled, "the rename action")
-        self.rename_action().trigger()
-        preview, rows, _, apply = self.rename_preview()
-        rows["Skip preset"][2].setChecked(False)
-        rows["Travel Review"][0].setCurrentText("Trips")
-        decks.rename(recent, "Recent::Updated Trips")
-        apply.click()
-        _, rows, _, apply = self.rename_preview(after=preview)
-        assert names() == before
-        assert rows["Travel Review"][0].findText("Recent::Updated Trips") >= 0
-        assert not rows["Travel Review"][2].isChecked()
-        assert not rows["Skip preset"][2].isChecked()
-        assert apply.isEnabled() and apply.text() == "Rename 1 Preset"
-        apply.click()
-        wait_until(lambda: names().get(language) == "Languages::French", "rename after renewed confirmation")
-        assert names().get(travel) == before[travel]
-        undo(parent=self.mw)
-        wait_until(lambda: names() == before and "Language Review" in text_rows(self.presets), "stale fixture restoration")
+    def forecast_preset_controls(self, dialog):
+        return (
+            self.forecast_control(dialog, QListWidget, "Presets"),
+            self.forecast_control(dialog, QPushButton, "All presets"),
+            self.forecast_control(dialog, QLabel, "Preset selection summary"),
+        )
 
-        wait_until(self.rename_action().isEnabled, "the rename action")
-        self.rename_action().trigger()
-        preview, _, _, _ = self.rename_preview()
-        closed = []
-        preview.finished.connect(closed.append)
-        gui_hooks.collection_will_temporarily_close(col)
-        assert closed and names() == before
-        gui_hooks.collection_did_temporarily_close(col)
-        recent_parent = decks.id_for_name("Recent")
-        decks.remove([recent_parent, skip_deck, unchanged_deck, *unresolved_decks])
-        for preset in (skip_preset, unchanged, unresolved):
-            decks.remove_config(preset)
+    @staticmethod
+    def forecast_preset_entries(presets):
+        return {presets.item(row).data(Qt.ItemDataRole.UserRole): presets.item(row)
+                for row in range(presets.count())}
 
-    def rename_matching_names(self):
-        decks = self.mw.col.decks
-        language = decks.config_dict_for_deck_id(decks.id_for_name("Languages::French"))
-        travel = decks.config_dict_for_deck_id(decks.id_for_name("Trips"))
-        self.open_inventory()
-        action = self.rename_action()
-        action.trigger()
-        preview, rows, _, apply = self.rename_preview()
-        rows["Language Review"][1].setText("French Study")
-        assert apply.isEnabled() and apply.text() == "Rename 2 Presets"
-        decks.update_config(travel | {"name": "Trips"})
-        apply.click()
+    @staticmethod
+    def toggle_forecast_preset(presets, item):
+        presets.setCurrentItem(item)
+        presets.setFocus()
+        QTest.keyClick(presets, Qt.Key.Key_Space)
 
-        refreshed, rows, _, apply = self.rename_preview(after=preview)
-        assert set(rows) == {"Language Review"}
-        assert rows["Language Review"][1].text() == "French Study"
-        assert apply.isEnabled() and apply.text() == "Rename 1 Preset"
-        assert any("Review the updated preview" in label.text() for label in refreshed.findChildren(QLabel))
-        assert decks.get_config(language["id"])["name"] == "Language Review"
-        assert decks.get_config(travel["id"])["name"] == "Trips"
+    def open_forecast(self, *, with_browser=True):
+        if with_browser:
+            self.open_inventory(count=len(self.mw.col.decks.all_config()))
+        self.tool_action("Predicted Daily Load").trigger()
+        return self.wait_for_window("Predicted Daily Load")
 
-        decks.update_config(language | {"name": "Languages::French"})
-        apply.click()
+    @staticmethod
+    def forecast_ranges(dialog):
+        return {button.text(): button for button in dialog.findChildren(QRadioButton)}
 
-        def no_eligible_presets():
-            return action.isEnabled() and any(
-                label.isVisible() and label.text() == "No presets are eligible to rename."
-                for label in self.dialog.findChildren(QLabel)
-            )
+    def forecast_presented(self, web):
+        return self.eval_web(web, 'document.documentElement.hasAttribute("data-forecast-presented")')
 
-        wait_until(no_eligible_presets, "the manager's no-eligible message after stale confirmation")
-        assert decks.get_config(language["id"])["name"] == "Languages::French"
-        assert decks.get_config(travel["id"])["name"] == "Trips"
+    def first_day_introductions(self, web, *, selected=False):
+        self.eval_web(web, """(() => {
+            const first = document.querySelector("[data-forecast-chart] g.hover-columns rect");
+            first.dispatchEvent(new PointerEvent("pointerleave", {bubbles: true}));
+            first.dispatchEvent(new PointerEvent("pointermove", {bubbles: true}));
+        })()""")
+        return int(self.forecast_detail(web).splitlines()[2 if selected else 1].split(" · ")[1].split()[0])
 
-        action.trigger()
-        wait_until(no_eligible_presets, "the manager's no-eligible message on opening the action")
-        decks.update_config(language)
-        decks.update_config(travel)
-        self.dialog.close()
+    def forecast_detail(self, web):
+        return self.eval_web(web, """(() => {
+            const detail = document.querySelector("[data-forecast-chart] .forecast-detail");
+            return detail && !detail.hidden && getComputedStyle(detail).visibility === "visible"
+                ? detail.textContent : "";
+        })()""")
 
-    def profile(self):
-        from anki_deck_preset_manager import dialog
-
-        col = self.mw.col
-        before = {config["id"] for config in col.decks.all_config()}
-        self.open_inventory(count=len(before))
-        self.removal_action().trigger()
-        preview, _, _, _ = self.removal_preview()
-        preview_finished = []
-        preview.finished.connect(preview_finished.append)
-        gui_hooks.collection_will_temporarily_close(col)
-        assert preview_finished and not self.action.isEnabled()
-        gui_hooks.collection_did_temporarily_close(col)
-        assert {config["id"] for config in col.decks.all_config()} == before
-
-        self.open_inventory(count=len(self.mw.col.decks.all_config()))
-        self.removal_action().trigger()
-        preview, _, _, _ = self.removal_preview()
-        preview_finished = []
-        preview.finished.connect(preview_finished.append)
-        finished = []
-        self.dialog.finished.connect(finished.append)
-        unloaded = []
-        captured = Event()
-        release = Event()
-        read_inventory = dialog.read_inventory
-
-        def hold_snapshot(collection):
-            snapshot = read_inventory(collection)
-            captured.set()
-            assert release.wait(8)
-            return snapshot
-
-        with patch.object(dialog, "read_inventory", side_effect=hold_snapshot) as reads:
-            try:
-                gui_hooks.operation_did_execute(OpChanges(deck=True), None)
-                wait_until(captured.is_set, "old profile's background snapshot")
-                gui_hooks.operation_did_execute(OpChanges(deck=True), None)
-                self.mw.unloadProfile(lambda: unloaded.append(True))
-            finally:
-                release.set()
-            wait_until(lambda: unloaded, "profile unload")
-            QTest.qWait(100)
-            assert reads.call_count == 1
-        assert preview_finished and finished and self.mw.col is None and not self.action.isEnabled()
-
-        self.mw.pm.openProfile("Other Profile")
-        assert self.mw.pm.name == "Other Profile"
-        loaded = []
-        self.mw.loadProfile(lambda: loaded.append(True))
-        wait_until(lambda: loaded, "second profile load")
-        assert Path(self.mw.col.path).is_relative_to(self.base / "Other Profile")
-        self.open_inventory(count=1, layout="flat")
-        assert text_rows(self.presets) == ["Default"]
-        assert self.removal_action().isVisible() and not self.removal_action().isEnabled()
-        assert self.rename_action().isVisible() and not self.rename_action().isEnabled()
-        assert text_rows(self.presets, 1) == ["1"]
-        assert text_rows(self.details) == ["Other Profile Deck"]
-        native = self.open_options("Other Profile Deck")
-        assert self.web_eval(native, "location.pathname").endswith(f"/{DEFAULT_DECK_ID}")
-        native.close()
-        wait_until(lambda: self.options_button().isEnabled(), "second profile's refresh")
-        self.dialog.close()
+    def open_new_card_timeline(self):
+        self.tool_action("New Card Timeline").trigger()
+        return self.wait_for_window("New Card Timeline")
 
     def settings(self, current):
         menu = self.dialog.findChild(QMenuBar)
@@ -1109,217 +314,12 @@ class DesktopCheck:
         close = settings.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Close)
         return layout, close
 
-    def default_layout(self):
-        assert "deck_layout" not in self.mw.addonManager.addonMeta(ADDON).get("config", {})
-        self.open_inventory()
-        self.choose_preset("Language Review")
-        self.settings("Nested")[1].click()
-        tree = self.dialog.findChild(QTreeWidget)
-        assert tree.isVisible() and not self.details.isVisible()
-        root = tree.topLevelItem(0)
-        assert root.text(0) == "Languages" and root.isExpanded()
-        assert root.child(0).text(0) == "French"
-        self.dialog.close()
-
-    def deck_layout(self):
-        col = self.mw.col
-        count = len(col.decks.all_config())
-        self.mw.addonManager.writeConfig(ADDON, {"deck_layout": ["invalid"], "other": 1})
-        preset_name = "Layout Test"
-        preset = col.decks.add_config(preset_name)
-        preset["new"]["perDay"] = 37
-        col.decks.update_config(preset)
-        preset_id = preset["id"]
-        french_path = "Paths::French"
-        french_id = add_deck(
-            col, french_path, preset_id, newLimit=15,
-            newLimitToday={"limit": 5, "today": col.sched.today},
-        )
-        first_path = "Paths::French::Vocabulary"
-        first_id = add_deck(col, first_path, preset_id)
-        duplicate_path = "Paths::Spanish::Vocabulary"
-        duplicate_id = add_deck(
-            col, duplicate_path, preset_id, newLimitToday={"limit": 0, "today": col.sched.today},
-        )
-        standalone_path = "Standalone"
-        standalone_id = add_deck(col, standalone_path, preset_id)
-        self.open_inventory(count=count + 1)
-        self.choose_preset(preset_name)
-        layout, close = self.settings("Nested")
-        tree = self.dialog.findChild(QTreeWidget)
-        assert tree.isVisible() and not self.details.isVisible()
-        root = tree.topLevelItem(0)
-        assert root.text(0) == "Paths" and root.isExpanded()
-        layout.setCurrentText("Flat")
-        assert self.details.isVisible() and not tree.isVisible()
-        assert self.details.item(2, 0).toolTip() == duplicate_path
-        expected_limits = [
-            "5 · Today only\n15 · This deck (resumes next study day)",
-            "37 · Preset",
-            "0 · Today only",
-            "37 · Preset",
-        ]
-        assert text_rows(self.details, 1) == expected_limits
-        assert self.details.isColumnHidden(2)
-        hidden_reviews = text_rows(self.details, 2)
-        close.click()
-        flat_heights = {
-            path: self.details.rowHeight(row) for row, path in enumerate(text_rows(self.details))
-        }
-        self.details.selectRow(2)
-
-        layout, close = self.settings("Flat")
-        layout.setCurrentText("Nested")
-        assert tree.isVisible() and not self.details.isVisible()
-        close.click()
-        assert self.mw.addonManager.getConfig(ADDON)["other"] == 1
-        assert text_rows(self.presets)[self.presets.currentRow()] == preset_name
-        assert text_rows(self.presets, 1)[self.presets.currentRow()] == "4"
-        assert tree.topLevelItemCount() == 2
-        root = tree.topLevelItem(0)
-        standalone = tree.topLevelItem(1)
-        assert root.text(0) == "Paths" and root.isExpanded() and root.childCount() == 2
-        assert standalone.text(0) == standalone_path
-        french, spanish = root.child(0), root.child(1)
-        assert (french.text(0), spanish.text(0)) == ("French", "Spanish")
-        assert french.isExpanded() and spanish.isExpanded()
-        first_leaf, second_leaf = french.child(0), spanish.child(0)
-        assert first_leaf.text(0) == second_leaf.text(0) == "Vocabulary"
-        assert first_leaf.toolTip(0) == first_path
-        assert second_leaf.toolTip(0) == duplicate_path
-        assert tree.selectedItems() == [second_leaf]
-        assigned = (french, first_leaf, second_leaf, standalone)
-        assert [item.text(1) for item in assigned] == expected_limits
-        assert tree.isColumnHidden(2)
-        assert [item.text(2) for item in assigned] == hidden_reviews
-        assert not any(
-            checkbox.isVisible() for checkbox in self.dialog.findChildren(QCheckBox)
-            if checkbox.text() == "Show maximum reviews per day"
-        )
-        single_line_rows = (
-            (root, first_path), (spanish, first_path), (first_leaf, first_path),
-            (second_leaf, duplicate_path), (standalone, standalone_path),
-        )
-        for item, flat_path in single_line_rows:
-            height = tree.visualItemRect(item).height()
-            expected = flat_heights[flat_path]
-            assert height == expected, (item.toolTip(0), height, expected)
-        multiline_height = tree.visualItemRect(french).height()
-        assert multiline_height >= flat_heights[french_path]
-        assert multiline_height > flat_heights[first_path]
-        assert tree.visualItemRect(second_leaf).x() > tree.visualItemRect(root).x()
-        search = self.dialog.findChild(QLineEdit)
-        for query, expected in [
-            ("SPANISH::VOCAB", [preset_name]), ("nonexistent deck", []),
-        ]:
-            search.setText(query)
-            assert text_rows(self.presets) == expected
-        search.clear()
-        self.choose_preset(preset_name)
-        root = tree.topLevelItem(0)
-        french, spanish = root.child(0), root.child(1)
-        second_leaf = spanish.child(0)
-
-        opened = []
-        gui_hooks.deck_options_did_load.append(opened.append)
-        try:
-            for context in (root, spanish):
-                assert context.text(1) == context.text(2) == ""
-                muted = tree.palette().brush(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text)
-                assert context.foreground(0) == muted
-                tree.setCurrentItem(context)
-                assert not self.options_button().isEnabled()
-                self.options_button().clicked.emit(False)
-                self.double_click_tree_item(tree, context)
-                assert not self.visible_options()
-
-            def assert_target(did):
-                native = wait_until(lambda: opened and opened[-1], "nested Deck Options")
-                assert self.web_eval(native, "location.pathname").endswith(f"/{did}")
-                native.close()
-                wait_until(self.options_button().isEnabled, "nested inventory refresh")
-                opened.clear()
-
-            french = tree.topLevelItem(0).child(0)
-            tree.setCurrentItem(french)
-            assert tree.selectedItems() == [french]
-            assert self.options_button().isEnabled()
-            self.options_button().click()
-            assert self.visible_options(), "The assigned ancestor should open Deck Options"
-            assert_target(french_id)
-            second_leaf = tree.topLevelItem(0).child(1).child(0)
-            self.double_click_tree_item(tree, second_leaf)
-            assert_target(duplicate_id)
-        finally:
-            gui_hooks.deck_options_did_load.remove(opened.append)
-
-        # Age both temporary limits while the duplicate leaf remains selected.
-        for did in (french_id, duplicate_id):
-            deck = col.decks.get_legacy(did)
-            deck["newLimitToday"]["today"] = col.sched.today - 1
-            col.decks.update_dict(deck)
-        gui_hooks.day_did_change()
-        wait_until(
-            lambda: tree.topLevelItem(0).child(0).text(1) == "15 · This deck",
-            "the nested inventory's persistent limit after rollover",
-        )
-        selected = tree.selectedItems()[0]
-        assert selected.toolTip(0) == duplicate_path
-        assert selected.text(1) == "37 · Preset"
-        french = tree.topLevelItem(0).child(0)
-        assert tree.visualItemRect(french).height() == flat_heights[first_path]
-
-        layout, close = self.settings("Nested")
-        layout.setCurrentText("Flat")
-        close.click()
-        assert self.details.isVisible() and not tree.isVisible()
-        assert self.details.item(self.details.currentRow(), 0).text() == duplicate_path
-        assert text_rows(self.details, 1) == [
-            "15 · This deck", "37 · Preset", "37 · Preset", "37 · Preset",
-        ]
-        for row, path in enumerate(text_rows(self.details)):
-            expected = flat_heights[first_path if path == french_path else path]
-            assert self.details.rowHeight(row) == expected
-        assert self.details.isColumnHidden(2)
-        assert text_rows(self.presets)[self.presets.currentRow()] == preset_name
-        search.setText("SPANISH::VOCAB")
-        assert text_rows(self.presets) == [preset_name]
-        self.dialog.close()
-        col.decks.remove([
-            first_id, duplicate_id, french_id, standalone_id,
-            col.decks.id_for_name("Paths::Spanish"), col.decks.id_for_name("Paths"),
-        ])
-        col.decks.remove_config(preset_id)
-
     @staticmethod
     def double_click_tree_item(tree, item):
         point = tree.visualItemRect(item).center()
         assert tree.itemAt(point) is item
         QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=point)
         QTest.mouseDClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=point)
-
-    def layout_persistence(self):
-        original = self.mw.pm.name
-        target = "Inventory Test" if original == "Other Profile" else "Other Profile"
-        self.open_inventory(count=len(self.mw.col.decks.all_config()), layout="flat")
-        layout, close = self.settings("Flat")
-        layout.setCurrentText("Nested")
-        close.click()
-        self.dialog.close()
-
-        self.open_saved_layout("Nested")[1].click()
-        self.dialog.close()
-        self.switch_profile(target)
-        layout, close = self.open_saved_layout("Nested")
-        layout.setCurrentText("Flat")
-        close.click()
-        self.dialog.close()
-
-        self.open_saved_layout("Flat")[1].click()
-        self.dialog.close()
-        self.switch_profile(original)
-        self.open_saved_layout("Flat")[1].click()
-        self.dialog.close()
 
     def switch_profile(self, target):
         unloaded = []
@@ -1343,28 +343,7 @@ class DesktopCheck:
             assert tree.topLevelItem(0).text(0) == "Other Profile Deck"
         return self.settings(expected)
 
-    def flat_after_restart(self):
-        assert self.mw.pm.name == "Inventory Test"
-        layout, close = self.open_saved_layout("Flat")
-        assert "Languages::French" in text_rows(self.details)
-        layout.setCurrentText("Nested")
-        close.click()
-        self.dialog.close()
 
-    def nested_after_restart(self):
-        assert self.mw.pm.name == "Inventory Test"
-        layout, close = self.open_saved_layout("Nested")
-        tree = self.dialog.findChild(QTreeWidget)
-        french = tree.topLevelItem(0).child(0)
-        assert french.text(0) == "French"
-        nested_height = tree.visualItemRect(french).height()
-        layout.setCurrentText("Flat")
-        french_row = text_rows(self.details).index("Languages::French")
-        flat_height = self.details.rowHeight(french_row)
-        assert nested_height == flat_height > 0, (nested_height, flat_height)
-        layout.setCurrentText("Nested")
-        close.click()
-        self.dialog.close()
 
 
 def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
@@ -1381,12 +360,25 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
         try:
             desktop = DesktopCheck(base)
             for name in checks or [
+                "native_tools_menu", "native_menu_eligibility", "native_tool_feedback", "native_preview_lifecycle",
+                "forecast_new_card_timeline", "new_card_timeline_window_controls", "new_cards_admitted",
+                "source_picker_layout", "source_picker", "source_fit", "source_new_deck",
+                "saved_source_groups",
                 "bulk_remove", "bulk_remove_stale", "bulk_remove_legacy", "bulk_rename", "rename_matching_names",
-                "default_layout", "snapshot", "window_controls", "review_limits", "list", "double_click",
-                "guarded_options", "native", "rollover", "rollover_timer", "deck_layout",
-                "external_operations", "operation_bursts", "profile", "layout_persistence",
+                "default_layout", "branch_move", "snapshot", "window_controls", "review_limits", "list", "double_click",
+                "guarded_options", "native", "optimize_current_preset", "rollover", "rollover_timer", "deck_layout",
+                "external_operations", "card_count_operations", "operation_bursts",
+                "edit_deck_rates", "zero_new_card_rates",
+                "forecast_chart", "forecast_trends", "forecast_loading", "forecast_preset_search",
+                "forecast_saved_groups", "forecast_refresh",
+                "forecast_rate_input", "forecast_fsrs_disabled",
+                "profile", "layout_persistence",
             ]:
                 getattr(desktop, name)()
+                closeTooltip()
+                # The individual checks spin a nested event loop. Deliver deferred
+                # deletes before the next check can unload the profile.
+                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                 print(f"Anki {aqt.appVersion} {name} check passed", flush=True)
             status = 0
         except Exception:
@@ -1400,16 +392,24 @@ def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:
 
 
 def run_checks(base: Path, checks: list[str]) -> int:
-    if checks and "layout_persistence" not in checks:
+    persistent_layout = not checks or "layout_persistence" in checks
+    persistent_groups = not checks or "saved_source_groups" in checks
+    if not (persistent_layout or persistent_groups):
         return run_desktop(base, checks)
 
     # Wait for the first process to release Anki's single-instance server.
     command = [sys.executable, "-m", "tests._desktop_check", str(base)]
     status = subprocess.call([*command, "--desktop", *checks])
-    for name in ("flat_after_restart", "nested_after_restart"):
+    first_restart = []
+    if persistent_layout:
+        first_restart.append("flat_after_restart")
+    if persistent_groups:
+        first_restart.append("source_groups_after_restart")
+    for restart_checks in (first_restart, ["nested_after_restart"] if persistent_layout else []):
         if status:
             return status
-        status = subprocess.call([*command, "--restart", name])
+        if restart_checks:
+            status = subprocess.call([*command, "--restart", *restart_checks])
     return status
 
 
@@ -1426,6 +426,7 @@ def prepare_base(base):
         col = Collection(pm.collectionPath())
         if name == "Other Profile":
             col.decks.rename(DEFAULT_DECK_ID, "Other Profile Deck")
+            col.add_note(basic_note(col, "Replacement profile card"), DEFAULT_DECK_ID)
         else:
             add_example(col)
         col.close()

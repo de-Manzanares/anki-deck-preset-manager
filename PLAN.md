@@ -4,7 +4,7 @@
 
 - The inventory displays saved presets and direct ordinary-deck assignments
   in the active profile. Search matches preset names and deck paths. Sort by
-  preset name or assignment count. The selected preset shows its assigned
+  preset name, assignment count or card count. The selected preset shows its assigned
   decks in the default Nested layout or in the Flat layout with full paths.
   Deck rows display new-card limits and can open native Deck Options.
   [User guide](README.md#find-presets-and-their-decks)
@@ -13,12 +13,40 @@
   presets, protects the built-in Default preset, and uses a single native
   Undo step. [Deck Options](README.md#edit-in-anki-deck-options) ·
   [Remove unused presets](README.md#remove-unused-presets)
-- In the development checkout, **Tools → Rename Presets from Deck Names…**
-  previews proposed names for used presets in the current profile. It groups
-  source decks by direct assignment, protects the built-in Default preset, and
-  applies confirmed renames in one native Undo step.
+- On the local `v2` development branch, **Tools → Deck Preset Manager →
+  Rename Presets from Deck Names** previews names for used presets. It suggests full paths
+  from the highest assigned deck in each branch, omits presets whose names
+  already match a source path exactly, and protects the built-in Default
+  preset. Confirmed renames apply in one native Undo step.
   [Rename presets from deck names](README.md#rename-presets-from-deck-names)
-- The GitHub release for `v0.1.0` provides versioned source. Its tagged code
+- The development branch opens its tools and standalone reports directly
+  from Anki's Tools submenu. The browser supports inline new-card limit
+  edits and moves of nested deck branches to the top level. Pause and Resume
+  save and restore profile-wide new-card rates through native undoable
+  operations. [Development commands](README.md#use-the-deck-preset-manager-menu) ·
+  [Edit limits](README.md#edit-a-decks-new-card-limit) ·
+  [Move a deck branch](README.md#move-a-deck-branch-to-the-top-level) ·
+  [Pause and Resume](README.md#pause-and-resume-new-cards)
+- **Create Aggregate Preset** fits FSRS against pooled review history from
+  ordinary decks directly assigned to selected presets. The picker shows
+  presets and their current contributing decks side by side. Named source
+  groups restore preset selections within the active profile. Open the
+  FSRS visualizer with the current draft. Save the preset unassigned,
+  assign it to an eligible existing deck, or create a target deck.
+  For an existing target, the picker suggests its full path with a suffix
+  if needed and saves a copy of its current preset with the new name and
+  fitted weights. For a new target, it suggests the full path as Anki will
+  save it.
+  [Create an aggregate preset](README.md#create-an-aggregate-preset)
+- **New Card Timeline** estimates when decks will finish introducing their
+  remaining new cards. **New Cards Admitted** counts admissions by
+  current home deck or preset, including a new admission when a reset card
+  is graded again. Its chart shows a running total alongside admission counts. **Predicted Daily Load** compares
+  projected FSRS study workload across five horizons.
+  [Timeline](README.md#new-card-timeline) ·
+  [Admissions](README.md#new-cards-admitted) ·
+  [Forecast implementation and checks](#predicted-daily-load)
+- The last GitHub release, `v0.1.0`, provides versioned source. Its tagged code
   passed the collection suite, Desktop acceptance, and a locally built
   archive installation on Anki Desktop `26.09.5`.
   [GitHub release](https://github.com/de-Manzanares/anki-deck-preset-manager/releases/tag/v0.1.0)
@@ -77,133 +105,141 @@ confirmed change into a single undo step where Anki supports it.
   presets would be removed.
 - **Optional bulk editing of deck-level overrides.** Preview edits to
   per-deck daily limits independently of shared preset settings.
-- **Optional custom groups or tags.** Revisit after usage shows a need for
-  organization beyond names and assignment filters.
+- **Optional custom groups or tags for the inventory.** Revisit after usage
+  shows a need for inventory organization beyond names and assignment filters.
 
 ## Roadmap candidates
 
-- **Create a preset from pooled review history.** Let users choose source
-  decks, presets, or both. Preview the combined scope, including any
-  subdecks and the decks directly assigned to selected presets. Count each
-  review once when sources overlap and fit FSRS once on the combined review
-  history. Save the fitted parameters in a separate preset. For example,
-  combine the reviews from `X`, `Y`, and `Z` and optionally assign the new
-  preset to a separate target deck `α`. Preserve the source presets and
-  their deck assignments. Explore using Anki's custom optimization search
-  for the combined scope. Leave the policy for subsequent manual or
-  scheduled reoptimization open. [Anki manual on FSRS parameters](https://docs.ankiweb.net/manual/deck-options#fsrs-parameters)
+- **Select decks directly for aggregate fitting.** Extend the existing
+  preset-source picker to accept individual decks. Define whether a deck
+  selection includes subdecks and how to preview the combined scope.
+  Count each review once when deck and preset sources overlap.
+  [Current aggregate preset workflow](README.md#create-an-aggregate-preset) ·
+  [Anki manual on FSRS parameters](https://docs.ankiweb.net/manual/deck-options#fsrs-parameters)
 
-## New-card workload forecast
+## Predicted Daily Load
 
-Show how introducing new cards changes the projected workload over a
-user-selected number of Anki study days. Start from a read-only snapshot of
-the active collection's due dates, review history, deck and preset assignments,
-daily new-card rates, and unseen cards. Keep all simulated answers and due-date
-changes in memory.
+[Predicted Daily Load](README.md#predicted-daily-load) uses one collection-wide
+chart of distinct cards per Anki study day. It keeps Anki's native Future Due
+axes and date readouts, with previously studied cards in the simulated base
+and separate tips for first introductions and later follow-ups.
 
-### Build the forecast
+### Controls and loading
 
-1. For each preset, pool the history of cards in all decks using that preset
-   at the start of the run. For each card, count real graded answers that
-   affect scheduling in chronological order, including each same-day answer.
-   Exclude manual rescheduling and practice that leaves scheduling unchanged.
-   For each completed answer count, turn the recorded next intervals into an
-   empirical probability distribution by dividing the frequency of each
-   interval by the number of observations at that count. Preserve day- and
-   second-based intervals in their recorded units. Freeze these distributions
-   for the whole run.
-   [Anki statistics](https://docs.ankiweb.net/manual/stats#today) ·
-   [Anki 26.09.5 review-log fields and helpers](https://github.com/ankitects/anki/blob/26.09.5/rslib/src/revlog/mod.rs#L32-L122)
-2. Seed previously studied cards with their completed answer counts and their
-   actual due dates, interpreted according to their Anki queues. Start each
-   introduced card with zero completed answers and simulate its first answer
-   on its introduction day. Process due events in order within the forecast.
-   Each simulated answer increments that card's count, draws a delay from its
-   preset's distribution for the new count, and schedules the next answer.
-   Use Anki's study-day boundary to determine which repeats to process before
-   advancing to the next day. Use only real answers to build the distributions,
-   even as simulated cards accumulate answers.
+The chart starts at the current Anki study day. It offers 31, 90, 180, 270,
+and 365 days, with a 31-day default and grouped daily averages on the three
+longest horizons. It accepts a nonnegative introduction cap across a
+selected top-level deck and its subdecks. The chart opens with no source
+selected and saved rates enabled across all ordinary decks. Regular scheduled
+study stays in scope across the collection. The user guide describes the
+limit and scenario controls. [Predicted Daily Load](README.md#predicted-daily-load)
 
-### Controls and chart
+The no-new and scenario-total trends use ordinary least squares at the
+centers of the displayed bars, including zeros and grouped daily averages.
+The no-new values match the tooltips. The legend shows `N(x)` and `T(x)`
+in cards per study day. The horizontal axis and both equations use elapsed
+study days, with today at zero. The equations use up to three significant
+figures per coefficient. The chart draws one line and legend entry when
+both fits coincide.
 
-- **Introduce new cards.** Choose no decks, selected decks, or all decks.
-  Introduce unseen cards from the chosen decks at their daily new-card rates,
-  limited by each deck's remaining supply. Introduce each card only once.
-- **Show workload for.** Choose one deck or the whole collection. This
-  filters the displayed forecast independently of which decks introduce cards.
-  Both controls leave the preset history pools unchanged.
-- **Forecast length.** Choose how many study days to project.
+A valid typed rate applies after one second or on Enter. A rate-only update
+keeps the previous complete chart visible and suspends chart readouts
+until the current result is drawn. Loading covers collection read,
+projection, and renderer readiness. Superseded results and render
+acknowledgements cannot publish a frame. A result identical to the
+acknowledged chart state can reuse the current chart. Failures for the
+active request appear in the status area.
 
-Use the projected workload with zero introductions as the base of each day's
-bar. Build that baseline by simulating forward from the current due dates.
-Stack colored tips for workload from the selected introductions and show
-first introductions and follow-ups separately in the day detail. Use the
-same simulated workload for previously studied cards in the base and the
-comparison so the tips isolate the added cohort.
+The open forecast keeps the current scenario’s per-deck counts for preset
+highlighting. A rate change can reuse the no-new totals for the same
+snapshot, horizon and seed. A new capture or horizon, or closing the dialog,
+clears the result. Reuse across dialog openings remains a separate follow-up.
 
-The proposed bar unit is distinct cards per study day. A new card counts once
-as an introduction on its first day, even if it takes several answers that
-day. On later days it can count once per day as a follow-up. Keep every
-answer event in the simulation and decide separately whether to show answer
-totals in the day detail.
+The default Desktop acceptance run exercises the following behavior.
 
-### Worked example
+- Chart rendering for all five horizons, including grouped averages,
+  resize, pointer and keyboard readouts, a separate ordinary Stats chart,
+  and forecast isolation from saved settings, card state, and review history.
+- Source choices, including descendant stock under an empty root, saved
+  rates with and without a selected source, refresh after source deletion,
+  and reset of the scenario controls on reopening.
+- Separate and coinciding trend fits, trends extending above bars, clipping
+  at zero, and horizontal ticks and equations in elapsed study days.
+- Delayed capture, projection, and paint acknowledgements, plus stale
+  results, chart retention while typing, and recovery from capture,
+  projection, and rendering failures.
+- Rate edits applied by debounce or Enter, refresh after a native saved-rate
+  edit and study-cutoff changes, profile isolation, and the FSRS-disabled
+  state.
 
-French and Spanish share a preset. Its pooled first-answer history has two
-one-day intervals and one two-day interval, so the one-day draw has probability
-two thirds. Its second-answer history yields a three-day delay. The user
-introduces new cards from French and views the whole collection. One unseen
-French card gets its first answer on Monday and draws one day. Its second
-answer is due Tuesday and draws three days, placing its third answer on Friday.
-That card adds one introduction to Monday's bar and one follow-up to both
-Tuesday's and Friday's bars. The base on each day still includes the work
-projected from previously studied French and Spanish cards.
+The fast suite covers the simulator, scenario limits, and trend calculations
+on pinned Anki. [Developer verification](DEVELOPMENT.md#verify)
 
-### Implementation stages
+The development branch also supports [editing deck new-card limits](README.md#edit-a-decks-new-card-limit)
+and [pausing and resuming the profile’s new cards](README.md#pause-and-resume-new-cards).
+Both changes refresh the separate forecast with actual saved rates. Pinned
+collection and Desktop checks cover the edit scope, override precedence,
+stale previews, failure recovery, Undo, and forecast updates.
 
-1. Read an active-collection snapshot and verify which review-log entries
-   represent graded answers that affect scheduling. Build per-preset interval
-   distributions and test their counts and probabilities with a small fixture.
-2. Build the forward simulation with controlled draws in tests. Verify the
-   zero-introduction baseline, same-day repeats, and daily introduction rates
-   when decks have more or fewer unseen cards than their rates allow.
-   Backtest daily counts over short horizons from saved collection snapshots.
-   Use only the card state, deck settings and assignments, and real answer
-   history available at each cutoff. Use later answers only to score the
-   forecast.
-3. Add independent scope and length controls, stacked bars, and per-day detail.
-   Verify the forecast in a disposable Anki Desktop profile, including that
-   the forecast leaves real due dates and review history intact.
+### Planned follow-ups
 
-### Acceptance criteria
+1. **Show the forecast beside the preset browser.** Add a split view with
+   the preset browser and forecast chart side by side in the manager window.
 
-- Two qualifying historical answers on the same study day contribute to two
-  successive answer counts. Two simulated answers on a card's introduction
-  day advance its count twice and the day's tip shows one introduced card.
-- A fixture with two one-day delays and one two-day delay at the same answer
-  count yields probabilities of two thirds and one third. Running simulated
-  answers leaves those probabilities unchanged.
-- With the example's draws, a Monday introduction produces follow-ups on
-  Tuesday and Friday. A forecast ending Thursday omits Friday.
-- With two decks sharing a preset, both sets of eligible history contribute
-  even when only one deck introduces cards or is shown. Selecting one deck
-  to introduce cards adds tips only for its cards, and switching the view
-  between one deck and the collection leaves the introductions unchanged.
-- With zero introductions, the chart shows only the simulated workload from
-  previously studied cards, including their projected later due dates.
-- A deck with two unseen cards and a daily rate of five introduces both on
-  its first forecast day and introduces none on later days. Its scheduled
-  follow-ups still appear.
+2. **Reuse within the active profile session.** Keep a bounded in-memory
+   cache across forecast dialog openings. Cache the snapshot
+   data separately from the no-new-card baseline and source scenarios.
+   Key forecast results by snapshot identity, study day, and horizon,
+   adding source deck ID and scenario rate for introductions. Reuse a
+   longer result for the shorter horizon only if checks show that its
+   first 31 days match a fresh 31-day run. Invalidate on study-day rollover,
+   real grading, relevant card, deck, preset, or configuration changes,
+   Undo or Redo of those changes, sync, and the bulk rate save. Clear the
+   cache when the collection closes or changes. Before implementing
+   reuse, define when a same-day snapshot expires because the time of
+   capture affects day-zero events. Keep cache data in memory for this
+   milestone.
 
-### Open decisions
+   Verify that reopening with the same inputs reuses a valid result and
+   that changing only the deck or rate reuses a valid history and base.
+   Check that different sources, rates, and horizons return the expected
+   results. Repeat after rollover, grading, card or deck changes, preset
+   edits, relevant configuration changes, bulk save, Undo and Redo, sync,
+   and profile close or switch. Verify the forecast uses refreshed inputs
+   for each change.
+   Exercise the chosen same-day expiry around a day-zero event, and check
+   that cache growth stays bounded as inputs change.
 
-- Choose a fallback for sparse or missing answer counts and decide how to
-  handle incomplete histories, including cards imported with partial records
-  or moved between presets.
-- Decide whether a parent deck selection includes its descendants for each
-  scope and how to handle filtered decks and overlapping selections.
-- Decide how to apply native deck and preset limits, today's overrides,
-  parent limits, review caps, and overdue work. Verify the intended rules
-  against Anki when defining how much work the chart projects on each day.
-- Choose a default and maximum forecast length, and decide how to communicate
-  uncertainty when longer forecasts require many simulated answers.
+## FSRS forecast validation
+
+Predicted Daily Load uses Py-FSRS 6.3.4 for both previously studied cards
+and introductions. The [developer guide](DEVELOPMENT.md#verify-the-workload-simulator)
+describes the snapshot, the per-answer model, and the forecasting assumptions.
+
+A controlled-clock probe exercised Anki Desktop 26.09.5 on disposable copies.
+It compared native per-answer transitions for new, learning, review, and
+relearning cards, including a deck retention override, configured and empty
+steps, and rollover. Supplying only `answered_at_millis` yielded a 3-day
+interval where the controlled clock yielded 11 days. Anki also reads the
+backend time when building scheduling states. The Linux clock interposer
+was used only for the comparison.
+[Pinned native answer transition](https://github.com/ankitects/anki/blob/26.09.5/rslib/src/scheduler/answering/mod.rs#L217-L248)
+· [Pinned scheduler timing](https://github.com/ankitects/anki/blob/26.09.5/rslib/src/scheduler/mod.rs#L30-L47)
+
+The Py-FSRS comparison matched Anki's stability and difficulty within 0.002
+on 21 fixed transitions after aligning elapsed days to Anki's study-day
+cutoff. The default and custom-weight fixtures paired 24 grade sequences for
+each of four cohorts, with stored native state or a fresh card. Over 90 days,
+cutoff-adjusted Py-FSRS totals were within five distinct card-days of Anki
+for each cohort. A card studied again on a different day adds another
+card-day. Individual days differed because the schedulers can assign
+different intervals. The fixture does not establish accuracy for other
+histories or predict anyone's actual answer patterns.
+
+Further validation should compare distinct daily cards and answer totals
+against more saved cutoffs at multiple forecast horizons. Use only the card
+state, settings, and scheduling grades present at each cutoff to initialize
+the forecast.
+Use later answers to score it. Account for differences in actual
+introductions and study timing before interpreting errors or changing how
+grades are drawn.

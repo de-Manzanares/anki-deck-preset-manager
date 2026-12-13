@@ -20,6 +20,28 @@ Use documented hooks and filters to connect add-on behavior to Anki. Consult the
 
 Gather UI inputs and update Qt on the main thread. Use `QueryOp` for long-running read-only or non-undoable work and `CollectionOp` for undoable collection changes. Anki serializes collection operations by default. Prefer a native operation wrapper when it matches the intended mutation. Consult the background guide for callbacks and the current desktop deck operations for wrappers and their arguments, including `update_deck_configs`. [Background Operations](https://docs.ankiweb.net/addons/background-ops), [Anki source · Desktop deck operation wrappers](https://github.com/ankitects/anki/blob/main/qt/aqt/operations/deck.py)
 
+## Native Stats chart integration
+
+Predicted Daily Load hosts the bundled Stats page in its own Anki Stats webview. A
+page-scoped script supplies a synthetic Future Due protobuf response, isolates
+the native chart, and shades each workload category within the native bars
+using the projected counts for the selected presets and the rest of the
+collection. It keeps one page mounted while the controls change.
+The adapter does not edit installed resources or persist
+graph preferences. Verify the response fields, native daily bin binding,
+interactions, the visible chart heading, and ordinary Stats isolation on the pinned
+release when upgrading Anki.
+
+New Cards Admitted uses the same native histogram and a synthetic response
+built from its read-only collection snapshot. The adapter relabels each bar
+with the historical study date or date range it represents and uses the native
+cumulative line and right-hand count axis. Verify the oldest and newest bars,
+dates with zero admissions, grouped counts, the running total, and the absence
+of forecast elements on the pinned release. A period with zero admissions uses
+Anki’s empty presentation with zero-height bars.
+[Anki 26.09.5 Future Due component](https://github.com/ankitects/anki/blob/c2d0ab093763cc00321732deca7725adb645b832/ts/routes/graphs/FutureDue.svelte) ·
+[Anki 26.09.5 histogram renderer](https://github.com/ankitects/anki/blob/c2d0ab093763cc00321732deca7725adb645b832/ts/routes/graphs/histogram-graph.ts)
+
 ## Add-on settings and release checks
 
 Use add-on configuration for preferences about the add-on itself. Keep native preset data and assignments in the collection. Consult the configuration guide for `config.json` defaults, `getConfig()` and `writeConfig()`, and the `user_files` directory when files need to survive upgrades. For any preference meant to follow a profile, define its scope explicitly because the add-on installation is shared. [Add-on Config](https://docs.ankiweb.net/addons/addon-config), [Anki Manual · Profiles](https://docs.ankiweb.net/manual/profiles)
