@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterator
 from concurrent.futures import CancelledError
 from datetime import datetime
 from enum import IntEnum
@@ -16,7 +15,7 @@ from typing import TYPE_CHECKING
 from aqt.operations import QueryOp
 from aqt.qt import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout,
-    QKeyEvent, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QRadioButton,
+    QKeyEvent, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QRadioButton,
     QSignalBlocker, QSpinBox, QSplitter, QTextOption, QTimer, Qt, QVBoxLayout, QWidget,
     pyqtSignal,
 )
@@ -25,16 +24,13 @@ from .forecast import FSRS_REQUIRED
 from .forecast_chart import FORECAST_RANGES, TITLE, ForecastChart
 from .forecast_view import ForecastInputs, ForecastSeries, project_view, read_forecast_inputs, top_level_decks
 from .inventory import Inventory
+from .preset_list import PRESET_ID, PresetList
 from .source_groups import GROUPS_FILENAME, missing_presets_message, read_groups
 
 if TYPE_CHECKING:
     from anki.collection import Collection
     from anki.decks import DeckConfigId
     from aqt.main import AnkiQt
-
-
-_PRESET_ID = Qt.ItemDataRole.UserRole
-_PRESET_NAME = Qt.ItemDataRole.UserRole + 1
 
 
 class _NewCardPolicy(IntEnum):
@@ -96,7 +92,7 @@ class _PresetPicker(QWidget):
         self._groups.addItems(sorted(self._saved_groups, key=str.casefold))
         self._groups.setCurrentIndex(-1)
         self._groups.setEnabled(bool(self._saved_groups))
-        self._entries = QListWidget()
+        self._entries = PresetList()
         self._entries.setAccessibleName("Presets")
         presets_label = QLabel("&Presets")
         presets_label.setBuddy(self._entries)
@@ -163,20 +159,14 @@ class _PresetPicker(QWidget):
         if self.preset_ids is not None:
             self.preset_ids = self.preset_ids.intersection(available)
         current = self._entries.currentItem()
-        current_id = current.data(_PRESET_ID) if current is not None else None
-        with QSignalBlocker(self._entries):
-            self._entries.clear()
-            for preset in presets:
-                label = preset.name if names[preset.name] == 1 else f"{preset.name} (ID {preset.id})"
-                item = QListWidgetItem(label)
-                item.setData(_PRESET_ID, preset.id)
-                item.setData(_PRESET_NAME, preset.name)
-                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                checked = self.preset_ids is None or preset.id in self.preset_ids
-                item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
-                self._entries.addItem(item)
-                if preset.id == current_id:
-                    self._entries.setCurrentItem(item)
+        current_id = current.data(PRESET_ID) if current is not None else None
+        rows = (
+            (preset.id, preset.name,
+             preset.name if names[preset.name] == 1 else f"{preset.name} (ID {preset.id})")
+            for preset in presets
+        )
+        checked = available if self.preset_ids is None else self.preset_ids
+        self._entries.populate(rows, checked, current_id)
         self._filter()
         self._update_summary()
         group = self._groups.itemText(self._active_group)
@@ -195,40 +185,22 @@ class _PresetPicker(QWidget):
             self._groups.setCurrentIndex(self._active_group)
             self.setEnabled(True)
 
-    def _items(self) -> Iterator[QListWidgetItem]:
-        return (self._entries.item(row) for row in range(self._entries.count()))
-
     def _filter(self) -> None:
-        query = self._search.text().strip().casefold()
-        matches = False
-        for item in self._items():
-            visible = query in item.data(_PRESET_NAME).casefold()
-            item.setHidden(not visible)
-            matches |= visible
+        matches = self._entries.filter_names(self._search.text())
         self._no_matches.setVisible(not matches)
         self._select_visible.setEnabled(matches)
         self._deselect_visible.setEnabled(matches)
         current = self._entries.currentItem()
         if current is None or current.isHidden():
-            self._entries.setCurrentItem(next((item for item in self._items() if not item.isHidden()), None))
-
-    def _checked_ids(self) -> frozenset[DeckConfigId]:
-        return frozenset(item.data(_PRESET_ID) for item in self._items()
-                         if item.checkState() == Qt.CheckState.Checked)
+            self._entries.setCurrentItem(next((item for item in self._entries.items() if not item.isHidden()), None))
 
     def _checks_changed(self) -> None:
-        checked = self._checked_ids()
+        checked = frozenset(self._entries.checked_members())
         self._set_selection(None if len(checked) == self._entries.count() else checked)
 
     def _set_visible_checks(self, state: Qt.CheckState) -> None:
-        visible_changes = [item for item in self._items()
-                           if not item.isHidden() and item.checkState() != state]
-        if not visible_changes:
-            return
-        with QSignalBlocker(self._entries):
-            for item in visible_changes:
-                item.setCheckState(state)
-        self._set_selection(self._checked_ids())
+        if self._entries.set_visible_checks(state):
+            self._set_selection(frozenset(self._entries.checked_members()))
 
     def _set_selection(self, preset_ids: frozenset[DeckConfigId] | None) -> None:
         if self.preset_ids == preset_ids:
@@ -242,7 +214,7 @@ class _PresetPicker(QWidget):
 
     def _select_all(self) -> None:
         with QSignalBlocker(self._entries):
-            for item in self._items():
+            for item in self._entries.items():
                 item.setCheckState(Qt.CheckState.Checked)
         self._set_selection(None)
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
@@ -19,6 +18,7 @@ from aqt.qt import (
 from aqt.utils import openLink
 
 from .inventory import Inventory, Preset, SourceDeck, read_inventory
+from .preset_list import PRESET_ID, PresetList
 from .source_fit import (
     TARGET_CHANGED, DeckScope, DuplicatePresetName, SavedSourceFit, SourceFit, StaleSourceScope,
     StaleTargetDeck, available_targets, fit_sources, new_deck_name_parts, preset_name_key,
@@ -33,8 +33,6 @@ if TYPE_CHECKING:
 
 
 SOURCE_PREVIEW_TITLE = "Create Aggregate Preset"
-SOURCE_ID = Qt.ItemDataRole.UserRole
-PRESET_NAME = Qt.ItemDataRole.UserRole + 1
 LEAVE_UNASSIGNED = "Leave unassigned"
 CREATE_NEW_DECK = "Create new deck…"
 FSRS_VISUALIZER_URL = "https://open-spaced-repetition.github.io/anki_fsrs_visualizer/"
@@ -68,6 +66,15 @@ def _preset_choices(presets: tuple[Preset, ...]) -> list[tuple[int, str]]:
     return [(preset_id, f"{label} (ID {preset_id})") for preset_id, label in choices]
 
 
+def existing_deck_preset_name(path: str, names: frozenset[str]) -> str:
+    name = path
+    index = 1
+    while preset_name_key(name) in names:
+        suffix = "new" if index == 1 else f"new {index}"
+        name = f"{path} ({suffix})"
+        index += 1
+    return name
+
 class SourcePreview(QDialog):
     def __init__(self, mw: AnkiQt, col: Collection) -> None:
         super().__init__(
@@ -100,7 +107,7 @@ class SourcePreview(QDialog):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.resize(720, 520)
 
-        self._presets = QListWidget()
+        self._presets = PresetList()
         self._contributing = QListWidget()
         self._contributing.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self._contributing.setTextElideMode(Qt.TextElideMode.ElideNone)
@@ -341,25 +348,17 @@ class SourcePreview(QDialog):
             checked = frozenset(self._saved_groups[self._active_group])
             with QSignalBlocker(self._search):
                 self._search.clear()
-        with QSignalBlocker(self._presets):
-            self._presets.clear()
-            for preset_id, label in _preset_choices(inventory.presets):
-                item = QListWidgetItem(label)
-                item.setData(SOURCE_ID, preset_id)
-                item.setData(PRESET_NAME, names[preset_id])
-                item.setCheckState(
-                    Qt.CheckState.Checked if preset_id in checked else Qt.CheckState.Unchecked
-                )
-                self._presets.addItem(item)
+        rows = (
+            (preset_id, names[preset_id], label)
+            for preset_id, label in _preset_choices(inventory.presets)
+        )
+        self._presets.populate(rows, checked)
         self._filter_presets()
         self._show_missing_members()
         self._update_contributions()
 
-    def _preset_items(self) -> Iterator[QListWidgetItem]:
-        return (self._presets.item(row) for row in range(self._presets.count()))
-
     def _checked_presets(self) -> frozenset[DeckConfigId]:
-        return frozenset(self._checked_members())
+        return frozenset(self._presets.checked_members())
 
     def _set_group_choices(self) -> None:
         self._groups.clear()
@@ -371,12 +370,6 @@ class SourcePreview(QDialog):
             return
         self._group_to_load = self._groups.itemText(index)
         self.refresh()
-
-    def _checked_members(self) -> dict[DeckConfigId, str]:
-        return {
-            item.data(SOURCE_ID): item.data(PRESET_NAME) for item in self._preset_items()
-            if item.checkState() == Qt.CheckState.Checked
-        }
 
     def _prompt_group_name(self, title: str, current: str | None = None) -> str | None:
         name, accepted = QInputDialog.getText(self, title, "Group name", text=current or "")
@@ -397,13 +390,13 @@ class SourcePreview(QDialog):
     def _save_group_as_new(self) -> None:
         name = self._prompt_group_name("Save as new group")
         if name is not None:
-            groups = {**(self._saved_groups or {}), name: self._checked_members()}
+            groups = {**(self._saved_groups or {}), name: self._presets.checked_members()}
             self._commit_groups(groups, name)
 
     def _update_group(self) -> None:
         if self._active_group is None or self._saved_groups is None:
             return
-        groups = {**self._saved_groups, self._active_group: self._checked_members()}
+        groups = {**self._saved_groups, self._active_group: self._presets.checked_members()}
         self._commit_groups(groups, self._active_group)
 
     def _rename_group(self) -> None:
@@ -467,22 +460,17 @@ class SourcePreview(QDialog):
 
     def _show_missing_members(self) -> None:
         active = (self._saved_groups or {}).get(self._active_group or "", {})
-        available = {item.data(SOURCE_ID) for item in self._preset_items()}
+        available = {item.data(PRESET_ID) for item in self._presets.items()}
         message = missing_presets_message(active, available)
         self._missing_members.setText(message)
         self._missing_members.setVisible(bool(message))
 
     def _filter_presets(self) -> None:
-        query = self._search.text().strip().casefold()
-        for item in self._preset_items():
-            item.setHidden(query not in item.data(PRESET_NAME).casefold())
+        self._presets.filter_names(self._search.text())
         self._update_controls()
 
     def _set_visible_preset_checks(self, state: Qt.CheckState) -> None:
-        with QSignalBlocker(self._presets):
-            for item in self._preset_items():
-                if not item.isHidden():
-                    item.setCheckState(state)
+        self._presets.set_visible_checks(state)
         self._update_contributions()
 
     def _update_contributions(self) -> None:
@@ -557,15 +545,6 @@ class SourcePreview(QDialog):
                 return "::".join([canonical, *parts[index:]])
         return "::".join(parts)
 
-    def _existing_deck_preset_name(self, path: str) -> str:
-        name = path
-        index = 1
-        while preset_name_key(name) in self._preset_names:
-            suffix = "new" if index == 1 else f"new {index}"
-            name = f"{path} ({suffix})"
-            index += 1
-        return name
-
     def _update_controls(self) -> None:
         busy = self._fitting or self._saving or self._group_to_load is not None
         manage_groups = (
@@ -579,7 +558,7 @@ class SourcePreview(QDialog):
             action.setEnabled(has_group)
         self._presets.setEnabled(not busy)
         self._search.setEnabled(self._group_to_load is None)
-        any_visible = any(not item.isHidden() for item in self._preset_items())
+        any_visible = any(not item.isHidden() for item in self._presets.items())
         for button in (self._select_all, self._deselect_all):
             button.setEnabled(not busy and any_visible)
         self._no_matches.setVisible(not any_visible)
@@ -603,7 +582,7 @@ class SourcePreview(QDialog):
             suggested = ""
             if self._draft is not None:
                 if isinstance(target, SourceDeck):
-                    suggested = self._existing_deck_preset_name(target.path)
+                    suggested = existing_deck_preset_name(target.path, self._preset_names)
                     # Qt counts UTF-16 units and silently truncates long text.
                     if len(suggested.encode("utf-16-le")) // 2 > self._name.maxLength():
                         self._name.setMaxLength(2**31 - 1)
