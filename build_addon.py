@@ -15,7 +15,7 @@ PACKAGE = "anki_deck_preset_manager"
 # and repository documentation live outside the package.
 EXCLUSIONS = frozenset({"meta.json"})
 RUNTIME_FILES = frozenset({
-    "__init__.py", "config.json", "dialog.py", "browser.py", "inventory.py", "removal.py", "removal_dialog.py",
+    "__init__.py", "config.json", "registration.py", "session.py", "browser.py", "inventory.py", "removal.py", "removal_dialog.py",
     "rename.py", "rename_dialog.py", "forecast.py", "forecast_chart.py", "forecast_chart.js",
     "forecast_dialog.py", "forecast_view.py", "forecast_fsrs.py", "forecast_snapshot.py",
     "native_histogram.py", "native_histogram.js", "admitted_chart.py", "admitted_chart.js",

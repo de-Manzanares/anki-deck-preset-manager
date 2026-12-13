@@ -237,13 +237,13 @@ class DesktopCheck:
         )
 
     def native_tool_feedback(self):
-        from anki_deck_preset_manager import dialog
+        from anki_deck_preset_manager import session
 
         col = self.mw.col
         before = {config["id"]: config["name"] for config in col.decks.all_config()}
         action = self.removal_action()
         wait_until(action.isEnabled, "the initial removal action")
-        with patch.object(dialog, "read_removal_preview", side_effect=RuntimeError("test preview error")):
+        with patch.object(session, "read_removal_preview", side_effect=RuntimeError("test preview error")):
             action.trigger()
             assert not action.isEnabled() and not self.rename_action().isEnabled()
             wait_until(lambda: self.tool_feedback("test preview error"), "native error feedback")
@@ -276,11 +276,11 @@ class DesktopCheck:
         closeTooltip()
 
     def native_preview_lifecycle(self):
-        from anki_deck_preset_manager import dialog
+        from anki_deck_preset_manager import session
 
         col = self.mw.col
         action = self.removal_action()
-        read_removal_preview = dialog.read_removal_preview
+        read_removal_preview = session.read_removal_preview
         captured = Event()
         release = Event()
 
@@ -291,7 +291,7 @@ class DesktopCheck:
                 assert release.wait(8)
             return snapshot
 
-        with patch.object(dialog, "read_removal_preview", hold_first_snapshot):
+        with patch.object(session, "read_removal_preview", hold_first_snapshot):
             wait_until(action.isEnabled, "the initial removal action")
             action.trigger()
             try:
@@ -1569,7 +1569,7 @@ class DesktopCheck:
         self.dialog.close()
 
     def bulk_remove_stale(self):
-        from anki_deck_preset_manager import dialog
+        from anki_deck_preset_manager import session
 
         col = self.mw.col
         decks = col.decks
@@ -1609,7 +1609,7 @@ class DesktopCheck:
 
         action.trigger()
         _, _, _, remove = self.removal_preview()
-        with patch.object(dialog, "remove_unused_presets", side_effect=RuntimeError("Injected removal error")):
+        with patch.object(session, "remove_unused_presets", side_effect=RuntimeError("Injected removal error")):
             remove.click()
             wait_until(
                 lambda: any("Unable to remove" in label.text() for label in self.dialog.findChildren(QLabel))

@@ -58,7 +58,7 @@ from .rate_widgets import DeckRateEditor
 from .table_widgets import summary_table
 
 if TYPE_CHECKING:
-    from .dialog import _PresetSession
+    from .session import PresetSession
 
     from anki.collection import Collection, OpChanges
     from anki.decks import DeckConfigId
@@ -100,7 +100,7 @@ class _DeckTreeDelegate(QStyledItemDelegate):
 
 
 class PresetDialog(QDialog):
-    def __init__(self, mw: AnkiQt, col: Collection, session: _PresetSession) -> None:
+    def __init__(self, mw: AnkiQt, col: Collection, session: PresetSession) -> None:
         super().__init__(
             mw,
             Qt.WindowType.Window
