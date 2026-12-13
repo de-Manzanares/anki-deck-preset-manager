@@ -2502,6 +2502,32 @@ class DesktopCheck:
                 "Deck", "New cards remaining", "New cards per day", "Days to introduce",
             ]
 
+            # A superseded read can fail while a newer request is queued.
+            from anki_deck_preset_manager import new_card_timeline_dialog
+
+            read = new_card_timeline_dialog.capture_forecast_snapshot
+            entered, release = Event(), Event()
+            calls = []
+
+            def hold_first_read(active_col):
+                calls.append(active_col)
+                if len(calls) == 1:
+                    entered.set()
+                    assert release.wait(6)
+                    raise RuntimeError("obsolete timeline failure")
+                return read(active_col)
+
+            with patch.object(new_card_timeline_dialog, "capture_forecast_snapshot", hold_first_read):
+                try:
+                    timeline.refresh()
+                    wait_until(entered.is_set, "the held timeline read")
+                    timeline.refresh()
+                    timeline.refresh()
+                finally:
+                    release.set()
+                wait_until(lambda: status_is("No new cards to introduce"), "the latest timeline result")
+            assert calls == [col, col]
+
             alpha = "timeline alpha"
             child = f"{alpha}::Child"
             beta = "Timeline Beta"

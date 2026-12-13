@@ -16,6 +16,7 @@ from aqt.qt import (
 
 from .forecast import ForecastSnapshot, capture_forecast_snapshot
 from .forecast_view import NewCardTimelineRow, new_card_timeline
+from .report_refresh import ReportRefresh
 
 if TYPE_CHECKING:
     from anki.collection import Collection
@@ -59,8 +60,7 @@ class NewCardTimelineDialog(QDialog):
         self._mw = mw
         self._col = col
         self._closed = Event()
-        self._loading = False
-        self._refresh_pending = False
+        self._refresh = ReportRefresh()
         self._rollover = QTimer(self)
         self._rollover.setSingleShot(True)
         self._rollover.setTimerType(Qt.TimerType.PreciseTimer)
@@ -109,13 +109,9 @@ class NewCardTimelineDialog(QDialog):
         self._rollover.stop()
 
     def refresh(self) -> None:
-        if not self._active():
-            return
-        if self._loading:
-            self._refresh_pending = True
+        if not self._active() or not self._refresh.start():
             return
         self._show_status(f"Loading {TITLE}…")
-        self._loading = True
         col = self._col
 
         def load(active_col: Collection | None) -> ForecastSnapshot:
@@ -126,9 +122,7 @@ class NewCardTimelineDialog(QDialog):
         def finished(snapshot: ForecastSnapshot | None, error: Exception | None = None) -> None:
             if not self._active():
                 return
-            self._loading = False
-            if self._refresh_pending:
-                self._refresh_pending = False
+            if self._refresh.needs_follow_up():
                 self.refresh()
                 return
             if snapshot is None:

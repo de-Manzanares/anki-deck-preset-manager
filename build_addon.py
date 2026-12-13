@@ -21,7 +21,7 @@ RUNTIME_FILES = frozenset({
     "native_histogram.py", "native_histogram.js", "admitted_chart.py", "admitted_chart.js",
     "new_cards_admitted.py", "new_cards_admitted_dialog.py", "new_card_timeline_dialog.py",
     "move.py", "move_dialog.py", "new_card_rates.py", "preset_updates.py", "rate_widgets.py",
-    "review_history.py", "source_fit.py", "source_groups.py", "source_preview.py", "table_widgets.py",
+    "report_refresh.py", "review_history.py", "source_fit.py", "source_groups.py", "source_preview.py", "table_widgets.py",
     "LICENSE", "NOTICE",
     "_fsrs/__init__.py", "_fsrs/card.py", "_fsrs/rating.py", "_fsrs/review_log.py",
     "_fsrs/scheduler.py", "_fsrs/state.py", "_fsrs/LICENSE",

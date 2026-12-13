@@ -19,6 +19,7 @@ from aqt.theme import theme_manager
 
 from .admitted_chart import AdmittedChart
 from .new_cards_admitted import NewCardsAdmittedReport, read_new_cards_admitted
+from .report_refresh import ReportRefresh
 
 if TYPE_CHECKING:
     from anki.collection import Collection
@@ -41,8 +42,7 @@ class NewCardsAdmittedDialog(QDialog):
         self._mw = mw
         self._col = col
         self._closed = Event()
-        self._loading = False
-        self._refresh_pending = False
+        self._refresh = ReportRefresh()
         self._accepted_report: NewCardsAdmittedReport | None = None
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle(TITLE)
@@ -246,12 +246,8 @@ class NewCardsAdmittedDialog(QDialog):
             self._show_table(self._accepted_report)
 
     def refresh(self) -> None:
-        if not self._active():
+        if not self._active() or not self._refresh.start():
             return
-        if self._loading:
-            self._refresh_pending = True
-            return
-        self._loading = True
         self._show_status("Loading new cards admitted…")
         self._retry.hide()
         col = self._col
@@ -266,9 +262,7 @@ class NewCardsAdmittedDialog(QDialog):
         def finished(report: NewCardsAdmittedReport | None, error: Exception | None = None) -> None:
             if not self._active():
                 return
-            self._loading = False
-            if self._refresh_pending:
-                self._refresh_pending = False
+            if self._refresh.needs_follow_up():
                 self.refresh()
                 return
             if report is None:
