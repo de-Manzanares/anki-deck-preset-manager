@@ -27,13 +27,9 @@ from .new_card_timeline_dialog import NewCardTimelineDialog
 from .new_cards_admitted_dialog import NewCardsAdmittedDialog
 from .rate_widgets import ResumeRatePreview, ZeroRatePreview
 from .removal import (
-    RemovalPreview,
-    StaleRemoval,
-    read_removal_preview,
-    remove_unused_presets,
     unused_presets,
 )
-from .removal_dialog import RemovalPreviewDialog
+from .removal_dialog import RemovalWorkflow
 from .rename import (
     eligible_rename_rows,
 )
@@ -44,12 +40,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from anki.collection import Collection, OpChanges
-    from anki.decks import DeckConfigId
     from aqt.main import AnkiQt
     from aqt.qt import QAction
 
 
-NO_UNUSED_PRESETS = "No unused presets to remove."
 Preview = TypeVar("Preview")
 
 
@@ -384,44 +378,10 @@ class PresetSession:
         self._rename_available = False
 
     def preview_unused(self) -> None:
-        self.start_preview(read_removal_preview, self._show_removal_preview, self._report_removal_error)
+        RemovalWorkflow(self._mw, self).start()
 
-    def _show_removal_preview(
-        self,
-        snapshot: RemovalPreview,
-        previous: dict[DeckConfigId, str] | None = None,
-    ) -> None:
-        if not snapshot.presets:
-            self._remove_available = False
-            self.report(NO_UNUSED_PRESETS)
-            return
-        preview = RemovalPreviewDialog(self._mw, snapshot, previous)
-        self.open_preview(preview, lambda result: self._finish_removal_preview(preview, result))
-
-    def _finish_removal_preview(self, preview: RemovalPreviewDialog, result: int) -> None:
-        if result != QDialog.DialogCode.Accepted:
-            return
-        checked = preview.checked_presets()
-        if not checked:
-            return
-        confirmed_copy = preview.snapshot.weight_copy(checked)
-
-        def failed(error: Exception) -> None:
-            if isinstance(error, StaleRemoval):
-                self._show_removal_preview(error.preview, checked)
-            else:
-                self._report_removal_error(error)
-
-        count = len(checked)
-        noun = "preset" if count == 1 else "presets"
-        self.apply_preview(
-            lambda col: remove_unused_presets(col, checked, confirmed_copy),
-            lambda: self.report(f"Removed {count} {noun}."),
-            failed,
-        )
-
-    def _report_removal_error(self, error: Exception) -> None:
-        self.report(f"Unable to remove unused presets. {error}")
+    def disable_removal(self) -> None:
+        self._remove_available = False
 
 
 def _show_window(window: QDialog) -> None:
