@@ -626,7 +626,7 @@ def forecast_trends(desktop: DesktopCheck):
                          for day in range(horizon))
         return tuple((8 if rate == 2 and day >= 15 else 0, 0, 0) for day in range(horizon))
 
-    def project(_inputs, horizon, _source, rate, **_kwargs):
+    def project_series(horizon, rate):
         days = bars(horizon, rate)
         zero_new = tuple(day[0] for day in days)
         if rate == 1:
@@ -635,7 +635,10 @@ def forecast_trends(desktop: DesktopCheck):
             zero_new = tuple({0: 3, 8: 8, 15: 2, 30: 2}.get(i, 0) for i in range(horizon))
         if rate == 7:
             zero_new = tuple((day + 5) % 13 for day in range(horizon))
-        return ProjectedView(ForecastSeries(days, zero_new), None)
+        return ForecastSeries(days, zero_new)
+
+    def project(_inputs, horizon, _source, rate, **_kwargs):
+        return ProjectedView(project_series(horizon, rate), None)
 
     with patch.object(forecast_dialog, "project_view", project):
         dialog = desktop.open_forecast()
@@ -765,7 +768,7 @@ def forecast_trends(desktop: DesktopCheck):
         assert (fits["baseline"]["color"], fits["baseline"]["dash"]) != (
             fits["total"]["color"], fits["total"]["dash"],
         )
-        series = project(None, 31, None, 1)
+        series = project_series(31, 1)
         check_distinct_fits(state, series)
 
         rate.setValue(2)
@@ -782,7 +785,7 @@ def forecast_trends(desktop: DesktopCheck):
         desktop.forecast_ranges(dialog)["6 months"].click()
         rate.setValue(7)
         state = trends(2)
-        series = project(None, 180, None, 7)
+        series = project_series(180, 7)
         check_distinct_fits(state, series, 2)
         desktop.eval_web(web, """document.querySelector("[data-forecast-chart] svg")
             .dispatchEvent(new KeyboardEvent("keydown", { key: "Home" }))""")
@@ -791,7 +794,7 @@ def forecast_trends(desktop: DesktopCheck):
         assert "Without new cards: 5.5 per study day" in detail, detail
 
         desktop.forecast_ranges(dialog)["9 months"].click()
-        check_distinct_fits(trends(5), project(None, 270, None, 7), 5)
+        check_distinct_fits(trends(5), project_series(270, 7), 5)
         rate.setValue(3)
         first_day = trends(5)
         rate.setValue(4)
@@ -800,7 +803,7 @@ def forecast_trends(desktop: DesktopCheck):
         assert first_day["fits"] == fifth_day["fits"]
         assert first_day["legend"] == fifth_day["legend"]
         fit, = first_day["fits"]
-        series = project(None, 270, None, 3)
+        series = project_series(270, 3)
         check_fit(first_day, combined, fit, series.zero_new, 5)
 
         rate.setValue(6)
