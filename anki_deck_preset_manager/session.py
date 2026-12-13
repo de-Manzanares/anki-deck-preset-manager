@@ -12,27 +12,13 @@ from aqt.utils import closeTooltip, tooltip
 from . import inventory
 from .browser import PresetDialog
 from .forecast_dialog import ForecastDialog
-from .new_card_rates import (
-    ResumePreview,
-    StaleResumePreview,
-    StaleZeroPreview,
-    ZeroPreview,
-    rate_action_availability,
-    read_resume_preview,
-    read_zero_preview,
-    resume_new_card_rates,
-    zero_new_card_rates,
-)
+from .new_card_rates import rate_action_availability
 from .new_card_timeline_dialog import NewCardTimelineDialog
 from .new_cards_admitted_dialog import NewCardsAdmittedDialog
-from .rate_widgets import ResumeRatePreview, ZeroRatePreview
-from .removal import (
-    unused_presets,
-)
+from .rate_widgets import RateWorkflow
+from .removal import unused_presets
 from .removal_dialog import RemovalWorkflow
-from .rename import (
-    eligible_rename_rows,
-)
+from .rename import eligible_rename_rows
 from .rename_dialog import RenameWorkflow
 from .source_preview import SourcePreview
 
@@ -321,55 +307,11 @@ class PresetSession:
 
     def preview_zero_rates(self) -> None:
         if self._can_pause:
-            self.start_preview(read_zero_preview, self._show_zero_preview, self._report_zero_error)
-
-    def _show_zero_preview(self, snapshot: ZeroPreview, *, stale: bool = False) -> None:
-        preview = ZeroRatePreview(self._mw, snapshot, stale=stale)
-        self.open_preview(preview, lambda result: self._finish_zero_preview(snapshot, result))
-
-    def _finish_zero_preview(self, snapshot: ZeroPreview, result: int) -> None:
-        if result == QDialog.DialogCode.Accepted and snapshot.has_changes:
-            def succeeded() -> None:
-                self.use_saved_rates()
-                self.report("Paused new cards for this profile.")
-
-            self.apply_preview(lambda col: zero_new_card_rates(col, snapshot), succeeded, self._report_zero_error)
-
-    def _report_zero_error(self, error: Exception) -> None:
-        if isinstance(error, StaleZeroPreview):
-            self._show_zero_preview(error.preview, stale=True)
-        else:
-            self.refresh_rate_actions()
-            self.report(f"Unable to pause new cards. {error}")
+            RateWorkflow(self._mw, self).pause()
 
     def preview_resume_rates(self) -> None:
         if self._can_resume:
-            self.start_preview(
-                read_resume_preview, self._show_resume_preview, self._report_resume_error,
-            )
-
-    def _show_resume_preview(self, snapshot: ResumePreview, *, stale: bool = False) -> None:
-        preview = ResumeRatePreview(self._mw, snapshot, stale=stale)
-
-        def finished(result: int) -> None:
-            if result == QDialog.DialogCode.Accepted:
-                self.apply_preview(
-                    lambda col: resume_new_card_rates(col, snapshot),
-                    succeeded, self._report_resume_error,
-                )
-
-        def succeeded() -> None:
-            self.use_saved_rates()
-            self.report("Ended the pause for new cards.")
-
-        self.open_preview(preview, finished)
-
-    def _report_resume_error(self, error: Exception) -> None:
-        if isinstance(error, StaleResumePreview):
-            self._show_resume_preview(error.preview, stale=True)
-        else:
-            self.refresh_rate_actions()
-            self.report(f"Unable to resume new cards. {error}")
+            RateWorkflow(self._mw, self).resume()
 
     def preview_rename(self) -> None:
         RenameWorkflow(self._mw, self).start()

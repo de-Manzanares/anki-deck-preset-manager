@@ -1,5 +1,9 @@
 """Qt controls for changing saved new-card limits."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from aqt.qt import (
     QAbstractItemView,
     QComboBox,
@@ -23,7 +27,12 @@ from aqt.qt import (
 from .inventory import Limit
 from .new_card_rates import (
     INVALID_RATE, MAX_NEW_CARDS, PAUSE_TITLE, RESUME_TITLE, RateScope, ResumePreview, ZeroPreview,
+    StaleResumePreview, StaleZeroPreview, read_resume_preview, read_zero_preview,
+    resume_new_card_rates, zero_new_card_rates,
 )
+
+if TYPE_CHECKING:
+    from .session import PresetSession
 
 
 class _RateField(QLineEdit):
@@ -224,3 +233,57 @@ def _rate_table(name: str, columns: tuple[str, ...], rows: list[tuple[str, ...]]
 
 def _rate_text(rate: int | None) -> str:
     return "—" if rate is None else str(rate)
+
+
+class RateWorkflow:
+    def __init__(self, parent: QWidget, session: PresetSession) -> None:
+        self._parent = parent
+        self._session = session
+
+    def pause(self) -> None:
+        self._session.start_preview(read_zero_preview, self._show_zero_preview, self._report_zero_error)
+
+    def _show_zero_preview(self, snapshot: ZeroPreview, *, stale: bool = False) -> None:
+        preview = ZeroRatePreview(self._parent, snapshot, stale=stale)
+        self._session.open_preview(preview, lambda result: self._finish_zero_preview(snapshot, result))
+
+    def _finish_zero_preview(self, snapshot: ZeroPreview, result: int) -> None:
+        if result == QDialog.DialogCode.Accepted and snapshot.has_changes:
+            def succeeded() -> None:
+                self._session.use_saved_rates()
+                self._session.report("Paused new cards for this profile.")
+
+            self._session.apply_preview(lambda col: zero_new_card_rates(col, snapshot), succeeded, self._report_zero_error)
+
+    def _report_zero_error(self, error: Exception) -> None:
+        if isinstance(error, StaleZeroPreview):
+            self._show_zero_preview(error.preview, stale=True)
+        else:
+            self._session.refresh_rate_actions()
+            self._session.report(f"Unable to pause new cards. {error}")
+
+    def resume(self) -> None:
+        self._session.start_preview(read_resume_preview, self._show_resume_preview, self._report_resume_error)
+
+    def _show_resume_preview(self, snapshot: ResumePreview, *, stale: bool = False) -> None:
+        preview = ResumeRatePreview(self._parent, snapshot, stale=stale)
+
+        def finished(result: int) -> None:
+            if result == QDialog.DialogCode.Accepted:
+                self._session.apply_preview(
+                    lambda col: resume_new_card_rates(col, snapshot),
+                    succeeded, self._report_resume_error,
+                )
+
+        def succeeded() -> None:
+            self._session.use_saved_rates()
+            self._session.report("Ended the pause for new cards.")
+
+        self._session.open_preview(preview, finished)
+
+    def _report_resume_error(self, error: Exception) -> None:
+        if isinstance(error, StaleResumePreview):
+            self._show_resume_preview(error.preview, stale=True)
+        else:
+            self._session.refresh_rate_actions()
+            self._session.report(f"Unable to resume new cards. {error}")
