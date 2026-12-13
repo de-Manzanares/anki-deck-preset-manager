@@ -1,167 +1,334 @@
 # Anki Deck Preset Manager
 
-See which decks share settings, adjust how many new cards you study, and
-estimate how those changes could affect your workload. A **preset** is a
-named set of deck options that several decks can share.
+See which decks share settings, change your daily pace, and try out a
+study plan before you commit to it. A **preset** is a named set of deck
+options. French and Spanish might share a preset even if they sit in
+different parts of your deck list.
 
-This guide covers **Deck Preset Manager 0.2.0** for Anki Desktop **26.09.5**.
+[Install or upgrade locally](#install-locally), then open a profile and
+choose **Tools → Deck Preset Manager**. This guide covers the **0.2.0**
+release candidate for Anki Desktop **26.09.5**.
 
-## Install locally
+## What do you want to do?
 
-**Upgrading from a copied folder?** In **Tools → Add-ons**, select Deck
-Preset Manager and click **View Files** to locate it. Quit Anki and move
-the old folder out of `addons21` before installing one copy of the new
-version. Your presets and deck assignments stay in your collection.
-
-### Install a locally built archive
-
-In **Tools → Add-ons → Install from file…**, select
-`deck-preset-manager-0.2.0.ankiaddon` and restart Anki.
-If you have the source, you can [build the archive](RELEASE-GUIDELINES.md#build-the-archive)
-or copy the folder directly.
-
-### Copy the add-on folder
-
-In **Tools → Add-ons**, click **View Files** with no add-on selected.
-Quit Anki, copy the entire `anki_deck_preset_manager` folder from the
-source into `addons21`, then reopen Anki.
+| My goal | Open |
+| --- | --- |
+| Start fewer cards today or change my usual limit | [Preset Browser → New cards per day](#edit-a-decks-new-card-limit) |
+| Catch up on reviews across my profile | [Pause All New Cards](#pause-all-new-cards) |
+| Get my old limits back | [Resume All New Cards](#resume-all-new-cards) |
+| Count the new cards I started recently | [New Cards Admitted](#new-cards-admitted) |
+| Estimate when I’ll finish introducing new cards | [New Card Timeline](#new-card-timeline) |
+| See how busy next month could be at a different pace | [Predicted Daily Load](#predicted-daily-load) |
+| Check which decks share settings or switch a deck to another preset | [Preset Browser](#preset-browser) |
+| Give presets recognizable names | [Rename Presets from Deck Names](#rename-presets-from-deck-names) |
+| Clean up presets I no longer use | [Remove Unused Presets](#remove-unused-presets) |
+| Use study history from several decks to set up another deck | [Create Aggregate Preset](#create-aggregate-preset) |
+| Make a subdeck and its children a separate branch | [Preset Browser → Move to Top Level…](#move-a-deck-branch-to-the-top-level) |
 
 ## Use the Deck Preset Manager menu
 
-Open a profile and choose **Tools → Deck Preset Manager**. The tools below
-appear in menu order. The first four preview changes across the current
-profile, regardless of what you select in [Preset Browser](#preset-browser).
-You can cancel any preview or undo each confirmed batch in one step.
+You can explore all three reports without changing your schedule. **FSRS** is Anki’s scheduler that uses your answer history to
+predict when to review a card. Check Anki’s Deck Options to see whether FSRS is enabled.
+
+Pause, Resume, Rename and Remove preview changes across the **open profile**.
+Your selection in Preset Browser doesn’t narrow them. You can cancel a
+preview or undo a confirmed batch in one step. If a preview changes,
+check the new values before confirming again.
+
+<a id="find-presets-and-their-decks"></a>
+
+### Preset Browser
+
+Before you change a shared setting, search for a preset name or deck path
+and select the preset. You’ll see **every deck assigned to it**, including
+those outside your search. A subdeck can have a different preset from its
+parent.
+
+- Sort by **Decks** to find unused presets. An empty ordinary deck still
+  counts. A filtered deck, which temporarily gathers cards from other
+  decks, doesn’t.
+- Sort by **Cards** to compare how much material each preset covers.
+  Suspended, buried and temporarily filtered cards count under their home
+  deck.
+- Under **View → Settings… → Deck layout**, choose **Nested** (the default)
+  to see the tree or **Flat** to read full paths. Muted parents in the
+  tree show context only. Anki remembers the layout across profiles on
+  this installation.
+
+#### Edit a deck’s new-card limit
+
+Short on time today? In **Preset Browser**, select the preset for your
+deck. Double-click its **New cards per day** value or select the deck and
+press **F2**. Choose the scope first.
+
+| Choose | Use it for | How long it applies |
+| --- | --- | --- |
+| **Today only** | A temporary limit on this deck, overriding both settings below | Until Anki’s next study day |
+| **This deck** (default) | A recurring exception for this deck, overriding the preset | Until you change or clear it |
+| **Preset** | A shared pace for all the decks listed in the editor | Until changed, with deck and daily overrides still in effect |
+
+Suppose French and Spanish share a limit of 10, and Spanish has **This
+deck** set to 6. Set Spanish to **2** under **Today only**. If you’ve
+already started one Spanish card today, that leaves room for one more.
+Tomorrow Spanish returns to 6. French stays at 10.
+
+Enter a whole number from **0 to 9999**. Zero stops introductions at that
+scope. A blank **Today only** restores the recurring limit. A blank **This
+deck** restores the preset rate. When studying a parent deck, its limit can
+also restrict how many cards you see from its children.
+
+Check the scope, then click **Save**. Assignments and review limits stay
+intact. Saving a changed rate, pausing or resuming returns an open
+[forecast](#predicted-daily-load) to saved rates.
+
+#### Edit in Anki Deck Options
+
+Want Spanish to use an entirely different set of options? Double-click
+its deck name or click **Open Deck Options**. Choose another preset to switch just that deck.
+Its former preset remains available to the other decks.
+
+Editing a shared preset changes it for **every deck using it**. If you
+opt to reschedule cards when changing FSRS settings, existing due dates
+can change. Check the affected decks before using Anki’s regular **Save**.
+
+#### Move a deck branch to the top level
+
+Want `Languages::Spanish` to become `Spanish`, with its own settings?
+In **Preset Browser**, select the nested deck and click **Move to Top Level…**.
+You need FSRS enabled and usable review history from unsuspended cards
+in the branch. Move any filtered decks out
+of the branch first.
+
+Both names start as `Spanish`. Choose an unused **New top-level deck name**
+without `::` and an unused **New preset name** without double quotes or
+backslashes. Check **Proposed path** and **Preset change** for each row.
+
+> **Every deck in the branch switches to one new preset**, even children
+> that used different presets. Anki copies the selected deck’s preset,
+> fits FSRS to the branch’s history and uses the default search for future
+> optimization. The original preset keeps its settings and custom search.
+
+Deck-specific limits, review history and existing due dates stay intact.
+One **Undo** reverses the whole move. Choose **Move to Top Level** to
+apply the paths and assignments together.
 
 <a id="pause-and-resume-new-cards"></a>
 <a id="set-new-cards-to-zero-for-the-profile"></a>
 
 ### Pause All New Cards
 
-Keep reviewing while you take a break from new cards. Pause sets every
-preset’s daily new-card limit to zero, including Default and unused presets.
-It clears **This deck** and active **Today only** overrides on ordinary
-decks. Anki saves the changed values with your collection, so you can
-[resume](#resume-all-new-cards) after a restart or sync.
+Want to keep reviewing while you catch up? For just one deck, set its
+[limit](#edit-a-decks-new-card-limit) to zero. For a break across the
+profile, check the preview of shared limits and deck overrides.
 
-### Remove Unused Presets
+**Pause All New Cards** sets every preset’s new-card limit to zero,
+including Default and unused presets. It clears **This deck** and active
+**Today only** new-card overrides on ordinary decks. Review limits and
+assignments stay as they are.
 
-Delete presets with no ordinary decks assigned. Anki keeps the built-in
-Default preset and any preset assigned to even one empty deck. Uncheck
-anything you want to keep. The preview flags any older FSRS weights that
-Anki will copy to a newer field without changing scheduling.
-
-**Removal requires a full sync.** Use **Undo** before syncing to restore
-the whole batch.
-
-### Rename Presets from Deck Names
-
-Give used presets names like `Languages::French`. The preview suggests the
-full path of the highest deck using each preset in each branch. Choose a
-path if several qualify, edit the suggestion or skip the row. Default,
-unused presets and names that already match a suggested path are skipped.
-Renaming leaves deck assignments and scheduling intact.
+Pause saves the original values it changes for [Resume](#resume-all-new-cards).
+They sync with the collection and survive a restart. The pause has no
+end date, but you can still edit limits and allow new cards again. If
+everything is already zero with no overrides to clear, there’s nothing
+to confirm.
 
 ### Resume All New Cards
 
-Compare current limits with the values saved by Pause. Confirming restores
-the saved values on the original decks and presets, even after a rename or
-move. **This replaces later edits to those limits.** Resume skips removed
-items, filtered decks and expired **Today only** overrides. It leaves other
-settings alone and ends the pause even if everything was skipped.
+Ready for new cards again? Resume becomes available after a pause.
+Compare **Current** and **Saved** and read **Skip reason** before you
+decide. If the saved record is unreadable, both Pause and Resume are disabled.
+
+> **Resume replaces later edits to the limits Pause saved.** If Pause
+> changed a preset from 10 to zero and you then set it to 5, Resume
+> restores 10. A deck override you added where none existed stays in place.
+
+Saved limits follow the original presets and decks through renames and
+moves. Resume skips deleted items, filtered decks and **Today only**
+limits from an earlier study day. Confirming **Resume All New Cards**
+ends the pause even if every row is skipped. Cancel to keep the current
+values and the option to resume later.
+
+### New Cards Admitted
+
+How many times did you start a new card? This report works with or without
+FSRS. It counts the first graded answer from New. Reset a card to New and
+answer it again within the same period, and it counts twice. Later reviews and deleted cards
+don’t count.
+
+Choose **1 month** (default), **3 months**, **6 months**, **9 months** or
+**12 months** ending today. Bars show starts in each period. The line
+shows the running total. Hover over a bar or focus the chart and use the
+arrow keys to inspect dates and counts.
+
+Use **Group by** to change the table. **Deck** (default) shows each
+card’s current home deck. **Preset** combines decks using the same preset
+today. Move a card from French to Spanish and its earlier starts appear
+under Spanish, on their original dates. The chart stays the same. If the report fails to load, choose **Retry**.
+
+### New Card Timeline
+
+When will you have seen all your new cards at your saved pace? With FSRS
+enabled, sort by **Days to introduce** to compare decks with new cards
+left. Each row counts that deck’s own cards. Reviews continue after the
+last introduction.
+
+**New cards per day** shows the recurring limit. Hover over it to check
+today’s remaining allowance when it differs. Today counts as day one.
+With 12 left, room for 2 today and a recurring rate of 5, expect **3 days**.
+**Paused** means some cards will remain after today and the recurring
+rate is zero.
+
+The count includes buried cards and cards reset to New. It excludes
+suspended cards and cards currently in filtered decks. Missed days, shared
+parent limits, review limits and Anki hiding related cards until another
+day can all delay introductions.
+
+### Predicted Daily Load
+
+Could you manage a faster pace next month? With FSRS enabled, set
+**Forecast length** to 1 (default), 3, 6, 9 or 12 months and compare **New-card
+policy** options. None changes your saved limits or schedule.
+
+| Choose | What the forecast assumes |
+| --- | --- |
+| **Saved rates across the collection** (default) | Keep studying at your saved limits. |
+| **No introductions anywhere** | Keep reviewing without adding new cards anywhere. |
+| **Custom rate for a deck** | Try one daily maximum in place of the recurring limits for a top-level deck and all its subdecks. |
+
+**What if I start up to 20 new Spanish cards a day?** Choose **Custom rate
+for a deck**, select **Spanish** under **Top-level deck** and enter **20**
+under **Introductions per day**. Spanish and its subdecks share those 20.
+Cards already studied today, **Today only** limits, review capacity and
+other cards from the same note being buried can reduce that number.
+
+- Leave **Use saved rates outside this deck tree** checked (the default)
+  to keep introducing cards elsewhere at their usual rates.
+- Clear it to introduce cards only in Spanish and its subdecks.
+  **Other decks’ reviews count either way.**
+
+**Read the chart.** Starting with the work left today, each card counts
+once per study day, even if you answer it several times. Bars separate
+previously studied cards, introductions and later days’ follow-ups to
+those introductions. At 6 months or longer, bars show daily averages
+over several days. Hover for the breakdown and running total. The trend
+lines compare the scenario total with zero introductions. Matching trends
+appear as one line.
+
+**Check a preset’s share.** Check names under **Presets** or load a [saved group](#reuse-a-selection).
+Stronger colors show their share of the collection. Other decks stay in
+the total, even with nothing checked. Search by preset name to narrow
+**Select all** and **Deselect all** to visible rows. **All presets**
+highlights the whole collection again, including decks with missing presets.
+
+The forecast omits suspended and currently filtered cards. It simulates
+daily study and estimates answers from your target recall rate. Missed
+days, different answers or incomplete scheduling history can change the
+workload you actually see.
+
+### Rename Presets from Deck Names
+
+If preset names like `Copy 2` mean little to you, use the highest deck
+assigned to each preset in each branch. For example, if French and
+French’s Vocabulary subdeck share a preset, the suggestion is the full
+path `Languages::French`.
+
+Rows start checked. Choose a **Source deck** if several paths qualify. That fills **Proposed
+name**, which you can edit. Uncheck **Rename** to skip a row. Rows still
+showing **Choose a deck…** also stay unchanged. Resolve duplicate names
+and check the count before confirming. Only the preset names change.
+Deck paths, assignments and scheduling stay intact.
+
+The built-in Default preset, unused presets and names already matching
+a suggested path are skipped. The command is unavailable if none qualify.
+
+### Remove Unused Presets
+
+Tidying up old experiments? Check **Decks** in [Preset Browser](#preset-browser)
+first. Even one empty ordinary deck protects a preset. Anki also keeps
+the built-in Default preset. If nothing qualifies, the command is disabled.
+
+> **After removal, your next sync must be a full, one-way sync.** To restore
+> the entire batch, use **Undo before syncing**. If the preview flags older
+> FSRS settings, Anki will also copy the same values into a newer field
+> on a retained preset. Scheduling stays the same. Undo reverses that copy too.
+
+All eligible presets start checked, including any fitted presets you left
+unassigned. Uncheck those you want to keep, then confirm the removal count.
 
 <a id="preview-preset-sources"></a>
 <a id="create-an-aggregate-preset"></a>
 
 ### Create Aggregate Preset
 
-Build a new preset from the combined review history of several decks.
-Select source presets and check **Contributing decks** for the ordinary
-decks that use them directly. **Fit FSRS** needs usable review history
-from unsuspended cards. Review the draft or open **Visualize FSRS Schedule**
-in your browser to see how its parameters and desired retention affect
-intervals.
+Starting Italian with little history of its own? Use your French and
+Spanish reviews to fit a new preset. FSRS uses these fitted numbers,
+called *parameters*, to estimate future review intervals.
 
-**Save Preset** leaves the new preset unassigned by default. You can instead
-create a deck or choose one existing ordinary deck outside the contributing
-decks. For an existing target, Anki copies its current preset with the
-new name and fitted weights, preserving deck overrides and review due dates.
-The source decks keep their assignments.
+1. Check **Source presets** and read **Contributing decks**. Each ordinary
+   deck using those presets directly contributes. A child using another
+   preset stays out unless you select that preset too. **Select all** and
+   **Deselect all** affect only visible search results. Hidden checks stay.
+2. Choose **Fit FSRS** to make a draft. Anki needs usable review history
+   from unsuspended cards and may retain its default parameters. **Cancel
+   Fit** discards the pending result. If the sources change, fit again.
+3. Optionally choose **Visualize FSRS Schedule** to explore intervals in
+   your browser. The external site receives the draft parameters and
+   Anki’s default desired retention (the fraction you aim to remember)
+   in the link. Fitting and visualizing leave your decks unchanged.
 
-Use **Manage saved groups** to save your selection locally in this profile.
-You can reuse it here or in [Predicted Daily Load](#predicted-daily-load).
+After fitting, choose a **Target deck**. All three choices create a new
+preset and leave the contributing decks on their original presets.
 
-### New Card Timeline
+| Target | When to use it | What saving does |
+| --- | --- | --- |
+| **Leave unassigned** (default) | Keep the fit for later | Uses Anki’s default settings with the fitted parameters. No deck switches. |
+| **Create new deck…** | Start fresh | Enter a **New deck name** such as `Languages::Italian`. Creates missing parents and assigns the default settings with the fit to Italian only. |
+| An existing ordinary deck outside **Contributing decks** | Keep Italian’s other options | Copies Italian’s current preset with the fitted parameters and **replaces Italian’s assignment only**. Deck overrides and review due dates stay intact. |
 
-**Read-only · Requires FSRS.** Estimate how many study days each deck
-needs to introduce its remaining new cards. The estimate starts with
-today’s remaining allowance, then uses the deck’s recurring limit.
-**Paused** means cards will remain after today and the recurring limit is zero.
+Use a new path for a new deck, with at most 11 new levels and no filtered
+parent. If an existing target changes, select it again. Check **Preset
+name** before saving. Deck targets suggest their full path, adding a suffix
+for an existing deck if needed. Type a unique name to override a suggestion,
+or clear it to restore automatic naming. Enter your own name for an
+unassigned preset.
 
-Counts include buried and reset new cards, excluding suspended cards and
-cards in filtered decks. Parent limits, review limits and sibling burying
-can delay introductions.
+One **Undo** can reverse the preset and deck changes together. Choose
+**Save Preset** when you’re ready to apply them.
 
-### New Cards Admitted
+#### Reuse a selection
 
-**Read-only · Works with or without FSRS.** See how many times you started
-studying new cards over the past 1, 3, 6, 9 or 12 months. A card counts
-when you first grade it, and again if you reset it to New and grade it
-again. The bars show admissions per period and the line shows the running
-total. Group the table by each surviving card’s **current** home deck or
-preset, even if the card moved after you studied it.
+Often use the same sources? Under **Manage saved groups**, choose **Save
+as new group…** to remember the checked presets locally in this profile.
+A group stores the selection, so loading it under **Saved groups** here or
+in the forecast uses current assignments. Renamed presets still match.
+Missing members are flagged.
 
-### Predicted Daily Load
+With a group selected, **Rename group…** changes its name and **Delete
+group…** removes only the saved selection. Changing checks is temporary.
+**Update group** replaces the membership with the current checks, dropping
+missing members even if that leaves an empty group.
 
-**Read-only · Requires FSRS.** How much work would 20 new cards a day
-add? Compare your saved rates with zero introductions, or try a custom
-daily maximum shared by a top-level deck and its subdecks. These scenarios
-leave your real limits and schedule unchanged.
+## Install locally
 
-The chart estimates distinct cards per study day for up to a year,
-starting with the work left today. It separates previously studied cards,
-new introductions and follow-ups. The trend lines compare your scenario
-with zero introductions. Selecting presets or a saved group highlights
-their share of the collection total. Actual workloads depend on your
-answers and study habits.
+Choose one method for this version. **Upgrading from a copied folder?**
+In **Tools → Add-ons**, select the old copy and click **View Files**.
+Quit Anki and move that folder out of `addons21` before installing the
+replacement. Presets and deck assignments stay in your collection.
 
-<a id="find-presets-and-their-decks"></a>
+### Install a locally built archive
 
-### Preset Browser
+[Build the archive](RELEASE-GUIDELINES.md#build-the-archive) from source
+if needed. Open **Tools → Add-ons → Install from file…**. Select
+`deck-preset-manager-0.2.0.ankiaddon` and restart Anki.
 
-Search by preset name or deck path, then select a preset to see the decks
-that use it. Sort by **Decks** to find unused presets or by **Cards** to
-see how many cards share each preset. Deck counts include empty ordinary
-decks and exclude filtered decks. Cards count under their home deck, even
-when suspended, buried or temporarily in a filtered deck.
+### Copy the add-on folder
 
-Under **View → Settings…**, choose **Nested** for a deck tree or **Flat**
-for full paths. Muted ancestors in the tree show where assigned decks sit.
+If you have the source, open **Tools → Add-ons** and click **View Files**
+with no add-on selected. Quit Anki, copy the entire
+`anki_deck_preset_manager` folder into `addons21`, then reopen Anki.
 
-#### Edit in Anki Deck Options
-
-Double-click an assigned deck’s name or click **Open Deck Options**.
-Choosing a different preset changes that deck’s assignment. Editing a
-shared preset affects every deck using it.
-
-#### Edit a deck’s new-card limit
-
-Double-click **New cards per day** or select a deck and press **F2**.
-Choose **Preset** for the shared limit, **This deck** to override it for
-one deck, or **Today only** to override both until the next Anki study
-day. Enter 0 to 9,999 or clear an override to use the underlying limit.
-
-#### Move a deck branch to the top level
-
-Select a nested deck and click **Move to Top Level…**. Review the new
-paths and preset changes before confirming. This needs FSRS enabled,
-usable review history and a branch without filtered decks.
-
-Anki copies the selected deck’s preset, fits FSRS using the branch’s
-unsuspended cards and assigns the new preset to **every deck in the
-branch**, including subdecks that used different presets. Existing due
-dates, review history and deck-specific limits stay intact. One **Undo**
-reverses the move and preset changes together.
+Open a profile and check that **Tools → Deck Preset Manager** appears
+once. Choose [Preset Browser](#preset-browser) to see your decks.
 
 ## Development
 
@@ -169,5 +336,5 @@ See the [developer guide](DEVELOPMENT.md) for setup and verification.
 
 ## License
 
-Anki Deck Preset Manager is licensed under the [GNU Affero General Public
-License](LICENSE), version 3 or later (`AGPL-3.0-or-later`).
+Anki Deck Preset Manager uses the [GNU Affero General Public License](LICENSE),
+version 3 or later (`AGPL-3.0-or-later`).
