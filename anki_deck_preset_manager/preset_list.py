@@ -11,7 +11,7 @@ _PRESET_NAME = PRESET_ID + 1
 
 
 class PresetList(QListWidget):
-    def items(self) -> Iterator[QListWidgetItem]:
+    def iter_items(self) -> Iterator[QListWidgetItem]:
         return (self.item(row) for row in range(self.count()))
 
     def populate(
@@ -36,14 +36,14 @@ class PresetList(QListWidget):
 
     def checked_members(self) -> dict[DeckConfigId, str]:
         return {
-            item.data(PRESET_ID): item.data(_PRESET_NAME) for item in self.items()
+            item.data(PRESET_ID): item.data(_PRESET_NAME) for item in self.iter_items()
             if item.checkState() == Qt.CheckState.Checked
         }
 
     def filter_names(self, search: str) -> bool:
         query = search.strip().casefold()
         matches = False
-        for item in self.items():
+        for item in self.iter_items():
             visible = query in item.data(_PRESET_NAME).casefold()
             item.setHidden(not visible)
             matches |= visible
@@ -52,7 +52,7 @@ class PresetList(QListWidget):
     def set_visible_checks(self, state: Qt.CheckState) -> bool:
         changed = False
         with QSignalBlocker(self):
-            for item in self.items():
+            for item in self.iter_items():
                 if not item.isHidden() and item.checkState() != state:
                     item.setCheckState(state)
                     changed = True

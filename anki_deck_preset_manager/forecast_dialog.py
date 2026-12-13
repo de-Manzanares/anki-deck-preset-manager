@@ -192,7 +192,7 @@ class _PresetPicker(QWidget):
         self._deselect_visible.setEnabled(matches)
         current = self._entries.currentItem()
         if current is None or current.isHidden():
-            self._entries.setCurrentItem(next((item for item in self._entries.items() if not item.isHidden()), None))
+            self._entries.setCurrentItem(next((item for item in self._entries.iter_items() if not item.isHidden()), None))
 
     def _checks_changed(self) -> None:
         checked = frozenset(self._entries.checked_members())
@@ -214,7 +214,7 @@ class _PresetPicker(QWidget):
 
     def _select_all(self) -> None:
         with QSignalBlocker(self._entries):
-            for item in self._entries.items():
+            for item in self._entries.iter_items():
                 item.setCheckState(Qt.CheckState.Checked)
         self._set_selection(None)
 

@@ -460,7 +460,7 @@ class SourcePreview(QDialog):
 
     def _show_missing_members(self) -> None:
         active = (self._saved_groups or {}).get(self._active_group or "", {})
-        available = {item.data(PRESET_ID) for item in self._presets.items()}
+        available = {item.data(PRESET_ID) for item in self._presets.iter_items()}
         message = missing_presets_message(active, available)
         self._missing_members.setText(message)
         self._missing_members.setVisible(bool(message))
@@ -558,7 +558,7 @@ class SourcePreview(QDialog):
             action.setEnabled(has_group)
         self._presets.setEnabled(not busy)
         self._search.setEnabled(self._group_to_load is None)
-        any_visible = any(not item.isHidden() for item in self._presets.items())
+        any_visible = any(not item.isHidden() for item in self._presets.iter_items())
         for button in (self._select_all, self._deselect_all):
             button.setEnabled(not busy and any_visible)
         self._no_matches.setVisible(not any_visible)
