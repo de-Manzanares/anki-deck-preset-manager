@@ -11,6 +11,16 @@ release candidate for Anki Desktop **26.09.5**.
 
 ## What do you want to do?
 
+The three reports leave your schedule unchanged. The timeline and
+forecast require **FSRS**, Anki’s scheduler that uses your answer
+history to predict when to review a card. Check Deck Options to see
+whether it’s enabled.
+
+Pause, Resume, Rename and Remove preview changes across the **open profile**,
+regardless of your selection in Preset Browser. You can cancel a preview
+or undo a confirmed batch in one step. If a preview changes, check the
+new values before confirming again.
+
 | My goal | Open |
 | --- | --- |
 | Start fewer cards today or change my usual limit | [Preset Browser → New cards per day](#edit-a-decks-new-card-limit) |
@@ -26,16 +36,6 @@ release candidate for Anki Desktop **26.09.5**.
 | Make a subdeck and its children a separate branch | [Preset Browser → Move to Top Level…](#move-a-deck-branch-to-the-top-level) |
 
 ## Use the Deck Preset Manager menu
-
-You can explore all three reports without changing your schedule.
-**FSRS** is Anki’s scheduler that uses your answer history to predict
-when to review a card. Check Anki’s Deck Options to see whether FSRS
-is enabled.
-
-Pause, Resume, Rename and Remove preview changes across the **open profile**.
-Your selection in Preset Browser doesn’t narrow them. You can cancel a
-preview or undo a confirmed batch in one step. If a preview changes,
-check the new values before confirming again.
 
 <a id="find-presets-and-their-decks"></a>
 
@@ -53,9 +53,13 @@ parent.
   Suspended, buried and temporarily filtered cards count under their home
   deck.
 - Under **View → Settings… → Deck layout**, choose **Nested** (the default)
-  to see the tree or **Flat** to read full paths. Muted parents in the
-  tree show context only. Anki remembers the layout across profiles on
-  this installation.
+  to see the tree or **Flat** to read full paths. Anki remembers the
+  layout across profiles on this installation.
+
+Muted parents in the tree don’t use the selected preset. To edit their
+limits or open Deck Options, select their own preset. You can still
+[move a nested parent](#move-a-deck-branch-to-the-top-level) from this
+view, which affects its entire branch.
 
 #### Edit a deck’s new-card limit
 
@@ -86,8 +90,8 @@ Assignments and review limits stay intact. Check the scope, then click
 #### Edit in Anki Deck Options
 
 Want Spanish to use an entirely different set of options? Double-click
-its deck name or click **Open Deck Options**. Choose another preset to switch just that deck.
-Its former preset remains available to the other decks.
+its deck name or click **Open Deck Options**. Choose another preset to switch
+just that deck. Its former preset remains available to the other decks.
 
 Editing a shared preset changes it for **every deck using it**. If you
 opt to reschedule cards when changing FSRS settings, existing due dates
@@ -187,6 +191,11 @@ suspended cards and cards currently in filtered decks. Missed days, shared
 parent limits, review limits and Anki hiding related cards until another
 day can all delay introductions.
 
+If a deck’s preset is missing, both the timeline and the forecast use a
+fallback of 9,999 new cards per day for its saved rate. They ignore that
+deck’s overrides and today’s study counts. Check its assignment in Anki’s
+Deck Options before relying on either estimate.
+
 ### Predicted Daily Load
 
 Could you manage a faster pace next month? With FSRS enabled, set
@@ -218,11 +227,13 @@ over several days. Hover for the breakdown and running total. The trend
 lines compare the scenario total with zero introductions. Matching trends
 appear as one line.
 
-**Compare presets.** Check names under **Presets** or load a [saved group](#reuse-a-selection).
+**Compare presets.** Check names under **Presets** or load a
+[saved group](#reuse-a-selection).
 Stronger colors show their share of the collection. Other decks stay in
 the total, even with nothing checked. Search by preset name to narrow
 **Select all** and **Deselect all** to visible rows. **All presets**
-highlights the whole collection again, including decks with missing presets.
+highlights the whole collection again, including future presets and decks
+with [missing presets](#new-card-timeline).
 
 The forecast omits suspended and currently filtered cards. It simulates
 daily study and estimates answers from your target recall rate. Missed
@@ -236,10 +247,11 @@ assigned to each preset in each branch. For example, if French and
 French’s Vocabulary subdeck share a preset, the suggestion is the full
 path `Languages::French`.
 
-Rows start checked. Choose a **Source deck** if several paths qualify. That fills **Proposed
-name**, which you can edit. Uncheck **Rename** to skip a row. Rows still
-showing **Choose a deck…** also stay unchanged. Resolve duplicate names
-and check the count before confirming. Only the preset names change.
+Rows start checked. Choose a **Source deck** if several paths qualify.
+That fills **Proposed name**, which you can edit. Uncheck **Rename**
+to skip a row. Rows still showing **Choose a deck…** also stay unchanged.
+Resolve duplicate names and check the count before confirming.
+Only the preset names change.
 Deck paths, assignments and scheduling stay intact.
 
 The built-in Default preset, unused presets and names already matching
@@ -266,7 +278,8 @@ unassigned. Uncheck those you want to keep, then confirm the removal count.
 
 Starting Italian with little history of its own? Use your French and
 Spanish reviews to fit a new preset. The fit produces numbers called
-*parameters* that FSRS uses to estimate review intervals.
+*parameters* that FSRS uses to estimate review intervals. You can fit
+and save a preset with FSRS off. Neither action turns it on.
 
 1. Check **Source presets** and read **Contributing decks**. Each ordinary
    deck using those presets directly contributes. A child using another
@@ -289,12 +302,15 @@ preset and leave the contributing decks on their original presets.
 | **Create new deck…** | Start fresh | Enter a **New deck name** such as `Languages::Italian`. Creates missing parents and assigns the default settings with the fit to Italian only. |
 | An existing ordinary deck outside **Contributing decks** | Keep Italian’s other options | Copies Italian’s current preset with the fitted parameters and **replaces Italian’s assignment only**. Deck overrides and review due dates stay intact. |
 
-Use a new path for a new deck, with at most 11 new levels and no filtered
-parent. If an existing target changes, select it again. Check **Preset
-name** before saving. Deck targets suggest their full path, adding a suffix
-for an existing deck if needed. Type a unique name to override a suggestion,
-or clear it to restore automatic naming. Enter your own name for an
-unassigned preset.
+With FSRS on, Anki can update its estimates of how well you remember
+cards in the existing target deck, affecting future review intervals.
+If that target changes, select it again. For a new deck, use a new path
+with at most 11 new levels and no filtered parent.
+
+Check **Preset name** before saving. Deck targets suggest their full path,
+adding a suffix for an existing deck if needed. Type a unique name to
+override a suggestion, or clear it to restore automatic naming. Enter
+your own name for an unassigned preset.
 
 One **Undo** can reverse the preset and deck changes together. Choose
 **Save Preset** when you’re ready to apply them.
@@ -322,7 +338,7 @@ replacement. Presets and deck assignments stay in your collection.
 ### Install a locally built archive
 
 [Build the archive](RELEASE-GUIDELINES.md#build-the-archive) from source
-if needed. Open **Tools → Add-ons → Install from file…**. Select
+if needed. In **Tools → Add-ons → Install from file...**, select
 `deck-preset-manager-0.2.0.ankiaddon` and restart Anki.
 
 ### Copy the add-on folder
