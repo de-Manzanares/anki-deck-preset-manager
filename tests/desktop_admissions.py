@@ -440,145 +440,155 @@ def new_cards_admitted(desktop: DesktopCheck):
         assert text_rows(table) == ["Admitted A", "Admitted B"]
         bins(first_day, today)
 
-        chart = new_cards_admitted_dialog.AdmittedChart
-        with patch.object(chart, "show_report", side_effect=OSError("test chart asset unavailable")):
-            select_period(6)
-            wait_until(lambda: label_contains("14 cards admitted")
-                       and label_contains("Unable to draw the chart."), "the report without a chart")
-            assert not web.isVisible()
-            assert text_rows(table, 1) == ["2", "11", "1"]
+        def check_failure_and_retry():
+            chart = new_cards_admitted_dialog.AdmittedChart
+            with patch.object(chart, "show_report", side_effect=OSError("test chart asset unavailable")):
+                select_period(6)
+                wait_until(lambda: label_contains("14 cards admitted")
+                           and label_contains("Unable to draw the chart."), "the report without a chart")
+                assert not web.isVisible()
+                assert text_rows(table, 1) == ["2", "11", "1"]
 
-        original = read(col, 3)
-        with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted",
-                          return_value=replace(original, rows=(("Admitted A", 1),),
-                                               preset_rows=(("Renamed preset A", 1),),
-                                               daily=(1,) + (0,) * (len(original.daily) - 1))):
-            select_period(3)
-            wait_until(lambda: label_contains("1 card admitted"), "a singular report total")
-        with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted",
-                          return_value=replace(original, rows=(("Admitted A", 1234),),
-                                               preset_rows=(("Renamed preset A", 1234),),
-                                               daily=(1234,) + (0,) * (len(original.daily) - 1))):
-            select_period(6)
-            wait_until(lambda: label_contains("1,234 cards admitted"), "a formatted report total")
+            original = read(col, 3)
+            with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted",
+                              return_value=replace(original, rows=(("Admitted A", 1),),
+                                                   preset_rows=(("Renamed preset A", 1),),
+                                                   daily=(1,) + (0,) * (len(original.daily) - 1))):
+                select_period(3)
+                wait_until(lambda: label_contains("1 card admitted"), "a singular report total")
+            with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted",
+                              return_value=replace(original, rows=(("Admitted A", 1234),),
+                                                   preset_rows=(("Renamed preset A", 1234),),
+                                                   daily=(1234,) + (0,) * (len(original.daily) - 1))):
+                select_period(6)
+                wait_until(lambda: label_contains("1,234 cards admitted"), "a formatted report total")
 
-        with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted",
-                          side_effect=RuntimeError("test load error")):
-            select_period(3)
-            wait_until(lambda: label_contains("Unable to load"), "retryable report failure")
-        retry = next(button for button in report.findChildren(QPushButton)
-                     if button.text() == "Retry")
-        assert retry.isVisible() and not web.isVisible() and table.rowCount() == 0
-        select_group("Preset")
-        assert not table.isVisible() and table.rowCount() == 0
-        retry.click()
-        wait_until(lambda: label_contains("14 cards admitted"), "the successful retry")
-        assert text_rows(table) == ["Preset B", "Preset C", "Renamed preset A"]
-        select_group("Deck")
+            with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted",
+                              side_effect=RuntimeError("test load error")):
+                select_period(3)
+                wait_until(lambda: label_contains("Unable to load"), "retryable report failure")
+            retry = next(button for button in report.findChildren(QPushButton)
+                         if button.text() == "Retry")
+            assert retry.isVisible() and not web.isVisible() and table.rowCount() == 0
+            select_group("Preset")
+            assert not table.isVisible() and table.rowCount() == 0
+            retry.click()
+            wait_until(lambda: label_contains("14 cards admitted"), "the successful retry")
+            assert text_rows(table) == ["Preset B", "Preset C", "Renamed preset A"]
+            select_group("Deck")
 
-        cutoff = read(col, 1).next_rollover
-        rollover_reads = []
+        check_failure_and_retry()
 
-        def near_rollover(active_col, months):
-            if not rollover_reads:
-                snapshot = read(active_col, months, now=cutoff - 1)
+        def check_rollover():
+            cutoff = read(col, 1).next_rollover
+            rollover_reads = []
+
+            def near_rollover(active_col, months):
+                if not rollover_reads:
+                    snapshot = read(active_col, months, now=cutoff - 1)
+                    rollover_reads.append(snapshot)
+                    return replace(snapshot, next_rollover=time.time() + 0.25)
+                snapshot = read(active_col, months, now=cutoff)
                 rollover_reads.append(snapshot)
-                return replace(snapshot, next_rollover=time.time() + 0.25)
-            snapshot = read(active_col, months, now=cutoff)
-            rollover_reads.append(snapshot)
-            return snapshot
+                return snapshot
 
-        with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted", near_rollover):
-            select_period(1)
-            wait_until(lambda: len(rollover_reads) == 2
-                       and label_contains(rollover_reads[1].end.isoformat()),
-                       "the report to refresh at the next study-day cutoff")
-        assert rollover_reads[1].end == rollover_reads[0].end + timedelta(days=1)
-        bins(rollover_reads[1].start, rollover_reads[1].end)
-
-        entered, release = Event(), Event()
-        latest_entered, release_latest = Event(), Event()
-        called = []
-        shown_names = []
-
-        def record_table_name(item):
-            if item.column() == 0:
-                shown_names.append(item.text())
-
-        def controlled_read(active_col, months):
-            called.append(months)
-            snapshot = read(active_col, months)
-            if months == 9:
-                entered.set()
-                if not release.wait(6):
-                    raise AssertionError("test did not release the report query")
-            if months == 1:
-                latest_entered.set()
-                if not release_latest.wait(6):
-                    raise AssertionError("test did not release the latest report query")
-            return snapshot
-
-        with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted", controlled_read):
-            select_period(9)
-            table.itemChanged.connect(record_table_name)
-            try:
-                wait_until(entered.is_set, "the pending nine-month query")
-                select_period(12)
+            with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted", near_rollover):
                 select_period(1)
-                select_group("Preset")
-                assert not table.isVisible()
-                release.set()
-                wait_until(latest_entered.is_set, "the coalesced one-month query")
-                assert not table.isVisible() and table.rowCount() == 0
-                assert not shown_names
-                assert label_contains("Loading new cards admitted")
-            finally:
-                table.itemChanged.disconnect(record_table_name)
-                release.set()
-                release_latest.set()
-            wait_until(lambda: label_contains("13 cards admitted"), "the latest period only")
-        assert called == [9, 1]
-        assert text_rows(table) == ["Preset B", "Renamed preset A"]
+                wait_until(lambda: len(rollover_reads) == 2
+                           and label_contains(rollover_reads[1].end.isoformat()),
+                           "the report to refresh at the next study-day cutoff")
+            assert rollover_reads[1].end == rollover_reads[0].end + timedelta(days=1)
+            bins(rollover_reads[1].start, rollover_reads[1].end)
 
-        entered.clear()
-        release.clear()
-        unloaded = []
-        closed = []
-        report.finished.connect(closed.append)
-        with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted", controlled_read):
-            select_period(9)
-            try:
-                wait_until(entered.is_set, "the pending old-profile query")
-                desktop.mw.unloadProfile(lambda: unloaded.append(True))
-            finally:
-                release.set()
-            wait_until(lambda: unloaded, "the old profile to unload")
-            assert closed and desktop.mw.col is None and not desktop.action.isEnabled()
-            desktop.mw.pm.openProfile("Other Profile")
-            loaded = []
-            desktop.mw.loadProfile(lambda: loaded.append(True))
-            wait_until(lambda: loaded, "the other profile to load")
-            assert action.isEnabled()
-            action.trigger()
-            other = desktop.wait_for_window("New Cards Admitted")
-            wait_until(lambda: any("0 cards admitted" in label.text()
-                                   for label in other.findChildren(QLabel)),
-                       "an empty report for the other profile")
-            assert other.findChild(QTableWidget).rowCount() == 0
-            assert other.findChild(QComboBox).currentText() == "Deck"
-            assert [button.text() for button in other.findChildren(QRadioButton)
-                    if button.isChecked()] == ["1 month"]
-            other_web = other.findChild(StatsWebView)
-            wait_until(lambda: other_web.isVisible() and desktop.eval_web(other_web, """
-                (() => {
-                    const chart = document.querySelector("[data-admitted-ready]");
-                    if (!chart) return false;
-                    const bars = [...chart.querySelectorAll("g.bars rect[data-admitted-start]")];
-                    return bars.length > 0 && bars.every(bar => bar.getAttribute("height") === "0")
-                        && !chart.querySelector("path.cumulative-overlay").hasAttribute("d");
-                })()
-            """), "the empty native admissions chart")
-            other.close()
+        check_rollover()
+
+        def check_coalescing_and_profile_switch():
+            entered, release = Event(), Event()
+            latest_entered, release_latest = Event(), Event()
+            called = []
+            shown_names = []
+
+            def record_table_name(item):
+                if item.column() == 0:
+                    shown_names.append(item.text())
+
+            def controlled_read(active_col, months):
+                called.append(months)
+                snapshot = read(active_col, months)
+                if months == 9:
+                    entered.set()
+                    if not release.wait(6):
+                        raise AssertionError("test did not release the report query")
+                if months == 1:
+                    latest_entered.set()
+                    if not release_latest.wait(6):
+                        raise AssertionError("test did not release the latest report query")
+                return snapshot
+
+            with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted", controlled_read):
+                select_period(9)
+                table.itemChanged.connect(record_table_name)
+                try:
+                    wait_until(entered.is_set, "the pending nine-month query")
+                    select_period(12)
+                    select_period(1)
+                    select_group("Preset")
+                    assert not table.isVisible()
+                    release.set()
+                    wait_until(latest_entered.is_set, "the coalesced one-month query")
+                    assert not table.isVisible() and table.rowCount() == 0
+                    assert not shown_names
+                    assert label_contains("Loading new cards admitted")
+                finally:
+                    table.itemChanged.disconnect(record_table_name)
+                    release.set()
+                    release_latest.set()
+                wait_until(lambda: label_contains("13 cards admitted"), "the latest period only")
+            assert called == [9, 1]
+            assert text_rows(table) == ["Preset B", "Renamed preset A"]
+
+            entered.clear()
+            release.clear()
+            unloaded = []
+            closed = []
+            report.finished.connect(closed.append)
+            with patch.object(new_cards_admitted_dialog, "read_new_cards_admitted", controlled_read):
+                select_period(9)
+                try:
+                    wait_until(entered.is_set, "the pending old-profile query")
+                    desktop.mw.unloadProfile(lambda: unloaded.append(True))
+                finally:
+                    release.set()
+                wait_until(lambda: unloaded, "the old profile to unload")
+                assert closed and desktop.mw.col is None and not desktop.action.isEnabled()
+                desktop.mw.pm.openProfile("Other Profile")
+                loaded = []
+                desktop.mw.loadProfile(lambda: loaded.append(True))
+                wait_until(lambda: loaded, "the other profile to load")
+                assert action.isEnabled()
+                action.trigger()
+                other = desktop.wait_for_window("New Cards Admitted")
+                wait_until(lambda: any("0 cards admitted" in label.text()
+                                       for label in other.findChildren(QLabel)),
+                           "an empty report for the other profile")
+                assert other.findChild(QTableWidget).rowCount() == 0
+                assert other.findChild(QComboBox).currentText() == "Deck"
+                assert [button.text() for button in other.findChildren(QRadioButton)
+                        if button.isChecked()] == ["1 month"]
+                other_web = other.findChild(StatsWebView)
+                wait_until(lambda: other_web.isVisible() and desktop.eval_web(other_web, """
+                    (() => {
+                        const chart = document.querySelector("[data-admitted-ready]");
+                        if (!chart) return false;
+                        const bars = [...chart.querySelectorAll("g.bars rect[data-admitted-start]")];
+                        return bars.length > 0 && bars.every(bar => bar.getAttribute("height") === "0")
+                            && !chart.querySelector("path.cumulative-overlay").hasAttribute("d");
+                    })()
+                """), "the empty native admissions chart")
+                other.close()
+
+        check_coalescing_and_profile_switch()
+
     finally:
         if desktop.mw.col is not None:
             desktop.switch_profile(original_profile)

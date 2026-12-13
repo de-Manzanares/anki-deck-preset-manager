@@ -22,24 +22,67 @@ from aqt.qt import (
 )
 from PyQt6.QtTest import QTest
 
-from tests import desktop_aggregate
-from tests import desktop_session
-from tests import desktop_move
-from tests import desktop_presets
-from tests import desktop_rates
-from tests import desktop_options
-from tests import desktop_layout
-from tests import desktop_browser
-from tests import desktop_forecast_refresh
-from tests import desktop_forecast_selection
-from tests import desktop_forecast_rendering
-from tests import desktop_timeline
-from tests import desktop_admissions
+from tests import (
+    desktop_admissions, desktop_aggregate, desktop_browser, desktop_forecast_refresh,
+    desktop_forecast_rendering, desktop_forecast_selection, desktop_layout, desktop_move,
+    desktop_options, desktop_presets, desktop_rates, desktop_session, desktop_timeline,
+)
 from tests.desktop_helpers import ADDON, basic_note, text_rows, wait_until
 from tests.fixtures import add_example
 
 
 class DesktopCheck:
+    """Bind each scenario to the shared profile and widget helpers."""
+
+    native_tools_menu = desktop_session.native_tools_menu
+    native_menu_eligibility = desktop_session.native_menu_eligibility
+    native_tool_feedback = desktop_session.native_tool_feedback
+    native_preview_lifecycle = desktop_session.native_preview_lifecycle
+    forecast_new_card_timeline = desktop_timeline.forecast_new_card_timeline
+    new_card_timeline_window_controls = desktop_timeline.new_card_timeline_window_controls
+    new_cards_admitted = desktop_admissions.new_cards_admitted
+    source_picker_layout = desktop_aggregate.source_picker_layout
+    source_picker = desktop_aggregate.source_picker
+    source_fit = desktop_aggregate.source_fit
+    source_new_deck = desktop_aggregate.source_new_deck
+    saved_source_groups = desktop_aggregate.saved_source_groups
+    bulk_remove = desktop_presets.bulk_remove
+    bulk_remove_stale = desktop_presets.bulk_remove_stale
+    bulk_remove_legacy = desktop_presets.bulk_remove_legacy
+    bulk_rename = desktop_presets.bulk_rename
+    rename_matching_names = desktop_presets.rename_matching_names
+    default_layout = desktop_layout.default_layout
+    branch_move = desktop_move.branch_move
+    snapshot = desktop_browser.snapshot
+    window_controls = desktop_browser.window_controls
+    review_limits = desktop_browser.review_limits
+    list = desktop_browser.preset_list
+    double_click = desktop_browser.double_click
+    guarded_options = desktop_options.guarded_options
+    native = desktop_options.native
+    optimize_current_preset = desktop_options.optimize_current_preset
+    rollover = desktop_browser.rollover
+    rollover_timer = desktop_browser.rollover_timer
+    deck_layout = desktop_layout.deck_layout
+    external_operations = desktop_browser.external_operations
+    card_count_operations = desktop_browser.card_count_operations
+    operation_bursts = desktop_browser.operation_bursts
+    edit_deck_rates = desktop_rates.edit_deck_rates
+    zero_new_card_rates = desktop_rates.zero_new_card_rates
+    forecast_chart = desktop_forecast_rendering.forecast_chart
+    forecast_trends = desktop_forecast_rendering.forecast_trends
+    forecast_loading = desktop_forecast_refresh.forecast_loading
+    forecast_preset_search = desktop_forecast_selection.forecast_preset_search
+    forecast_saved_groups = desktop_forecast_selection.forecast_saved_groups
+    forecast_refresh = desktop_forecast_refresh.forecast_refresh
+    forecast_rate_input = desktop_forecast_refresh.forecast_rate_input
+    forecast_fsrs_disabled = desktop_forecast_refresh.forecast_fsrs_disabled
+    profile = desktop_session.profile
+    layout_persistence = desktop_layout.layout_persistence
+    flat_after_restart = desktop_layout.flat_after_restart
+    source_groups_after_restart = desktop_aggregate.source_groups_after_restart
+    nested_after_restart = desktop_layout.nested_after_restart
+
     def __init__(self, base):
         self.base = base
         self.mw = aqt.mw
@@ -50,19 +93,11 @@ class DesktopCheck:
             if action.text() == "Deck Preset Manager"
         )
 
-    native_tools_menu = desktop_session.native_tools_menu
-
-    native_menu_eligibility = desktop_session.native_menu_eligibility
-
     def tool_feedback(self, message):
         return any(
             isinstance(window, QLabel) and window.isVisible() and message in window.text()
             for window in self.mw.app.topLevelWidgets()
         )
-
-    native_tool_feedback = desktop_session.native_tool_feedback
-
-    native_preview_lifecycle = desktop_session.native_preview_lifecycle
 
     def visible_window(self, title, *, after=None):
         return next(
@@ -106,10 +141,6 @@ class DesktopCheck:
     def new_limit(self, path):
         return dict(zip(text_rows(self.details), text_rows(self.details, 1))).get(path)
 
-    snapshot = desktop_browser.snapshot
-
-    window_controls = desktop_browser.window_controls
-
     @staticmethod
     def check_window_transitions(window, assert_preserved=lambda: None):
         flags = window.windowFlags()
@@ -128,10 +159,6 @@ class DesktopCheck:
         window.showNormal()
         wait_until(lambda: not window.isMaximized(), "window to restore after maximize")
         assert_preserved()
-
-    review_limits = desktop_browser.review_limits
-
-    list = desktop_browser.list
 
     def options_button(self):
         return next(
@@ -163,43 +190,11 @@ class DesktopCheck:
         wait_until(lambda: result, "Deck Options JavaScript")
         return result[0]
 
-    double_click = desktop_browser.double_click
-
-    edit_deck_rates = desktop_rates.edit_deck_rates
-
-    zero_new_card_rates = desktop_rates.zero_new_card_rates
-
     def visible_options(self):
         return [
             widget for widget in self.mw.app.topLevelWidgets()
             if isinstance(widget, DeckOptionsDialog) and widget.isVisible()
         ]
-
-    guarded_options = desktop_options.guarded_options
-
-    native = desktop_options.native
-
-    optimize_current_preset = desktop_options.optimize_current_preset
-
-    _check_native_options = desktop_options._check_native_options
-
-    external_operations = desktop_browser.external_operations
-
-    card_count_operations = desktop_browser.card_count_operations
-
-    operation_bursts = desktop_browser.operation_bursts
-
-    rollover = desktop_browser.rollover
-
-    rollover_timer = desktop_browser.rollover_timer
-
-    # Bind the feature scenarios to the same context as the other CLI checks.
-    source_picker_layout = desktop_aggregate.source_picker_layout
-    source_picker = desktop_aggregate.source_picker
-    source_fit = desktop_aggregate.source_fit
-    source_new_deck = desktop_aggregate.source_new_deck
-    saved_source_groups = desktop_aggregate.saved_source_groups
-    source_groups_after_restart = desktop_aggregate.source_groups_after_restart
 
     def removal_action(self):
         return self.tool_action("Remove Unused Presets")
@@ -224,12 +219,6 @@ class DesktopCheck:
         remove = next(button for button in box.buttons() if button is not cancel)
         return preview, rows, cancel, remove
 
-    bulk_remove = desktop_presets.bulk_remove
-
-    bulk_remove_stale = desktop_presets.bulk_remove_stale
-
-    bulk_remove_legacy = desktop_presets.bulk_remove_legacy
-
     def rename_action(self):
         return self.tool_action("Rename Presets from Deck Names")
 
@@ -244,10 +233,6 @@ class DesktopCheck:
             for row in range(table.rowCount())
         }
         return preview, rows, cancel, apply
-
-    bulk_rename = desktop_presets.bulk_rename
-
-    rename_matching_names = desktop_presets.rename_matching_names
 
     @staticmethod
     def eval_web(web, script):
@@ -311,32 +296,6 @@ class DesktopCheck:
         self.tool_action("New Card Timeline").trigger()
         return self.wait_for_window("New Card Timeline")
 
-    new_cards_admitted = desktop_admissions.new_cards_admitted
-
-    forecast_new_card_timeline = desktop_timeline.forecast_new_card_timeline
-
-    new_card_timeline_window_controls = desktop_timeline.new_card_timeline_window_controls
-
-    forecast_chart = desktop_forecast_rendering.forecast_chart
-
-    forecast_trends = desktop_forecast_rendering.forecast_trends
-
-    forecast_loading = desktop_forecast_refresh.forecast_loading
-
-    forecast_preset_search = desktop_forecast_selection.forecast_preset_search
-
-    forecast_saved_groups = desktop_forecast_selection.forecast_saved_groups
-
-    forecast_refresh = desktop_forecast_refresh.forecast_refresh
-
-    forecast_rate_input = desktop_forecast_refresh.forecast_rate_input
-
-    forecast_fsrs_disabled = desktop_forecast_refresh.forecast_fsrs_disabled
-
-    branch_move = desktop_move.branch_move
-
-    profile = desktop_session.profile
-
     def settings(self, current):
         menu = self.dialog.findChild(QMenuBar)
         assert menu is not None, "The inventory needs a View menu"
@@ -355,18 +314,12 @@ class DesktopCheck:
         close = settings.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Close)
         return layout, close
 
-    default_layout = desktop_layout.default_layout
-
-    deck_layout = desktop_layout.deck_layout
-
     @staticmethod
     def double_click_tree_item(tree, item):
         point = tree.visualItemRect(item).center()
         assert tree.itemAt(point) is item
         QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=point)
         QTest.mouseDClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=point)
-
-    layout_persistence = desktop_layout.layout_persistence
 
     def switch_profile(self, target):
         unloaded = []
@@ -390,9 +343,7 @@ class DesktopCheck:
             assert tree.topLevelItem(0).text(0) == "Other Profile Deck"
         return self.settings(expected)
 
-    flat_after_restart = desktop_layout.flat_after_restart
 
-    nested_after_restart = desktop_layout.nested_after_restart
 
 
 def run_desktop(base: Path, checks: list[str], *, restart=False) -> int:

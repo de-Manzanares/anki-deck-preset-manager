@@ -8,9 +8,7 @@ from unittest.mock import patch
 from anki.collection import OpChanges
 from anki.decks import DEFAULT_DECK_CONF_ID, DEFAULT_DECK_ID
 from aqt import gui_hooks
-from aqt.qt import (
-    Qt,
-)
+from aqt.qt import Qt
 from PyQt6.QtTest import QTest
 
 from tests.desktop_helpers import basic_note, text_rows, wait_until
@@ -68,7 +66,7 @@ def native(desktop: DesktopCheck):
     from anki_deck_preset_manager import browser
 
     with patch.object(browser, "read_browser_snapshot", wraps=browser.read_browser_snapshot) as reads:
-        desktop._check_native_options(reads)
+        _check_native_options(desktop, reads)
 
 
 def optimize_current_preset(desktop: DesktopCheck):

@@ -28,6 +28,22 @@ The Desktop check requires `xvfb-run`, `Xvfb`, `xauth`, and `xdpyinfo` on your
 sudo apt install xvfb xauth x11-utils
 ```
 
+## Feature boundaries
+
+[Registration](anki_deck_preset_manager/registration.py) binds menu entries
+and routes hooks to one [session](anki_deck_preset_manager/session.py)
+per open collection. The session owns edit guards, operation callbacks,
+window lifetimes and teardown. [Browser presentation](anki_deck_preset_manager/browser_view.py)
+owns search, ordering and row selection. Each preview owns its choices,
+reconfirmation and feedback. See [Rename](anki_deck_preset_manager/rename_dialog.py)
+for an example using the session’s guarded read, open and apply callbacks.
+
+For the planned **Optimize all presets** command, add a menu entry and
+a session launch method. Have a feature operation use Anki’s collection
+operation wrapper and send results to a dedicated view while the session
+is active. This leaves browser, Admissions and existing preset transactions
+unchanged. The command and scheduling remain on the [roadmap](PLAN.md#roadmap-priorities).
+
 ## Verify
 
 For runtime imports, debug calls and Python caches, run these narrow checks
@@ -91,6 +107,13 @@ QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu --no-proxy-server" \
 
 Record the initial failure, the setup or command change, and the retry
 outcome in the verification record.
+
+The [Desktop runner](tests/_desktop_check.py) owns the disposable profiles,
+shared context, check order, deferred Qt deletion and process restarts. Bind
+new checks there and put the scenario in its feature’s `tests/desktop_*.py`
+module. Examples include [Admissions](tests/desktop_admissions.py),
+[Forecast selection](tests/desktop_forecast_selection.py) and
+[browser refresh](tests/desktop_browser.py).
 
 The full Desktop run covers these workflows.
 

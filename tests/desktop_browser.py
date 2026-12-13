@@ -80,7 +80,7 @@ def review_limits(desktop: DesktopCheck):
     desktop.dialog.close()
 
 
-def list(desktop: DesktopCheck):
+def preset_list(desktop: DesktopCheck):
     col = desktop.mw.col
     configs = col.decks
     many = configs.add_config_returning_id("Bulk")
