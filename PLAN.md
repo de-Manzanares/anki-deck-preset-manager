@@ -4,7 +4,7 @@
 
 - The inventory displays saved presets and direct ordinary-deck assignments
   in the active profile. Search matches preset names and deck paths. Sort by
-  preset name or assignment count. The selected preset shows its assigned
+  preset name, assignment count or card count. The selected preset shows its assigned
   decks in the default Nested layout or in the Flat layout with full paths.
   Deck rows display new-card limits and can open native Deck Options.
   [User guide](README.md#find-presets-and-their-decks)
@@ -39,9 +39,9 @@
   save it.
   [Create an aggregate preset](README.md#create-an-aggregate-preset)
 - **New Card Timeline** estimates when decks will finish introducing their
-  remaining new cards. **New Cards Admitted** reports historical first
-  admissions and their current home decks, with a fitted deck table and a
-  running total alongside admission counts. **Predicted Daily Load** compares
+  remaining new cards. **New Cards Admitted** counts admissions by
+  current home deck or preset, including a new admission when a reset card
+  is graded again. Its chart shows a running total alongside admission counts. **Predicted Daily Load** compares
   projected FSRS study workload across five horizons.
   [Timeline](README.md#new-card-timeline) ·
   [Admissions](README.md#new-cards-admitted) ·

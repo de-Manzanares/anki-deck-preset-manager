@@ -38,6 +38,7 @@ from aqt.qt import (
     QWidget,
 )
 
+from .browser_view import preset_rows
 from .inventory import AssignedDeck, BrowserSnapshot, Limit, Preset, read_browser_snapshot
 from .move import (
     MOVE_TITLE,
@@ -117,7 +118,7 @@ class PresetDialog(QDialog):
         self._refresh_timer.setSingleShot(True)
         self._refresh_timer.timeout.connect(self.refresh)
         self._snapshot: BrowserSnapshot | None = None
-        self._visible_presets: list[Preset] = []
+        self._visible_presets: tuple[Preset, ...] = ()
         self._visible_decks: tuple[AssignedDeck, ...] = ()
         config = mw.addonManager.getConfig(__name__) or {}
         self._nested = config.get(DECK_LAYOUT) != "flat"
@@ -292,7 +293,7 @@ class PresetDialog(QDialog):
         self._refresh_pending = False
         self._rollover.stop()
         self._snapshot = None
-        self._visible_presets.clear()
+        self._visible_presets = ()
         self._visible_decks = ()
         if self._move_preview is not None:
             self._move_preview.reject()
@@ -353,12 +354,6 @@ class PresetDialog(QDialog):
         self._snapshot = snapshot
         preferred = self._select_after_move
         self._select_after_move = None
-        if preferred is not None:
-            moved_preset = next((preset for preset in self._presets if preset.id == preferred), None)
-            query = self._search.text().strip().casefold()
-            if moved_preset is not None and not _matches_preset(moved_preset, query):
-                with QSignalBlocker(self._search):
-                    self._search.clear()
         self._show_presets(preferred=preferred)
         self._update_controls()
         # The inventory can stay open outside the main window's day-change path.
@@ -392,22 +387,15 @@ class PresetDialog(QDialog):
         if self._closed:
             return
         selected = self._selected_preset()
-        selected_id = preferred if preferred is not None else (selected.id if selected else None)
-        query = self._search.text().strip().casefold()
-        visible = [preset for preset in self._presets if _matches_preset(preset, query)]
         card_counts = self._snapshot.card_counts if self._snapshot is not None else {}
-        # Stable sorts preserve ascending IDs across equal names in either direction.
-        visible.sort(key=lambda preset: preset.id)
-        visible.sort(
-            key=lambda preset: preset.name.casefold(),
-            reverse=self._sort_column == 0 and not self._ascending,
+        rows = preset_rows(
+            self._presets, card_counts, self._search.text(), self._sort_column,
+            self._ascending, selected.id if selected else None, preferred,
         )
-        if self._sort_column == 1:
-            visible.sort(key=lambda preset: len(preset.decks), reverse=not self._ascending)
-        elif self._sort_column == 2:
-            visible.sort(key=lambda preset: card_counts[preset.id], reverse=not self._ascending)
-
-        self._visible_presets = visible
+        if rows.clear_search:
+            with QSignalBlocker(self._search):
+                self._search.clear()
+        visible = self._visible_presets = rows.visible
         table = self._preset_table
         with QSignalBlocker(table):
             table.setRowCount(len(visible))
@@ -417,12 +405,8 @@ class PresetDialog(QDialog):
                     count = QTableWidgetItem(str(value))
                     count.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                     table.setItem(row, column, count)
-            if visible:
-                row = next(
-                    (row for row, preset in enumerate(visible) if preset.id == selected_id),
-                    0,
-                )
-                table.selectRow(row)
+            if rows.selected is not None:
+                table.selectRow(rows.selected)
         self._show_details()
         if not self._loading:
             self._status.setText(
@@ -823,10 +807,6 @@ class PresetDialog(QDialog):
         self._native_options = None
         # Anki emits the save operation hook just after closing the native dialog.
         self.request_refresh()
-
-
-def _matches_preset(preset: Preset, query: str) -> bool:
-    return query in preset.name.casefold() or any(query in deck.path.casefold() for deck in preset.decks)
 
 
 def _deck_limits(deck: AssignedDeck) -> tuple[str, str]:
