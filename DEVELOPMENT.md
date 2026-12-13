@@ -30,6 +30,18 @@ sudo apt install xvfb xauth x11-utils
 
 ## Verify
 
+For runtime imports, debug calls and Python caches, run these narrow checks
+from the repository root. The build reads committed files at `HEAD`. See
+[the archive checks](RELEASE-GUIDELINES.md#build-the-archive) for the full
+recipe. Keep intentional re-exports explicit with `as` aliases.
+
+```sh
+python -m pip install ruff==0.11.12
+ruff check --select F401,T20,T100 --exclude _fsrs anki_deck_preset_manager
+ruff check --select F401 tests build_addon.py
+./build_addon.py 0.1.0 "$(mktemp -d)"
+```
+
 Run these commands from the repository root in the selected environment.
 
 - **Fast suite.** Temporary collections exercise direct assignments,

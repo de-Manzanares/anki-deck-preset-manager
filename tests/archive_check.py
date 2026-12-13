@@ -44,6 +44,12 @@ sys.path.insert(0, str(addons))
 addon = importlib.import_module(package)
 assert Path(addon.__file__).resolve() == addons / package / "__init__.py", addon.__file__
 assert addon.__version__ == version, (addon.__version__, version)
+histogram = importlib.import_module(f"{package}.native_histogram")
+for filename in ("admitted_chart.js", "forecast_chart.js"):
+    source = histogram.histogram_script(filename)
+    assert "function installHistogramRequests(" in source, filename
+    assert "installHistogramRequests(() =>" in source, filename
+    assert (addons / package / filename).read_text(encoding="utf-8").strip() in source
 fsrs = importlib.import_module(f"{package}._fsrs")
 assert Path(fsrs.__file__).resolve() == addons / package / "_fsrs" / "__init__.py"
 assert fsrs.__version__ == "6.3.4"

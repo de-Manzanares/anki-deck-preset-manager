@@ -91,7 +91,9 @@ Follow the [release checklist](RELEASE-GUIDELINES.md) to prepare and
 publish an add-on release.
 
 Build the archive from the exact release candidate and check its contents,
-layout, manifest, and version. The add-on files, `manifest.json`, `LICENSE`,
+layout, manifest, and version. Use [build_addon.py](build_addon.py) from a clean Git checkout to check the
+committed runtime list and tracked Python caches. Run the [focused hygiene
+checks](DEVELOPMENT.md#verify) on first-party code. The add-on files, `manifest.json`, `LICENSE`,
 and `NOTICE` go at the archive root. Run the
 [isolated archive import check](RELEASE-GUIDELINES.md#build-the-archive)
 to confirm it loads without the source checkout.

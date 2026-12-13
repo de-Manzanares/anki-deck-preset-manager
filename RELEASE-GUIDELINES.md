@@ -82,80 +82,15 @@ of its clean Git checkout. Set `release_version` to that checkout's committed
 filename matches a locally rebuilt `v0.1.0` archive. Record the source commit
 with each build. The recipe compares the versions and writes a ZIP with a
 fixed entry order, timestamps, and permissions in a fresh temporary directory.
-Review the file list when the add-on gains runtime files or requires
-additional notices.
+Update the [builder’s runtime list](build_addon.py) with each new package
+file or required notice. The builder compares it with the committed package
+tree, excludes local metadata and rejects tracked Python caches.
 
 ```sh
 set -eu
-release_commit=$(git rev-parse --verify 'HEAD^{commit}')
 release_version=0.1.0  # Set this to the checked-out candidate's version.
 build_dir=$(mktemp -d)
-
-python3 - "$release_commit" "$release_version" "$build_dir" <<'PY'
-import ast
-import hashlib
-import json
-import subprocess
-import sys
-from pathlib import Path
-from zipfile import ZipFile, ZipInfo
-
-commit, version, build_dir = sys.argv[1:]
-package = "anki_deck_preset_manager"
-
-def committed_file(path):
-    return subprocess.check_output(["git", "show", f"{commit}:{path}"])
-
-files = {
-    name: committed_file(f"{package}/{name}")
-    for name in (
-        "__init__.py", "config.json", "dialog.py", "inventory.py", "removal.py", "removal_dialog.py",
-        "rename.py", "rename_dialog.py", "forecast.py", "forecast_chart.py", "forecast_chart.js",
-        "forecast_dialog.py", "forecast_view.py", "forecast_fsrs.py", "forecast_snapshot.py",
-        "native_histogram.py", "native_histogram.js", "admitted_chart.py", "admitted_chart.js",
-        "new_cards_admitted.py", "new_cards_admitted_dialog.py", "new_card_timeline_dialog.py",
-        "move.py", "move_dialog.py", "new_card_rates.py", "preset_updates.py", "rate_widgets.py",
-        "review_history.py", "source_fit.py", "source_groups.py", "source_preview.py", "table_widgets.py",
-        "LICENSE", "NOTICE",
-        "_fsrs/__init__.py", "_fsrs/card.py", "_fsrs/rating.py", "_fsrs/review_log.py",
-        "_fsrs/scheduler.py", "_fsrs/state.py", "_fsrs/LICENSE",
-    )
-}
-version_assignments = [
-    ast.literal_eval(statement.value)
-    for statement in ast.parse(files["__init__.py"]).body
-    if isinstance(statement, ast.Assign)
-    and any(
-        isinstance(target, ast.Name) and target.id == "__version__"
-        for target in statement.targets
-    )
-]
-if version_assignments != [version]:
-    raise SystemExit(f"Requested version {version} disagrees with {version_assignments}")
-
-files["manifest.json"] = (
-    json.dumps(
-        {"package": package, "name": "Deck Preset Manager", "human_version": version},
-        indent=2,
-    ).encode("utf-8")
-    + b"\n"
-)
-artifact = Path(build_dir) / f"deck-preset-manager-{version}.ankiaddon"
-with ZipFile(artifact, "x") as archive:
-    for name, contents in sorted(files.items()):
-        entry = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
-        entry.create_system = 3
-        entry.external_attr = 0o100644 << 16
-        archive.writestr(entry, contents)
-
-with ZipFile(artifact) as archive:
-    if archive.testzip() is not None or archive.namelist() != sorted(files):
-        raise SystemExit("Archive integrity or layout check failed")
-    print(archive.read("manifest.json").decode("utf-8").strip())
-    print("\n".join(archive.namelist()))
-
-print(f"{hashlib.sha256(artifact.read_bytes()).hexdigest()}  {artifact}")
-PY
+./build_addon.py "$release_version" "$build_dir"
 ```
 
 Confirm that the add-on runtime files, `config.json`, `manifest.json`,
@@ -168,7 +103,8 @@ files, the Py-FSRS optimizer, and local metadata such as `meta.json`. Retain the
 With the [pinned development environment](DEVELOPMENT.md#set-up-the-test-environment)
 active, run the archive import check from the repository root in the same
 shell. It loads the exact archive without the checkout on Python's import
-path, compares the loaded version with the manifest, and runs a scheduling
+path, compares the loaded version with the manifest, loads both charts with their shared JavaScript bridge,
+and runs a scheduling
 transition through the extracted Py-FSRS package.
 
 ```sh

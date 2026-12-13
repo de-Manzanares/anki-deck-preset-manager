@@ -3,11 +3,10 @@ from pathlib import Path
 from time import time
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
 
 from anki.collection import Collection
-from anki.consts import CARD_TYPE_REV, QUEUE_TYPE_REV, QUEUE_TYPE_SUSPENDED
-from anki.decks import DEFAULT_DECK_CONF_ID, DEFAULT_DECK_ID
+from anki.consts import CARD_TYPE_REV, QUEUE_TYPE_REV
+from anki.decks import DEFAULT_DECK_CONF_ID
 
 from anki_deck_preset_manager._fsrs import Scheduler
 from tests.fixtures import add_deck

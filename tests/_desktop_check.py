@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 import anki.lang
 from anki.collection import Collection, OpChanges
-from anki.consts import QUEUE_TYPE_REV, QUEUE_TYPE_SUSPENDED
+from anki.consts import QUEUE_TYPE_REV
 from anki.decks import DEFAULT_DECK_CONF_ID, DEFAULT_DECK_ID, UpdateDeckConfigs
 from anki.utils import point_version
 import aqt
