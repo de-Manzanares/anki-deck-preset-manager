@@ -1036,9 +1036,9 @@ class DesktopCheck:
         self.dialog.close()
 
     def native(self):
-        from anki_deck_preset_manager import dialog
+        from anki_deck_preset_manager import browser
 
-        with patch.object(dialog, "read_browser_snapshot", wraps=dialog.read_browser_snapshot) as reads:
+        with patch.object(browser, "read_browser_snapshot", wraps=browser.read_browser_snapshot) as reads:
             self._check_native_options(reads)
 
     def optimize_current_preset(self):
@@ -1270,7 +1270,7 @@ class DesktopCheck:
         self.dialog.close()
 
     def card_count_operations(self):
-        from anki_deck_preset_manager import dialog
+        from anki_deck_preset_manager import browser
 
         col = self.mw.col
         source = col.decks.id_for_name("Languages::French")
@@ -1293,7 +1293,7 @@ class DesktopCheck:
         wait_for_totals(1, 0, "counts after native card addition")
 
         with patch.object(
-            dialog, "read_browser_snapshot", side_effect=RuntimeError("test read failure")
+            browser, "read_browser_snapshot", side_effect=RuntimeError("test read failure")
         ):
             gui_hooks.operation_did_execute(OpChanges(card=True), None)
             wait_until(
@@ -1324,7 +1324,7 @@ class DesktopCheck:
         self.dialog.close()
 
     def operation_bursts(self):
-        from anki_deck_preset_manager import dialog
+        from anki_deck_preset_manager import browser
 
         col = self.mw.col
         deck = add_deck(col, "Burst Before", DEFAULT_DECK_CONF_ID)
@@ -1333,7 +1333,7 @@ class DesktopCheck:
         cards_before = self.preset_card_counts()["Default"]
         captured = Event()
         release = Event()
-        read_browser_snapshot = dialog.read_browser_snapshot
+        read_browser_snapshot = browser.read_browser_snapshot
         snapshots = []
 
         def record_snapshot(collection):
@@ -1344,7 +1344,7 @@ class DesktopCheck:
                 assert release.wait(8)
             return snapshot
 
-        with patch.object(dialog, "read_browser_snapshot", record_snapshot):
+        with patch.object(browser, "read_browser_snapshot", record_snapshot):
             gui_hooks.operation_did_execute(OpChanges(note=True), None)
             QTest.qWait(100)
             assert not snapshots
@@ -1400,7 +1400,7 @@ class DesktopCheck:
         self.dialog.close()
 
     def rollover_timer(self):
-        from anki_deck_preset_manager import dialog
+        from anki_deck_preset_manager import browser
 
         col = self.mw.col
         path = "Fallback Timer Deck"
@@ -1408,7 +1408,7 @@ class DesktopCheck:
             col, path, DEFAULT_DECK_CONF_ID, newLimit=15,
             newLimitToday={"limit": 5, "today": col.sched.today},
         )
-        read_browser_snapshot = dialog.read_browser_snapshot
+        read_browser_snapshot = browser.read_browser_snapshot
         first_read = True
 
         def short_first_cutoff(collection):
@@ -1423,7 +1423,7 @@ class DesktopCheck:
             return snapshot
 
         with (
-            patch.object(dialog, "read_browser_snapshot", short_first_cutoff),
+            patch.object(browser, "read_browser_snapshot", short_first_cutoff),
             patch.object(gui_hooks, "day_did_change", lambda: None),
         ):
             self.open_inventory(count=len(col.decks.all_config()), layout="flat")
@@ -1476,7 +1476,7 @@ class DesktopCheck:
         return preview, rows, cancel, remove
 
     def bulk_remove(self):
-        from anki_deck_preset_manager import dialog
+        from anki_deck_preset_manager import browser
 
         col = self.mw.col
         decks = col.decks
@@ -1493,13 +1493,13 @@ class DesktopCheck:
         self.choose_preset("Language Review")
         assert action.isVisible() and action.isEnabled()
         release = Event()
-        read_browser_snapshot = dialog.read_browser_snapshot
+        read_browser_snapshot = browser.read_browser_snapshot
 
         def hold_snapshot(collection):
             assert release.wait(8)
             return read_browser_snapshot(collection)
 
-        with patch.object(dialog, "read_browser_snapshot", hold_snapshot):
+        with patch.object(browser, "read_browser_snapshot", hold_snapshot):
             try:
                 gui_hooks.operation_did_execute(OpChanges(deck_config=True), None)
                 wait_until(lambda: not action.isEnabled(), "removal disabled during refresh")
@@ -4516,7 +4516,7 @@ class DesktopCheck:
             col.set_config("fsrs", settings, undoable=True)
 
     def profile(self):
-        from anki_deck_preset_manager import dialog
+        from anki_deck_preset_manager import browser
 
         col = self.mw.col
         old_notes = [basic_note(col, f"Outgoing profile card {index}") for index in range(2)]
@@ -4544,7 +4544,7 @@ class DesktopCheck:
         unloaded = []
         captured = Event()
         release = Event()
-        read_browser_snapshot = dialog.read_browser_snapshot
+        read_browser_snapshot = browser.read_browser_snapshot
 
         def hold_snapshot(collection):
             snapshot = read_browser_snapshot(collection)
@@ -4552,7 +4552,7 @@ class DesktopCheck:
             assert release.wait(8)
             return snapshot
 
-        with patch.object(dialog, "read_browser_snapshot", side_effect=hold_snapshot) as reads:
+        with patch.object(browser, "read_browser_snapshot", side_effect=hold_snapshot) as reads:
             try:
                 gui_hooks.operation_did_execute(OpChanges(card=True), None)
                 wait_until(captured.is_set, "old profile's background snapshot")
