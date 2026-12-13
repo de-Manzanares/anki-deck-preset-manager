@@ -110,16 +110,23 @@ def _simulate_scenario(
     all_top_level: bool,
     seed: int,
     cancelled: Callable[[], bool] | None,
+    previous: ForecastScenario | None,
 ) -> ForecastScenario:
-    baseline = simulate_forecast(snapshot, horizon, {}, seed=seed, cancelled=cancelled)
-    zero_new = [0] * horizon
-    for workloads in baseline.by_deck.values():
-        for day, workload in enumerate(workloads):
-            zero_new[day] += workload.existing.cards
-
-    if not all_top_level and (source is None or rate == 0):
+    no_new = not all_top_level and (source is None or rate == 0)
+    if previous is None or no_new:
+        # Aggregated no-new totals cannot shade individual decks. Recompute
+        # this scenario once when switching to the no-introductions policy.
+        baseline = simulate_forecast(snapshot, horizon, {}, seed=seed, cancelled=cancelled)
+        totals = [0] * horizon
+        for workloads in baseline.by_deck.values():
+            for day, workload in enumerate(workloads):
+                totals[day] += workload.existing.cards
+        zero_new = tuple(totals)
         result = baseline
     else:
+        zero_new = previous.zero_new
+
+    if not no_new:
         rates = {source: rate} if source is not None else {}
         result = simulate_forecast(
             snapshot, horizon, rates, saved_rates=all_top_level, seed=seed, cancelled=cancelled,
@@ -134,7 +141,7 @@ def _simulate_scenario(
         if counts:
             by_deck[deck_id] = counts
     return ForecastScenario(
-        snapshot, source, rate, all_top_level, seed, tuple(zero_new), MappingProxyType(by_deck),
+        snapshot, source, rate, all_top_level, seed, zero_new, MappingProxyType(by_deck),
     )
 
 
@@ -152,15 +159,17 @@ def project_view(
 ) -> ProjectedView:
     if cancelled is not None and cancelled():
         raise CancelledError
-    if (
-        previous is not None and previous.snapshot is inputs.snapshot
-        and len(previous.zero_new) == horizon and previous.seed == seed
-        and (previous.source, previous.rate, previous.all_top_level) == (source, rate, all_top_level)
+    if previous is not None and (
+        previous.snapshot is not inputs.snapshot or len(previous.zero_new) != horizon or previous.seed != seed
     ):
+        previous = None
+    if previous is not None and (
+        previous.source, previous.rate, previous.all_top_level
+    ) == (source, rate, all_top_level):
         scenario = previous
     else:
         scenario = _simulate_scenario(
-            inputs.snapshot, horizon, source, rate, all_top_level, seed, cancelled,
+            inputs.snapshot, horizon, source, rate, all_top_level, seed, cancelled, previous,
         )
     # Filter only after shared limits and sibling burying have been applied.
     highlighted = scenario.totals(preset_ids) if preset_ids is not None else None

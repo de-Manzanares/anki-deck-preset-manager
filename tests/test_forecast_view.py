@@ -343,6 +343,35 @@ class ForecastViewTest(TestCase):
                             view.project_view(inputs, horizon, self.parent, 3, all_top_level=True,
                                               previous=started.scenario, cancelled=lambda: True)
 
+    def test_rate_reuses_only_compatible_no_new_totals(self):
+        from anki_deck_preset_manager import forecast_view as view
+
+        inputs = view.read_forecast_inputs(self.col)
+        recaptured = view.read_forecast_inputs(self.col)
+        for horizon in (31, 365):
+            other_horizon = 365 if horizon == 31 else 31
+            previous = view.project_view(inputs, horizon, self.parent, 1).scenario
+            for capture, days, source, rate, saved, seed, expected_calls in (
+                (inputs, horizon, self.parent, 3, False, 0, [(False, {self.parent: 3})]),
+                (inputs, horizon, self.sibling, 1, True, 0, [(True, {self.sibling: 1})]),
+                # Totals alone cannot shade a newly selected no-introductions scenario.
+                (inputs, horizon, None, 0, False, 0, [(False, {})]),
+                (inputs, horizon, None, 0, True, 0, [(True, {})]),
+                (recaptured, horizon, self.parent, 1, False, 0, [(False, {}), (False, {self.parent: 1})]),
+                (inputs, other_horizon, self.parent, 1, False, 0, [(False, {}), (False, {self.parent: 1})]),
+                (inputs, horizon, self.parent, 1, False, 1, [(False, {}), (False, {self.parent: 1})]),
+            ):
+                with self.subTest(horizon=horizon, days=days, source=source, rate=rate, seed=seed, saved=saved):
+                    settings = dict(all_top_level=saved, seed=seed, preset_ids=frozenset({self.shared}))
+                    expected = view.project_view(capture, days, source, rate, **settings).series
+                    with patch.object(view, "simulate_forecast", wraps=view.simulate_forecast) as simulate:
+                        result = view.project_view(capture, days, source, rate, previous=previous, **settings)
+                    self.assertEqual(result.series, expected)
+                    self.assertEqual(
+                        [(call.kwargs.get("saved_rates", False), call.args[2]) for call in simulate.call_args_list],
+                        expected_calls,
+                    )
+
     def test_unselected_parent_review_still_uses_shared_review_capacity(self):
         from anki_deck_preset_manager.forecast import simulate_forecast
         from anki_deck_preset_manager.forecast_view import project_view, read_forecast_inputs
