@@ -1,5 +1,9 @@
 """Confirmation dialog for rename previews."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from anki.decks import DeckConfigId
 from aqt.qt import (
     QCheckBox,
@@ -15,10 +19,14 @@ from aqt.qt import (
     QWidget,
 )
 
-from .rename import RenameChoice, RenamePreview
+from .rename import RenameChoice, RenamePreview, StaleRename, read_rename_preview, rename_presets
 from .table_widgets import summary_table
 
+if TYPE_CHECKING:
+    from .session import PresetSession
 
+
+NO_ELIGIBLE_RENAMES = "No presets are eligible to rename."
 RENAME_TITLE = "Rename Presets from Deck Names"
 
 
@@ -127,3 +135,64 @@ class RenamePreviewDialog(QDialog):
         noun = "Preset" if count == 1 else "Presets"
         self._apply.setText(f"Rename {count} {noun}" if count else "Rename")
         self._apply.setEnabled(count > 0)
+
+
+class RenameWorkflow:
+    def __init__(self, parent: QWidget, session: PresetSession) -> None:
+        self._parent = parent
+        self._session = session
+
+    def start(self) -> None:
+        def ready(snapshot: RenamePreview) -> None:
+            if snapshot.rows:
+                self._show(snapshot)
+            else:
+                self._session.disable_rename()
+                self._session.report(NO_ELIGIBLE_RENAMES)
+
+        self._session.start_preview(
+            read_rename_preview, ready,
+            lambda error: self._session.report(f"Unable to load the rename preview. {error}"),
+        )
+
+    def _show(
+        self,
+        snapshot: RenamePreview,
+        previous: dict[DeckConfigId, RenameChoice] | None = None,
+        notice: str = "",
+    ) -> None:
+        preview = RenamePreviewDialog(self._parent, snapshot, previous, notice)
+        self._session.open_preview(preview, lambda result: self._finish(preview, result))
+
+    def _finish(self, preview: RenamePreviewDialog, result: int) -> None:
+        if result != QDialog.DialogCode.Accepted:
+            return
+        snapshot = preview.snapshot
+        choices = preview.choices()
+        count = len(snapshot.proposed_names(choices))
+        if not count:
+            return
+
+        def failed(error: Exception) -> None:
+            if not isinstance(error, StaleRename):
+                self._show(snapshot, choices, f"Unable to rename presets. {error}")
+            elif error.preview.rows:
+                old = {row.id: row for row in snapshot.rows}
+                retained = {
+                    row.id: choices[row.id] for row in error.preview.rows
+                    if row.id in choices and old.get(row.id) == row
+                }
+                self._show(
+                    error.preview, retained,
+                    "Rename details changed. Review the updated preview and confirm again.",
+                )
+            else:
+                self._session.disable_rename()
+                self._session.report(NO_ELIGIBLE_RENAMES)
+
+        noun = "preset" if count == 1 else "presets"
+        self._session.apply_preview(
+            lambda col: rename_presets(col, snapshot, choices),
+            lambda: self._session.report(f"Renamed {count} {noun}."),
+            failed,
+        )

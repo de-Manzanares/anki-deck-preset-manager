@@ -35,14 +35,9 @@ from .removal import (
 )
 from .removal_dialog import RemovalPreviewDialog
 from .rename import (
-    RenameChoice,
-    RenamePreview,
-    StaleRename,
     eligible_rename_rows,
-    read_rename_preview,
-    rename_presets,
 )
-from .rename_dialog import RenamePreviewDialog
+from .rename_dialog import RenameWorkflow
 from .source_preview import SourcePreview
 
 if TYPE_CHECKING:
@@ -55,7 +50,6 @@ if TYPE_CHECKING:
 
 
 NO_UNUSED_PRESETS = "No unused presets to remove."
-NO_ELIGIBLE_RENAMES = "No presets are eligible to rename."
 Preview = TypeVar("Preview")
 
 
@@ -249,7 +243,7 @@ class PresetSession:
         if self._dialog is not None:
             self._dialog.update_deck_controls()
 
-    def _start_preview(
+    def start_preview(
         self,
         read: Callable[[Collection], Preview],
         ready: Callable[[Preview], None],
@@ -278,7 +272,7 @@ class PresetSession:
 
         QueryOp(parent=self._mw, op=load, success=loaded).failure(report).run_in_background()
 
-    def _open_preview(self, preview: QDialog, finished: Callable[[int], None]) -> None:
+    def open_preview(self, preview: QDialog, finished: Callable[[int], None]) -> None:
         self._preview = preview
 
         def closed(result: int) -> None:
@@ -290,7 +284,7 @@ class PresetSession:
         preview.finished.connect(closed)
         preview.open()
 
-    def _apply(
+    def apply_preview(
         self,
         write: Callable[[Collection], OpChanges],
         succeeded: Callable[[], None],
@@ -326,37 +320,37 @@ class PresetSession:
             raise RuntimeError("The collection is unavailable.")
         return col
 
-    def _report(self, message: str) -> None:
+    def report(self, message: str) -> None:
         tooltip(escape(message), parent=self._mw)
         if self._dialog is not None:
             self._dialog.show_feedback(message)
 
     def preview_zero_rates(self) -> None:
         if self._can_pause:
-            self._start_preview(read_zero_preview, self._show_zero_preview, self._report_zero_error)
+            self.start_preview(read_zero_preview, self._show_zero_preview, self._report_zero_error)
 
     def _show_zero_preview(self, snapshot: ZeroPreview, *, stale: bool = False) -> None:
         preview = ZeroRatePreview(self._mw, snapshot, stale=stale)
-        self._open_preview(preview, lambda result: self._finish_zero_preview(snapshot, result))
+        self.open_preview(preview, lambda result: self._finish_zero_preview(snapshot, result))
 
     def _finish_zero_preview(self, snapshot: ZeroPreview, result: int) -> None:
         if result == QDialog.DialogCode.Accepted and snapshot.has_changes:
             def succeeded() -> None:
                 self.use_saved_rates()
-                self._report("Paused new cards for this profile.")
+                self.report("Paused new cards for this profile.")
 
-            self._apply(lambda col: zero_new_card_rates(col, snapshot), succeeded, self._report_zero_error)
+            self.apply_preview(lambda col: zero_new_card_rates(col, snapshot), succeeded, self._report_zero_error)
 
     def _report_zero_error(self, error: Exception) -> None:
         if isinstance(error, StaleZeroPreview):
             self._show_zero_preview(error.preview, stale=True)
         else:
             self.refresh_rate_actions()
-            self._report(f"Unable to pause new cards. {error}")
+            self.report(f"Unable to pause new cards. {error}")
 
     def preview_resume_rates(self) -> None:
         if self._can_resume:
-            self._start_preview(
+            self.start_preview(
                 read_resume_preview, self._show_resume_preview, self._report_resume_error,
             )
 
@@ -365,81 +359,32 @@ class PresetSession:
 
         def finished(result: int) -> None:
             if result == QDialog.DialogCode.Accepted:
-                self._apply(
+                self.apply_preview(
                     lambda col: resume_new_card_rates(col, snapshot),
                     succeeded, self._report_resume_error,
                 )
 
         def succeeded() -> None:
             self.use_saved_rates()
-            self._report("Ended the pause for new cards.")
+            self.report("Ended the pause for new cards.")
 
-        self._open_preview(preview, finished)
+        self.open_preview(preview, finished)
 
     def _report_resume_error(self, error: Exception) -> None:
         if isinstance(error, StaleResumePreview):
             self._show_resume_preview(error.preview, stale=True)
         else:
             self.refresh_rate_actions()
-            self._report(f"Unable to resume new cards. {error}")
+            self.report(f"Unable to resume new cards. {error}")
 
     def preview_rename(self) -> None:
-        def ready(snapshot: RenamePreview) -> None:
-            if snapshot.rows:
-                self._show_rename_preview(snapshot)
-            else:
-                self._rename_available = False
-                self._report(NO_ELIGIBLE_RENAMES)
+        RenameWorkflow(self._mw, self).start()
 
-        self._start_preview(
-            read_rename_preview, ready,
-            lambda error: self._report(f"Unable to load the rename preview. {error}"),
-        )
-
-    def _show_rename_preview(
-        self,
-        snapshot: RenamePreview,
-        previous: dict[DeckConfigId, RenameChoice] | None = None,
-        notice: str = "",
-    ) -> None:
-        preview = RenamePreviewDialog(self._mw, snapshot, previous, notice)
-        self._open_preview(preview, lambda result: self._finish_rename_preview(preview, result))
-
-    def _finish_rename_preview(self, preview: RenamePreviewDialog, result: int) -> None:
-        if result != QDialog.DialogCode.Accepted:
-            return
-        snapshot = preview.snapshot
-        choices = preview.choices()
-        count = len(snapshot.proposed_names(choices))
-        if not count:
-            return
-
-        def failed(error: Exception) -> None:
-            if not isinstance(error, StaleRename):
-                self._show_rename_preview(snapshot, choices, f"Unable to rename presets. {error}")
-            elif error.preview.rows:
-                old = {row.id: row for row in snapshot.rows}
-                retained = {
-                    row.id: choices[row.id] for row in error.preview.rows
-                    if row.id in choices and old.get(row.id) == row
-                }
-                self._show_rename_preview(
-                    error.preview, retained,
-                    "Rename details changed. Review the updated preview and confirm again.",
-                )
-            else:
-                self._rename_available = False
-                self._report(NO_ELIGIBLE_RENAMES)
-
-        noun = "preset" if count == 1 else "presets"
-        self._apply(
-            lambda col: rename_presets(col, snapshot, choices),
-            lambda: self._report(f"Renamed {count} {noun}."),
-            failed,
-        )
+    def disable_rename(self) -> None:
+        self._rename_available = False
 
     def preview_unused(self) -> None:
-        self._start_preview(read_removal_preview, self._show_removal_preview, self._report_removal_error)
+        self.start_preview(read_removal_preview, self._show_removal_preview, self._report_removal_error)
 
     def _show_removal_preview(
         self,
@@ -448,10 +393,10 @@ class PresetSession:
     ) -> None:
         if not snapshot.presets:
             self._remove_available = False
-            self._report(NO_UNUSED_PRESETS)
+            self.report(NO_UNUSED_PRESETS)
             return
         preview = RemovalPreviewDialog(self._mw, snapshot, previous)
-        self._open_preview(preview, lambda result: self._finish_removal_preview(preview, result))
+        self.open_preview(preview, lambda result: self._finish_removal_preview(preview, result))
 
     def _finish_removal_preview(self, preview: RemovalPreviewDialog, result: int) -> None:
         if result != QDialog.DialogCode.Accepted:
@@ -469,14 +414,14 @@ class PresetSession:
 
         count = len(checked)
         noun = "preset" if count == 1 else "presets"
-        self._apply(
+        self.apply_preview(
             lambda col: remove_unused_presets(col, checked, confirmed_copy),
-            lambda: self._report(f"Removed {count} {noun}."),
+            lambda: self.report(f"Removed {count} {noun}."),
             failed,
         )
 
     def _report_removal_error(self, error: Exception) -> None:
-        self._report(f"Unable to remove unused presets. {error}")
+        self.report(f"Unable to remove unused presets. {error}")
 
 
 def _show_window(window: QDialog) -> None:
