@@ -28,6 +28,7 @@ from aqt.qt import (
 from PyQt6.QtTest import QTest
 
 from tests import desktop_aggregate
+from tests import desktop_options
 from tests import desktop_layout
 from tests import desktop_browser
 from tests import desktop_forecast_refresh
@@ -37,9 +38,6 @@ from tests import desktop_timeline
 from tests import desktop_admissions
 from tests.desktop_helpers import ADDON, basic_note, text_rows, wait_until
 from tests.fixtures import add_deck, add_example, add_move_history
-from tests.fsrs_fixture import (
-    CLASS_PRESET, ELIGIBLE_SEARCH, add_optimization_example, fit_fsrs,
-)
 
 
 class DesktopCheck:
@@ -810,157 +808,13 @@ class DesktopCheck:
             if isinstance(widget, DeckOptionsDialog) and widget.isVisible()
         ]
 
-    def guarded_options(self):
-        col = self.mw.col
-        did = add_deck(col, "Temporary stale deck", DEFAULT_DECK_ID)
-        self.open_inventory(count=len(col.decks.all_config()), layout="flat")
-        self.choose_preset("Default")
-        row = text_rows(self.details).index("Temporary stale deck")
-        self.details.selectRow(row)
-        button = self.options_button()
+    guarded_options = desktop_options.guarded_options
 
-        blank = self.details.viewport().rect().bottomLeft()
-        assert self.details.itemAt(blank) is None
-        QTest.mouseDClick(self.details.viewport(), Qt.MouseButton.LeftButton, pos=blank)
-        assert not self.visible_options()
-        self.details.cellDoubleClicked.emit(-1, 0)
-        assert not self.visible_options()
-        self.details.selectRow(row)
+    native = desktop_options.native
 
-        gui_hooks.day_did_change()
-        assert not button.isEnabled()
-        self.details.cellDoubleClicked.emit(row, 0)
-        button.clicked.emit(False)
-        assert not self.visible_options()
-        wait_until(button.isEnabled, "inventory refresh after day change")
+    optimize_current_preset = desktop_options.optimize_current_preset
 
-        self.mw.col = None
-        try:
-            self.details.cellDoubleClicked.emit(row, 0)
-            button.click()
-            assert not self.visible_options()
-        finally:
-            self.mw.col = col
-
-        col.decks.remove([did])
-        self.details.cellDoubleClicked.emit(row, 0)
-        assert not button.isEnabled()
-        assert not self.visible_options()
-        wait_until(button.isEnabled, "inventory refresh after stale deck activation")
-        assert "Temporary stale deck" not in text_rows(self.details)
-        self.dialog.close()
-
-    def native(self):
-        from anki_deck_preset_manager import browser
-
-        with patch.object(browser, "read_browser_snapshot", wraps=browser.read_browser_snapshot) as reads:
-            self._check_native_options(reads)
-
-    def optimize_current_preset(self):
-        profile = "FSRS Optimization Test"
-        self.mw.pm.create(profile)
-        self.switch_profile(profile)
-        col = self.mw.col
-        example = add_optimization_example(col)
-        saved = col._backend.get_deck_config(example.preset_id).config
-        expected = fit_fsrs(col, ELIGIBLE_SEARCH, saved).params
-        unrelated = col._backend.get_deck_config(DEFAULT_DECK_CONF_ID).config
-        assert saved.param_search == "" and expected != saved.fsrs_params_6
-
-        self.open_inventory(count=2, layout="flat")
-        self.choose_preset(CLASS_PRESET)
-        native = self.open_options("Physics")
-        button = """Array.from(document.querySelectorAll('button')).find(
-            button => button.textContent.trim() === "Optimize Current Preset"
-        )"""
-        wait_until(
-            lambda: self.web_eval(native, f"Boolean(({button}) && !({button}).disabled)"),
-            "Anki's Optimize Current Preset button",
-        )
-        self.web_eval(native, f"({button}).click()")
-        wait_until(
-            lambda: self.web_eval(native, f"Boolean(({button}) && !({button}).disabled)"),
-            "single-preset optimization to finish",
-        )
-        finished = []
-        native.finished.connect(finished.append)
-        native.web.eval("document.querySelector('.save').closest('button').click()")
-        wait_until(lambda: finished, "Deck Options to finish saving")
-
-        optimized = col._backend.get_deck_config(example.preset_id).config
-        assert optimized.fsrs_params_6 == expected
-        assert optimized.param_search == ""
-        assert col._backend.get_deck_config(DEFAULT_DECK_CONF_ID).config == unrelated
-        self.dialog.close()
-        self.switch_profile("Inventory Test")
-
-    def _check_native_options(self, reads):
-        col = self.mw.col
-        path = "Languages::French::Vocabulary"
-        did = col.decks.id_for_name(path)
-        note = basic_note(col, "Native reassignment count")
-        col.add_note(note, did)
-        self.open_inventory(count=len(col.decks.all_config()), layout="flat")
-        self.choose_preset("Language Review")
-        counts_before = self.preset_card_counts()
-        before = {deck["id"]: deck for deck in col.decks.all()}
-        reads.reset_mock()
-        native = self.open_options(path, move_focus=True)
-        assert self.web_eval(native, "location.pathname").endswith(f"/{did}")
-        choice = "document.querySelector('.button-bar [role=combobox]')"
-        assert "Language Review" in self.web_eval(native, f"{choice}.textContent")
-        gui_hooks.operation_did_execute(OpChanges(deck=True), None)
-        QTest.qWait(100)
-        assert reads.call_count == 0
-        native.close()
-        wait_until(lambda: self.options_button().isEnabled(), "inventory refresh after cancel")
-        QTest.qWait(100)
-        assert reads.call_count == 1
-        assert {deck["id"]: deck for deck in self.mw.col.decks.all()} == before
-
-        reads.reset_mock()
-        native = self.open_options(path)
-        self.web_eval(native, f"{choice}.click()")
-        wait_until(
-            lambda: self.web_eval(
-                native,
-                """Array.from(document.querySelectorAll('button')).some(
-                    button => button.textContent.trim().startsWith('Travel Review (')
-                )""",
-            ),
-            "the preset picker options",
-        )
-        self.web_eval(
-            native,
-            """Array.from(document.querySelectorAll('button')).find(
-                button => button.textContent.trim().startsWith('Travel Review (')
-            ).click()""",
-        )
-        native.web.eval("document.querySelector('.save').closest('button').click()")
-        wait_until(
-            lambda: dict(zip(text_rows(self.presets), text_rows(self.presets, 1)))["Language Review"] == "1",
-            "inventory refresh after native save",
-        )
-        QTest.qWait(100)
-        assert reads.call_count == 1
-        assert text_rows(self.details) == ["Languages::French"]
-        assert self.preset_card_counts() == counts_before | {
-            "Language Review": counts_before["Language Review"] - 1,
-            "Travel Review": counts_before["Travel Review"] + 1,
-        }
-        self.choose_preset("Travel Review")
-        assert text_rows(self.presets, 1)[self.presets.currentRow()] == "3"
-        assert text_rows(self.details) == [path, "Trips", "Trips::Phrases"]
-
-        after = {deck["id"]: deck for deck in self.mw.col.decks.all()}
-        assert before.keys() == after.keys()
-        assert all(after[key] == value for key, value in before.items() if key != did)
-        # Anki writes modification metadata and the chosen preset on the updated deck.
-        stable_fields = before[did].keys() - {"conf", "mod", "usn"}
-        assert all(before[did][field] == after[did][field] for field in stable_fields)
-        assert before[did]["conf"] != after[did]["conf"]
-        self.dialog.close()
-        col.remove_notes([note.id])
+    _check_native_options = desktop_options._check_native_options
 
     external_operations = desktop_browser.external_operations
 
