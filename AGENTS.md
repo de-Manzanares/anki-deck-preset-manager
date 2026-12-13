@@ -4,6 +4,9 @@ The chat where the user sends prompts is the administrator. It owns the request 
 
 Maintain the shared workflow in this file. Maintain technical standards in [Coding best practices for AI authors and reviewers](coding-best-practices-for-agents.md). Link to the section that owns a rule wherever another step depends on it. Keep component-specific instructions in the component’s own `AGENTS.md` and read any that apply to the files you touch.
 
+Before assigning any role, including alignment, review, audit and merge,
+apply the [agent model and reasoning policy](AGENT-REASONING.md).
+
 ## Choose a workflow
 
 Use all applicable rows. Repository changes follow [alignment](#align-the-request), [assignment setup](#set-up-the-assignment), [verification](#implement-and-verify), [review](#review-and-repair) and [delivery](#integrate-and-deliver).
@@ -198,5 +201,8 @@ Throughout the request, give progress updates at meaningful milestones, especial
 ## Active assignment register
 
 The administrator keeps one durable entry per active assignment in the existing task tracker or assignment record. Otherwise, use the administrator’s persistent task record. Record the scope, author, worktree, branch, base commit, integration target, [prerequisites](#prerequisites), merge order where relevant, current revision, checks, review status, blockers, and next action.
+
+Include [model and effort decisions and outcomes](AGENT-REASONING.md#record-and-evaluate)
+for each role in this entry.
 
 For work held for integration, keep the entry open with the exact approved commit and reviewed base, the brief version, check results, approvals or applicable waivers, and the release condition and next action. Update the entry at assignment, scope or dependency changes, handoffs, readiness decisions or reviews, and integration. On resumption, read the entry and verify the recorded branch, revision, and working tree before continuing in the assigned worktree. For a held assignment, also verify the release condition and target tip. Close the entry with the integration revision and any outstanding limitations.

@@ -2,6 +2,9 @@
 
 Use these standards to implement and evaluate the change requested by the user. Match the depth of design and verification to the size of the change and the cost of failure. The [software development workflow](AGENTS.md) governs assignments, handoffs, and review decisions.
 
+Apply the [agent model and reasoning policy](AGENT-REASONING.md) when
+assigning authors and behavior or code reviewers, including for merges.
+
 ## Author
 
 - [ ] **Check fidelity and repository context.** Before editing, compare the brief and any coverage table with the original task wording and applicable clarifications. Resolve discrepancies through [alignment](AGENTS.md#align-the-request). Compare the agreed brief, including its acceptance criteria, with applicable repository instructions, implementation, callers, and tests. Identify behavior that callers rely on and any performance, reliability, or usability requirements that affect the design.
