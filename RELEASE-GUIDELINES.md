@@ -1,41 +1,35 @@
 # Release Deck Preset Manager
 
-The last GitHub release, `v0.1.0`, provides the tagged source. Its locally
-built archive passed installation checks on Anki Desktop `26.09.5`. The local
-`v2` branch is development work. To prepare a release candidate from it,
-follow the versioning and verification steps below. List a Desktop version as
-supported after the candidate passes the release checks on that version.
-[Deck Preset Manager v0.1.0](https://github.com/de-Manzanares/anki-deck-preset-manager/releases/tag/v0.1.0)
+The local release candidate is **0.2.0**. The previous GitHub release,
+[Deck Preset Manager v0.1.0](https://github.com/de-Manzanares/anki-deck-preset-manager/releases/tag/v0.1.0),
+provided tagged source only. Check migration from a copied folder. List
+a Desktop version as supported after the candidate passes the release
+checks on that version.
 
 ## Unreleased changes
 
-These draft release notes describe the local `v2` development branch.
-It reports add-on version `0.1.0` while the candidate is in development.
+### Deck Preset Manager 0.2.0
 
-- **Preset tools.** Open the preset browser and collection-wide tools from
-  **Tools → Deck Preset Manager**. Rename presets from their deck names,
-  move a nested deck branch to the top level with a fitted preset, edit
-  new-card limits inline, and pause or resume new-card rates across the
-  profile. [Preset tool commands](README.md#use-the-deck-preset-manager-menu)
-- **Create Aggregate Preset.** Select source presets beside a live list of
-  contributing decks. Save and reload source selections as named groups in
-  the current profile. Fit FSRS from the contributing decks and visualize
-  the draft's parameters and desired retention in your browser. Save the
-  preset unassigned, create a new target deck, or assign it to an eligible
-  existing deck. For an existing deck, the picker suggests its full path
-  with the first available suffix when needed. The save copies the deck's
-  current preset with the new name and fitted weights, preserving the deck's
-  overrides and existing review due dates. For a new deck, the suggestion
-  is its full path as Anki will save it.
-  [Create an aggregate preset](README.md#create-an-aggregate-preset)
-- **Study reports.** New Card Timeline estimates when each deck will finish
-  introducing its new cards. New Cards Admitted shows past first admissions
-  by deck and over time, with fitted table columns, per-bucket bars, and a
-  cumulative line. Predicted Daily Load compares projected study workload
-  under different introduction rates.
-  [New Card Timeline](README.md#new-card-timeline) ·
-  [New Cards Admitted](README.md#new-cards-admitted) ·
-  [Predicted Daily Load](README.md#predicted-daily-load)
+This candidate targets Anki Desktop **26.09.5**. If you copied the previous
+version into Anki, [remove that copy before installing](README.md#install-locally).
+**Tools → Deck Preset Manager** now opens a submenu. Choose
+[Preset Browser](README.md#preset-browser) to see your presets and decks.
+
+- **Manage presets and new cards.** Pause and resume new-card limits across
+  the profile, rename presets from deck paths and remove unused presets
+  directly from the [submenu](README.md#use-the-deck-preset-manager-menu).
+  In Preset Browser, sort by card count, edit new-card limits or move an
+  entire branch to the top level with a fitted FSRS preset.
+- **[Create Aggregate Preset](README.md#create-aggregate-preset)** fits
+  FSRS using review history from multiple decks. Save source selections
+  as groups, visualize a draft and save it unassigned or assign it to a
+  new or existing deck.
+- **Plan your workload.** [New Card Timeline](README.md#new-card-timeline)
+  estimates when each deck will finish introducing new cards.
+  [New Cards Admitted](README.md#new-cards-admitted) charts past starts
+  and restarts by period, with totals by current home deck or preset.
+  [Predicted Daily Load](README.md#predicted-daily-load) compares new-card
+  rates and highlights selected presets without changing your schedule.
 
 ## Choose distribution channels
 
@@ -78,9 +72,8 @@ checkout's release guide.
 
 For a development or release-candidate build, run this recipe from the root
 of its clean Git checkout. Set `release_version` to that checkout's committed
-`__version__`. The development branch currently uses `0.1.0`, so its archive
-filename matches a locally rebuilt `v0.1.0` archive. Record the source commit
-with each build. The recipe compares the versions and writes a ZIP with a
+`__version__`. Record the source commit with each build.
+The recipe compares the versions and writes a ZIP with a
 fixed entry order, timestamps, and permissions in a fresh temporary directory.
 Update the [builder’s runtime list](build_addon.py) with each new package
 file or required notice. The builder compares it with the committed package
@@ -88,7 +81,7 @@ tree, excludes local metadata and rejects tracked Python caches.
 
 ```sh
 set -eu
-release_version=0.1.0  # Set this to the checked-out candidate's version.
+release_version=0.2.0  # Set this to the checked-out candidate's version.
 build_dir=$(mktemp -d)
 ./build_addon.py "$release_version" "$build_dir"
 ```
@@ -133,7 +126,7 @@ and `__version__` in its `__init__.py`.
    native **Deck Options**, and check that the inventory reflects an
    assignment change after Deck Options closes. In **View → Settings…**,
    select **Flat**, restart Anki, and reopen the inventory to confirm it
-   remembers the layout. For a development candidate, open **Create
+   remembers the layout. For 0.2.0, open **Create
    Aggregate Preset**, **New Card Timeline**, **New Cards Admitted**, and
    **Predicted Daily Load** from the submenu. With FSRS enabled and test
    study history, fit an aggregate draft and confirm the visualizer opens

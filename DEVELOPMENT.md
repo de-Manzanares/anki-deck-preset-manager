@@ -55,7 +55,7 @@ recipe. Keep intentional re-exports explicit with `as` aliases.
 python -m pip install ruff==0.11.12
 ruff check --select F401,T20,T100 --exclude _fsrs anki_deck_preset_manager
 ruff check --select F401 tests build_addon.py
-./build_addon.py 0.1.0 "$(mktemp -d)"
+./build_addon.py 0.2.0 "$(mktemp -d)"
 ```
 
 Run these commands from the repository root in the selected environment.
