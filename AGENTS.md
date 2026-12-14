@@ -17,7 +17,7 @@ Use all applicable rows. Repository changes follow [alignment](#align-the-reques
 | Documentation only | Choose [documentation checks](CI-GUIDELINES.md#required-local-checks) for the edit. |
 | Audit | [Inspect the baseline read-only](#audit-existing-work). Assign repairs separately. |
 | Release preparation | [Choose the version](#release-versioning) and [prepare and verify the candidate](RELEASE-GUIDELINES.md#select-the-release-candidate). |
-| Publication | With user authorization, follow the selected [GitHub](RELEASE-GUIDELINES.md#publish-on-github) or [AnkiWeb](RELEASE-GUIDELINES.md#publish-on-ankiweb) instructions and [record the release](RELEASE-GUIDELINES.md#record-the-release-and-recover-from-failures). |
+| Publication | With user authorization, publish through the selected channels and [record the release](RELEASE-GUIDELINES.md#record-the-release-and-recover-from-failures). |
 
 ## Align the request
 

@@ -150,50 +150,6 @@ and `__version__` in its `__init__.py`.
    failures and retest any changed candidate. For AnkiWeb delivery, also
    verify the download through the listing after publishing.
 
-## Publish on GitHub
-
-1. Create an annotated tag named `v<VERSION>` at the verified commit. When
-   publication is authorized, push the approved release commit and tag.
-   Confirm the remote tag resolves to the recorded commit.
-2. Open **Releases → Draft a new release** and choose the verified tag.
-   Include the changes, the verified Anki Desktop versions, and the
-   applicable install or migration steps. For a source release, point to
-   the source installation instructions. For direct archive distribution,
-   attach the exact tested `.ankiaddon` and include its SHA-256.
-3. Check the draft, then publish. If you attached an archive, download the
-   public asset and compare its SHA-256 with the release record.
-   [GitHub release management](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
-
-## Publish on AnkiWeb
-
-1. **New listing.** Sign in as the owner, select **Upload** from the add-on
-   directory, and attach the verified archive. Fill in the description,
-   verified Anki Desktop versions, and project or support details. Submit
-   the listing and record its URL and numeric add-on code.
-   [AnkiWeb add-on directory](https://ankiweb.net/shared/addons) ·
-   [Anki add-on sharing](https://docs.ankiweb.net/addons/sharing)
-2. **Updates.** Before uploading, install the previously published version
-   from the existing numeric code into a disposable upgrade directory for
-   each claimed Desktop version where the prior add-on was available. Record
-   the installed version. Set up and record test presets, assignments, and
-   deck overrides as in the direct upgrade check. Keep these installations
-   for the update check. Sign in as the listing owner, open the saved
-   listing, select **Update**, and upload the exact verified archive. Check
-   the published description and version settings against the tested Desktop
-   versions.
-   [Anki maintainer's update instructions](https://forums.ankiweb.net/t/upload-an-update-to-a-plugin/44429)
-3. In each claimed Desktop version, use **Tools → Add-ons → Get Add-ons**
-   with the listing code in a fresh data directory. For updates, also use
-   **Check for Updates** in the retained installation. Restart and confirm
-   that the expected version loads under the same numeric ID, with one add-on
-   entry and one **Deck Preset Manager** entry under Anki's **Tools** menu,
-   and that the inventory works. In the upgrade
-   directory, compare the presets, assignments, and overrides with the data
-   recorded before uploading. AnkiWeb download applies the listing ID and
-   compatibility metadata, so these checks exercise the published path.
-   [Anki Desktop add-on guide](https://docs.ankiweb.net/manual/addons) ·
-   [Anki Desktop download handling](https://github.com/ankitects/anki/blob/26.09.5/qt/aqt/addons.py#L1103-L1126)
-
 ## Record the release and recover from failures
 
 - Record the add-on version, full commit SHA and tag, archive filename and
