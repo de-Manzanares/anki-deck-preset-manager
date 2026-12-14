@@ -1,17 +1,19 @@
 # Release Deck Preset Manager
 
-The local release candidate is **0.2.0**. The previous GitHub release,
-[Deck Preset Manager v0.1.0](https://github.com/de-Manzanares/anki-deck-preset-manager/releases/tag/v0.1.0),
-provided tagged source only. Check migration from a copied folder. List
-a Desktop version as supported after the candidate passes the release
-checks on that version.
-
 ## Unreleased changes
 
-### Deck Preset Manager 0.2.0
+No add-on changes since `v0.2.0`.
 
-This candidate targets Anki Desktop **26.09.5**. If you copied the previous
-version into Anki, [remove that copy before installing](README.md#install-locally).
+## Deck Preset Manager 0.2.0
+
+[Deck Preset Manager v0.2.0](https://github.com/de-Manzanares/anki-deck-preset-manager/releases/tag/v0.2.0)
+was released on GitHub on December 13, 2026. It targets Anki Desktop
+**26.09.5**. The release provides tagged source without an attached
+`.ankiaddon`. To install from a file, [build the archive](#build-the-archive)
+from the tag.
+
+If you copied [v0.1.0](https://github.com/de-Manzanares/anki-deck-preset-manager/releases/tag/v0.1.0)
+into Anki, [remove that copy before installing](README.md#install-locally).
 **Tools → Deck Preset Manager** now opens a submenu. Choose
 [Preset Browser](README.md#preset-browser) to see your presets and decks.
 
@@ -63,15 +65,16 @@ version into Anki, [remove that copy before installing](README.md#install-locall
   The Desktop harness tests a source copy, so also exercise the archive
   through Anki's installer. Apply the
   [release package checks](CI-GUIDELINES.md#release-packages) before
-  publishing.
+  publishing. List a Desktop version as supported only after the candidate
+  passes the release checks on that version.
 
 ## Build the archive
 
 To rebuild `v0.1.0`, check out the tag and use the archive recipe in that
 checkout's release guide.
 
-For a development or release-candidate build, run this recipe from the root
-of its clean Git checkout. Set `release_version` to that checkout's committed
+For `v0.2.0` or a development build, run this recipe from the root of a
+clean Git checkout. Set `release_version` to that checkout's committed
 `__version__`. Record the source commit with each build.
 The recipe compares the versions and writes a ZIP with a
 fixed entry order, timestamps, and permissions in a fresh temporary directory.
@@ -81,7 +84,7 @@ tree, excludes local metadata and rejects tracked Python caches.
 
 ```sh
 set -eu
-release_version=0.2.0  # Set this to the checked-out candidate's version.
+release_version=0.2.0  # Use the version committed at HEAD.
 build_dir=$(mktemp -d)
 ./build_addon.py "$release_version" "$build_dir"
 ```

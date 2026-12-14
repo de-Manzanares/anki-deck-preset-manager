@@ -1,9 +1,12 @@
 # Develop Deck Preset Manager
 
-Anki Desktop `26.09.5` is the pinned development target. For collection APIs,
-hooks, and native Deck Options, see the [Anki development reference](ANKI-DEVELOPMENT.md).
-To try the `v2` development branch in Desktop, follow the
-[local installation steps](README.md#install-locally).
+Start new work from `main`. To reproduce the
+[0.2.0 release](https://github.com/de-Manzanares/anki-deck-preset-manager/releases/tag/v0.2.0),
+check out `v0.2.0`. Follow the [local installation steps](README.md#install-locally)
+to try either checkout in Anki Desktop `26.09.5`, the pinned development target.
+
+For collection APIs, hooks, and native Deck Options, see the
+[Anki development reference](ANKI-DEVELOPMENT.md).
 
 ## Set up the test environment
 
@@ -38,8 +41,10 @@ owns search, ordering and row selection. Each preview owns its choices,
 reconfirmation and feedback. See [Rename](anki_deck_preset_manager/rename_dialog.py)
 for an example using the session’s guarded read, open and apply callbacks.
 
-For the planned **Optimize all presets** command, add a menu entry and
-a session launch method. Have a feature operation use Anki’s collection
+The [Desktop check](tests/desktop_options.py) exercises **Optimize Current
+Preset** in native Deck Options. For the planned **Optimize all presets**
+command, add a menu entry and a session launch method.
+Have a feature operation use Anki’s collection
 operation wrapper and send results to a dedicated view while the session
 is active. This leaves browser, Admissions and existing preset transactions
 unchanged. The command and scheduling remain on the [roadmap](PLAN.md#roadmap-priorities).

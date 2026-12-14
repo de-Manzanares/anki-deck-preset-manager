@@ -6,8 +6,9 @@ options. French and Spanish might share a preset even if they sit in
 different parts of your deck list.
 
 [Install or upgrade locally](#install-locally), then open a profile and
-choose **Tools → Deck Preset Manager**. This guide covers the **0.2.0**
-release candidate for Anki Desktop **26.09.5**.
+choose **Tools → Deck Preset Manager**. This guide covers
+[version 0.2.0](https://github.com/de-Manzanares/anki-deck-preset-manager/releases/tag/v0.2.0)
+for Anki Desktop **26.09.5**. The GitHub release provides source only.
 
 ## What do you want to do?
 

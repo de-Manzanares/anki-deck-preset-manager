@@ -79,8 +79,9 @@ checked-out commit and installed Python, Anki, aqt, and Qt versions.
   with Qt. Release discovery, dependency setup, and the fast suite have
   separate steps so failures are visible. Keep this workflow advisory.
 
-Run applicable [local checks](#required-local-checks) against the exact
-candidate when integrating into the local `v2` development branch.
+Before integrating into `main`, run the applicable
+[local checks](#required-local-checks) on the exact candidate. Neither
+workflow runs Desktop acceptance.
 
 [GitHub Actions · Workflow events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) ·
 [GitHub · Required status checks](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging)

@@ -2,6 +2,14 @@
 
 ## Current status
 
+Development continues on `main` after the `v2` merge.
+[Version 0.2.0](https://github.com/de-Manzanares/anki-deck-preset-manager/releases/tag/v0.2.0)
+was released on December 13, 2026, for Anki Desktop `26.09.5`. GitHub
+provides the source only. You can [build an archive locally](RELEASE-GUIDELINES.md#build-the-archive).
+
+Open [Tools → Deck Preset Manager](README.md#use-the-deck-preset-manager-menu)
+to launch the browser, preset tools and standalone reports.
+
 - The inventory displays saved presets and direct ordinary-deck assignments
   in the active profile. Search matches preset names and deck paths. Sort by
   preset name, assignment count or card count. The selected preset shows its assigned
@@ -13,17 +21,16 @@
   presets, protects the built-in Default preset, and uses a single native
   Undo step. [Deck Options](README.md#edit-in-anki-deck-options) ·
   [Remove unused presets](README.md#remove-unused-presets)
-- On the local `v2` development branch, **Tools → Deck Preset Manager →
-  Rename Presets from Deck Names** previews names for used presets. It suggests full paths
-  from the highest assigned deck in each branch, omits presets whose names
-  already match a source path exactly, and protects the built-in Default
-  preset. Confirmed renames apply in one native Undo step.
+- **Rename Presets from Deck Names** previews names for used presets.
+  It suggests full paths from the highest assigned deck in each branch,
+  omits presets whose names already match a source path exactly, and
+  protects the built-in Default preset. Confirmed renames apply in one
+  native Undo step.
   [Rename presets from deck names](README.md#rename-presets-from-deck-names)
-- The development branch opens its tools and standalone reports directly
-  from Anki's Tools submenu. The browser supports inline new-card limit
-  edits and moves of nested deck branches to the top level. Pause and Resume
-  save and restore profile-wide new-card rates through native undoable
-  operations. [Development commands](README.md#use-the-deck-preset-manager-menu) ·
+- **Preset Browser** supports inline new-card limit edits. Moving a nested
+  branch to the top level assigns the whole branch to a new preset fitted
+  to its review history. Pause and Resume save and restore profile-wide
+  new-card rates through native undoable operations.
   [Edit limits](README.md#edit-a-decks-new-card-limit) ·
   [Move a deck branch](README.md#move-a-deck-branch-to-the-top-level) ·
   [Pause and Resume](README.md#pause-and-resume-new-cards)
@@ -46,10 +53,6 @@
   [Timeline](README.md#new-card-timeline) ·
   [Admissions](README.md#new-cards-admitted) ·
   [Forecast implementation and checks](#predicted-daily-load)
-- The last GitHub release, `v0.1.0`, provides versioned source. Its tagged code
-  passed the collection suite, Desktop acceptance, and a locally built
-  archive installation on Anki Desktop `26.09.5`.
-  [GitHub release](https://github.com/de-Manzanares/anki-deck-preset-manager/releases/tag/v0.1.0)
 - GitHub Actions defines a pinned fast suite and an advisory latest-stable
   suite. The release guide documents the deterministic `.ankiaddon` build,
   isolated import check, and installer checks.
@@ -128,11 +131,14 @@ and separate tips for first introductions and later follow-ups.
 
 The chart starts at the current Anki study day. It offers 31, 90, 180, 270,
 and 365 days, with a 31-day default and grouped daily averages on the three
-longest horizons. It accepts a nonnegative introduction cap across a
-selected top-level deck and its subdecks. The chart opens with no source
-selected and saved rates enabled across all ordinary decks. Regular scheduled
-study stays in scope across the collection. The user guide describes the
-limit and scenario controls. [Predicted Daily Load](README.md#predicted-daily-load)
+longest horizons. The default policy uses saved rates across the collection.
+You can turn off all introductions or set a shared cap for a top-level deck
+and its subdecks. With a custom cap, you can also turn off introductions
+outside that deck tree. Reviews stay in scope across the collection.
+
+Select presets or load a [saved group](README.md#reuse-a-selection) to
+highlight their share of the workload. The chart still shows the whole
+collection. [Forecast controls](README.md#predicted-daily-load)
 
 The no-new and scenario-total trends use ordinary least squares at the
 centers of the displayed bars, including zeros and grouped daily averages.
@@ -163,6 +169,8 @@ The default Desktop acceptance run exercises the following behavior.
 - Source choices, including descendant stock under an empty root, saved
   rates with and without a selected source, refresh after source deletion,
   and reset of the scenario controls on reopening.
+- Preset search, highlighting without rerunning the simulation, and saved
+  groups with changed assignments or missing members.
 - Separate and coinciding trend fits, trends extending above bars, clipping
   at zero, and horizontal ticks and equations in elapsed study days.
 - Delayed capture, projection, and paint acknowledgements, plus stale
@@ -175,11 +183,11 @@ The default Desktop acceptance run exercises the following behavior.
 The fast suite covers the simulator, scenario limits, and trend calculations
 on pinned Anki. [Developer verification](DEVELOPMENT.md#verify)
 
-The development branch also supports [editing deck new-card limits](README.md#edit-a-decks-new-card-limit)
-and [pausing and resuming the profile’s new cards](README.md#pause-and-resume-new-cards).
-Both changes refresh the separate forecast with actual saved rates. Pinned
-collection and Desktop checks cover the edit scope, override precedence,
-stale previews, failure recovery, Undo, and forecast updates.
+[Saving a changed new-card limit](README.md#edit-a-decks-new-card-limit) or
+[pausing or resuming new cards](README.md#pause-and-resume-new-cards)
+returns an open forecast to saved rates. Pinned collection and Desktop
+checks cover the edit scope, override precedence, stale previews, failure
+recovery, Undo, and forecast updates.
 
 ### Planned follow-ups
 
